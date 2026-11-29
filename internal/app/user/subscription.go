@@ -64,6 +64,7 @@ type SubscriptionHTTPResponse struct {
 }
 
 type subscriptionTokenPayload struct {
+	UserID    int64
 	Username  string
 	CreatedAt time.Time
 }
@@ -442,9 +443,22 @@ func (s Service) resolveSubscriptionToken(ctx context.Context, token string) (Us
 	if !ok {
 		return UserDetail{}, clientError(404, "Not Found")
 	}
-	user, err := s.repo.subscriptionUserByUsername(ctx, payload.Username)
+	username := payload.Username
+	if payload.UserID > 0 {
+		err := s.repo.db.QueryRowContext(ctx, "SELECT username FROM users WHERE id = ? AND status != 'deleted'", payload.UserID).Scan(&username)
+		if err == sql.ErrNoRows {
+			return UserDetail{}, clientError(404, "Not Found")
+		}
+		if err != nil {
+			return UserDetail{}, err
+		}
+	}
+	user, err := s.repo.subscriptionUserByUsername(ctx, username)
 	if err != nil {
 		return UserDetail{}, err
+	}
+	if payload.UserID > 0 && user.ID != payload.UserID {
+		return UserDetail{}, clientError(404, "Not Found")
 	}
 	created, ok := parseDBTime(user.CreatedAt)
 	if !ok || created.After(payload.CreatedAt) {
@@ -923,17 +937,34 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 	if strings.HasPrefix(token, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.") {
 		return parseSubscriptionJWT(token, secret)
 	}
-	body := token[:len(token)-10]
-	signature := token[len(token)-10:]
-	if !subscriptionTokenSignatureMatches(body, signature, secret) {
-		return subscriptionTokenPayload{}, false
+	body, signature, signed := strings.Cut(token, ".")
+	if signed {
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(body))
+		expected := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(expected), []byte(signature)) {
+			return subscriptionTokenPayload{}, false
+		}
+	} else {
+		body, signature = token[:len(token)-10], token[len(token)-10:]
+		if !subscriptionTokenSignatureMatches(body, signature, secret) {
+			return subscriptionTokenPayload{}, false
+		}
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
 		return subscriptionTokenPayload{}, false
 	}
 	parts := strings.Split(string(decoded), ",")
-	if len(parts) < 2 {
+	if signed && len(parts) == 3 && (parts[0] == "v3" || parts[0] == "v2") {
+		userID, idErr := strconv.ParseInt(parts[1], 10, 64)
+		issuedAt, timeErr := strconv.ParseInt(parts[2], 10, 64)
+		if idErr != nil || userID <= 0 || timeErr != nil || issuedAt <= 0 {
+			return subscriptionTokenPayload{}, false
+		}
+		return subscriptionTokenPayload{UserID: userID, CreatedAt: time.Unix(issuedAt, 0).UTC()}, true
+	}
+	if len(parts) < 2 || (signed && len(parts) != 2) {
 		return subscriptionTokenPayload{}, false
 	}
 	createdUnix, err := strconv.ParseInt(parts[1], 10, 64)

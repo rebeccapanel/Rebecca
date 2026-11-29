@@ -2650,3 +2650,14 @@ func TestSubscriptionPageTemplateIncludesWebPushContext(t *testing.T) {
 		}
 	}
 }
+
+func TestSubscriptionTokenAcceptsSignedUserID(t *testing.T) {
+	const token = "djMsNDIsMTcwMDAwMDAwMA.2AG-VzD_GBQiQQW48yFkHeKQdmT-eSi6trqP3rZEzRQ"
+	payload, ok := parseSubscriptionToken(token, "subscription-secret")
+	if !ok || payload.UserID != 42 || payload.CreatedAt.Unix() != 1700000000 {
+		t.Fatalf("unexpected signed user ID payload: %#v, valid=%t", payload, ok)
+	}
+	if _, ok := parseSubscriptionToken(token, "another-secret"); ok {
+		t.Fatal("accepted token signed by another key")
+	}
+}
