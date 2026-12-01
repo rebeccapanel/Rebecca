@@ -60,7 +60,7 @@ export const diagnosticHref = ({
 		return "/haproxy";
 	if (kind === "resource") return target === "master" ? "/" : "/node-settings";
 	if (kind === "certificate")
-		return target === "master" ? "/settings#ssl" : "/node-settings";
+		return target === "master" ? "/ssl" : "/node-settings";
 	if (kind === "node" || kind === "node_operation" || kind === "node_service")
 		return "/node-settings";
 	if (kind === "external_app") return "/external-apps";
@@ -102,7 +102,7 @@ export const requestErrorHref = (key: string, coreSearch = "") => {
 	}
 	if (path.startsWith("/telegram")) return "/settings#telegram";
 	if (path.startsWith("/settings/subscriptions/certificates"))
-		return "/settings#ssl";
+		return "/ssl";
 	if (path.startsWith("/settings/subscriptions"))
 		return "/settings#subscriptions";
 	if (path.startsWith("/settings/phpmyadmin")) return "/phpmyadmin";

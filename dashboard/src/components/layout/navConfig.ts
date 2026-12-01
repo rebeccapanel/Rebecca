@@ -334,6 +334,13 @@ export function useNavSections() {
 								icon: Terminal,
 								visible: isPrivilegedAdmin,
 							},
+							{
+								id: "ssl",
+								title: t("settings.ssl.tabTitle"),
+								url: "/ssl",
+								icon: ShieldCheck,
+								visible: Boolean(sectionAccess?.[AdminSection.Integrations]),
+							},
 						],
 					},
 					{

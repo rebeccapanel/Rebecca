@@ -669,7 +669,8 @@ export const AppSidebar: FC<AppSidebarProps> = memo(function AppSidebar({
 			path.startsWith("/notifications") ||
 			path.startsWith("/placeholders") ||
 			path.startsWith("/phpmyadmin") ||
-			path.startsWith("/external-apps")
+			path.startsWith("/external-apps") ||
+			path.startsWith("/ssl")
 		) {
 			setOpenGroups((prev) => ({ ...prev, system_tools: true }));
 		}

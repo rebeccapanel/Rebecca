@@ -46,6 +46,9 @@ const CoreSettingsPage = lazy(() => import("./CoreSettingsPage"));
 const GroupsPage = lazy(() => import("./GroupsPage"));
 const HostsPage = lazy(() => import("./HostsPage"));
 const HAProxyPage = lazy(() => import("./HAProxyPage"));
+const SSLPage = lazy(async () => ({
+	default: (await import("./SSLPage")).SSLPage,
+}));
 const IntegrationSettingsPage = lazy(async () => ({
 	default: (await import("./IntegrationSettingsPage")).IntegrationSettingsPage,
 }));
@@ -314,6 +317,10 @@ export const router = createBrowserRouter(
 				{
 					path: "settings",
 					element: <LazyPage Page={IntegrationSettingsPage} />,
+				},
+				{
+					path: "ssl",
+					element: <LazyPage Page={SSLPage} />,
 				},
 				{
 					path: "placeholders",

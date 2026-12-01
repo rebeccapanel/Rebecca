@@ -3,7 +3,7 @@ import { parseSettingsHash } from "./settingsTabs";
 
 describe("parseSettingsHash", () => {
 	it("selects direct tabs and keeps focus parameters", () => {
-		expect(parseSettingsHash("#ssl").index).toBe(3);
+		expect(parseSettingsHash("#subscriptions").index).toBe(2);
 		expect(parseSettingsHash("#telegram?focus=periodic-backup")).toEqual({
 			tab: "telegram",
 			focus: "periodic-backup",

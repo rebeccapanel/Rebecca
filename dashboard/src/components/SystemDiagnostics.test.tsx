@@ -118,7 +118,7 @@ describe("dashboard diagnostic navigation", () => {
 			["outbound", "/xray-settings?target=master#outbounds"],
 			["outbound_subscription", "/xray-settings?target=master#outbounds"],
 			["haproxy", "/haproxy"],
-			["certificate", "/settings#ssl"],
+			["certificate", "/ssl"],
 			["telegram", "/settings#telegram"],
 			["backup", "/settings#telegram?focus=periodic-backup"],
 			["database", "/phpmyadmin"],

@@ -692,7 +692,7 @@ export const ExternalAppsPage = () => {
 											showSearch
 											emptyText={t("externalApps.noCertificates")}
 										/>
-										<RouterLink to="/settings#ssl" className="mt-1 inline-flex text-sm text-primary">
+										<RouterLink to="/ssl" className="mt-1 inline-flex text-sm text-primary">
 											{t("externalApps.openSSLManager")}
 										</RouterLink>
 									</FormField>
