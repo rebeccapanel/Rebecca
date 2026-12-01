@@ -97,17 +97,25 @@ func (s *Server) handleCertificatePath(w http.ResponseWriter, r *http.Request) {
 			return
 		case http.MethodPut:
 			var payload struct {
-				ServeTLS *bool `json:"serve_tls"`
+				ServeTLS  *bool `json:"serve_tls"`
+				AutoRenew *bool `json:"auto_renew"`
 			}
 			if err := decodeOptionalJSON(r, &payload); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			if payload.ServeTLS == nil {
-				writeError(w, http.StatusBadRequest, "serve_tls is required")
+			if payload.ServeTLS == nil && payload.AutoRenew == nil {
+				writeError(w, http.StatusBadRequest, "serve_tls or auto_renew is required")
 				return
 			}
-			record, err := s.certificateManager.SetServeTLS(r.Context(), parts[0], *payload.ServeTLS)
+			var record certificateapp.Record
+			var err error
+			if payload.ServeTLS != nil {
+				record, err = s.certificateManager.SetServeTLS(r.Context(), parts[0], *payload.ServeTLS)
+			}
+			if err == nil && payload.AutoRenew != nil {
+				record, err = s.certificateManager.SetAutoRenew(r.Context(), parts[0], *payload.AutoRenew)
+			}
 			writeCertificateResponse(w, record, err)
 			return
 		}

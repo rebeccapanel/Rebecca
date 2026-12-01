@@ -218,6 +218,7 @@ export interface SubscriptionCertificate {
 	issuer: string | null;
 	fingerprint_sha256: string | null;
 	auto_renew: boolean;
+	auto_renew_supported: boolean;
 	serve_tls: boolean;
 	node_id?: number | null;
 }
@@ -933,6 +934,19 @@ export const deleteSubscriptionCertificate = async (
 	return apiFetch(
 		`/settings/subscriptions/certificates/${encodeURIComponent(domain)}`,
 		{ method: "DELETE" },
+	);
+};
+
+export const updateSubscriptionCertificateAutoRenew = async (
+	domain: string,
+	autoRenew: boolean,
+): Promise<SubscriptionCertificate> => {
+	return apiFetch(
+		`/settings/subscriptions/certificates/${encodeURIComponent(domain)}`,
+		{
+			method: "PUT",
+			body: JSON.stringify({ auto_renew: autoRenew }),
+		},
 	);
 };
 

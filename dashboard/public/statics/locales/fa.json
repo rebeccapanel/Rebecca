@@ -2300,6 +2300,7 @@
 	"settings.subscriptions.certificateRenewed": "درخواست تمدید ارسال شد.",
 	"settings.subscriptions.certificateRevoked": "گواهی لغو شد.",
 	"settings.subscriptions.certificateDeleted": "گواهی حذف شد.",
+	"settings.subscriptions.certificateAutoRenewUpdated": "تنظیم تمدید خودکار گواهی ذخیره شد.",
 	"settings.subscriptions.certificateServingUpdated": "سرو گواهی TLS به‌روزرسانی شد.",
 	"settings.subscriptions.certificateMissingInput": "فیلدهای الزامی گواهی را کامل کنید.",
 	"settings.subscriptions.editTemplateTitle": "ویرایش تمپلیت",

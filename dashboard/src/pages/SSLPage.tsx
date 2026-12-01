@@ -32,6 +32,7 @@ import {
 	renewSubscriptionCertificate,
 	type SubscriptionCertificate,
 	type SubscriptionSettingsBundle,
+	updateSubscriptionCertificateAutoRenew,
 	updateSubscriptionCertificateServing,
 	revokeSubscriptionCertificate,
 } from "service/settings";
@@ -111,6 +112,7 @@ export const SSLPage = () => {
 						}
 					: prev,
 		);
+		void queryClient.invalidateQueries({ queryKey: ["subscription-settings"] });
 	};
 
 	const issueCertificateMutation = useMutation({ mutationFn: issueSubscriptionCertificate, onSuccess: (cert) => {
@@ -188,11 +190,20 @@ export const SSLPage = () => {
 						: prev,
 			);
 			setCertificateAction(null);
+			void queryClient.invalidateQueries({ queryKey: ["subscription-settings"] });
 			toast.success(t("settings.subscriptions.certificateDeleted"), { duration: 3000 });
 		},
 		onError: (error) => {
 			generateErrorMessage(error, toast);
 		}, });
+	const certificateAutoRenewMutation = useMutation({ mutationFn: ({ domain, enabled }: { domain: string; enabled: boolean }) =>
+			updateSubscriptionCertificateAutoRenew(domain, enabled), onSuccess: (cert) => {
+				updateCertificateCache(cert);
+				toast.success(t("settings.subscriptions.certificateAutoRenewUpdated"), { duration: 3000 });
+			},
+			onError: (error) => {
+				generateErrorMessage(error, toast);
+			}, });
 	const certificateServingMutation = useMutation({ mutationFn: ({ domain, enabled }: { domain: string; enabled: boolean }) =>
 			updateSubscriptionCertificateServing(domain, enabled), onSuccess: (cert) => {
 				updateCertificateCache(cert);
@@ -398,22 +409,35 @@ export const SSLPage = () => {
 									domain: certificate.domain,
 									enabled: checked,
 								})} />
-						{certificate.auto_renew ? (
-							<Badge className="bg-teal-100 text-teal-800 hover:bg-teal-200 dark:bg-teal-500/20 dark:text-teal-200">
-								{t("settings.subscriptions.autoRenew")}
-							</Badge>
-						) : null}
 					</div>
 				),
 			},
+			{
+				id: "auto-renew",
+				sortValue: (certificate) => (certificate.auto_renew ? 1 : 0),
+				header: t("settings.subscriptions.autoRenew"),
+				priority: "high",
+				mobilePriority: 4,
+				mobileMetaLabel: t("settings.subscriptions.autoRenew"),
+				cell: (certificate) => (
+					<Switch aria-label={t("settings.subscriptions.autoRenew")} checked={certificate.auto_renew} disabled={
+							certificateAutoRenewMutation.isPending ||
+							!certificate.auto_renew_supported ||
+							certificate.status === "revoked"
+						} onCheckedChange={(checked: boolean) => certificateAutoRenewMutation.mutate({
+								domain: certificate.domain,
+								enabled: checked,
+							})} />
+				),
+			},
 		],
-		[certificateServingMutation, t],
+		[certificateAutoRenewMutation, certificateServingMutation, t],
 	);
 	const certificateRowActions = (
 		certificate: SubscriptionCertificate,
 	): DataTableRowAction<SubscriptionCertificate>[] => {
 		const actions: DataTableRowAction<SubscriptionCertificate>[] = [];
-		if (certificate.auto_renew && certificate.status !== "revoked") {
+		if (certificate.auto_renew_supported && certificate.status !== "revoked") {
 			actions.push({
 				id: "renew",
 				label: t("settings.subscriptions.renewAction"),

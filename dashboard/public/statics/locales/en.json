@@ -2304,6 +2304,7 @@
 	"settings.subscriptions.certificateRenewed": "Renewal request sent.",
 	"settings.subscriptions.certificateRevoked": "Certificate revoked.",
 	"settings.subscriptions.certificateDeleted": "Certificate deleted.",
+	"settings.subscriptions.certificateAutoRenewUpdated": "Certificate auto-renew setting saved.",
 	"settings.subscriptions.certificateServingUpdated": "TLS serving updated.",
 	"settings.subscriptions.certificateMissingInput": "Complete the required certificate fields.",
 	"settings.subscriptions.editTemplateTitle": "Edit template",
