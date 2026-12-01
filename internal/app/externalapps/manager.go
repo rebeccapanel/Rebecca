@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -1823,6 +1824,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		record, err := m.installMirzaBot(r.Context(), payload)
 		if err != nil {
+			log.Printf("[ExternalApps] ERROR MirzaBot install failed domain=%q: %v", payload.Domain, err)
 			writeExternalAppError(w, err)
 			return
 		}
@@ -1844,6 +1846,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		record, err := m.installFaoximaBot(r.Context(), payload)
 		if err != nil {
+			log.Printf("[ExternalApps] ERROR Faoxima install failed domain=%q: %v", payload.Domain, err)
 			writeExternalAppError(w, err)
 			return
 		}
