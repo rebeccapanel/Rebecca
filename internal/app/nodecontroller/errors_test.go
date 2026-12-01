@@ -3,6 +3,7 @@ package nodecontroller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -76,5 +77,13 @@ func TestFriendlyNodeErrorClassifiesDNSAndTLS(t *testing.T) {
 				t.Fatalf("unexpected error: got %q want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFriendlyNodeErrorKeepsReasonWhenNodeRefusesRequest(t *testing.T) {
+	reason := "obtain certificate for 203.0.113.10 with HTTP-01 on port 80: listen tcp :80: bind: address already in use"
+	err := friendlyNodeError("issue certificate", 79, status.Error(codes.FailedPrecondition, reason))
+	if !strings.Contains(err.Error(), "address already in use") {
+		t.Fatalf("node's reason was dropped: %v", err)
 	}
 }
