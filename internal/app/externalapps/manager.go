@@ -635,12 +635,12 @@ func (m *Manager) certificateDomain(ctx context.Context, requested string) (stri
 			continue
 		}
 		found = true
-		if (record.Status == "active" || record.Status == "expiring") && record.ServeTLS {
+		if record.Status == "active" || record.Status == "expiring" {
 			return requested, nil
 		}
 	}
 	if found {
-		return "", errors.New("select an active managed certificate that is enabled for SNI serving")
+		return "", errors.New("select a managed certificate that is currently valid")
 	}
 	return "", errors.New("a managed SSL certificate is required for this domain")
 }
