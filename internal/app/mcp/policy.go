@@ -77,7 +77,7 @@ func Classify(method, p string) Action {
 		return ActionDestructive
 	}
 	for _, segment := range strings.Split(strings.ToLower(p), "/") {
-		for _, word := range []string{"delete", "reset", "revoke", "restart", "reboot", "reload", "import", "regenerate", "update", "disable", "actions", "bulk", "propagate", "apply"} {
+		for _, word := range []string{"delete", "reset", "revoke", "restart", "reboot", "reload", "import", "regenerate", "update", "disable", "actions", "bulk", "propagate", "apply", "rollback", "revert", "install", "charge"} {
 			if strings.Contains(segment, word) {
 				return ActionDestructive
 			}
