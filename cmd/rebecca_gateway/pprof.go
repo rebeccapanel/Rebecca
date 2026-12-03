@@ -4,14 +4,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
-	"os"
-	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/logging"
 )
 
-func startPprof() {
-	addr := strings.TrimSpace(os.Getenv("REBECCA_PPROF_ADDR"))
+func startPprof(addr string) {
 	if addr == "" {
 		return
 	}

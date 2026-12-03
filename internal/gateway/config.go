@@ -12,6 +12,7 @@ import (
 type Config struct {
 	Addr                 string
 	ExtraListenPorts     []int
+	PprofAddr            string
 	TLSCertFile          string
 	TLSKeyFile           string
 	CertificateBase      string
@@ -29,6 +30,7 @@ func LoadConfig() Config {
 	proxyProtocol, proxyProtocolPolicy := parseProxyProtocolConfig(env)
 	return Config{
 		Addr:                 gatewayListenAddr(env),
+		PprofAddr:            lookupEnv(env, "REBECCA_PPROF_ADDR", ""),
 		TLSCertFile:          lookupEnv(env, "UVICORN_SSL_CERTFILE", ""),
 		TLSKeyFile:           lookupEnv(env, "UVICORN_SSL_KEYFILE", ""),
 		CertificateBase:      lookupEnv(env, "REBECCA_CERT_BASE", "/var/lib/rebecca/certificates"),
