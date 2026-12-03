@@ -552,6 +552,9 @@ func (s *Server) handleDeleteAdmin(w http.ResponseWriter, r *http.Request, usern
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM admin_api_keys WHERE admin_id = ?`, target.ID); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM mcp_tokens WHERE admin_id = ?`, target.ID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM admin_sessions WHERE admin_id = ?`, target.ID); err != nil {
 			return err
 		}

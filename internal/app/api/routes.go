@@ -47,6 +47,8 @@ func withAPIRequestBodyLimit(next http.Handler) http.Handler {
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
+	// MCP tool calls run through the same chain as any other API request.
+	dispatch := withAPIRequestBodyLimit(s.withConfigSyncKick(r))
 
 	r.HandleFunc("/__rebecca_api/healthz", s.handleHealth)
 	if s.cfg.APIDocsEnabled {
@@ -96,10 +98,20 @@ func (s *Server) Handler() http.Handler {
 		s.registerNotificationRoutes(r)
 		s.registerNoteRoutes(r)
 		s.registerLabelRoutes(r)
+		s.registerMCPRoutes(r, dispatch)
 	})
 
 	r.NotFound(s.handleHomeOrSubscriptionPath)
-	return &externalAppAwareHandler{apps: s.externalApps, next: withAPIRequestBodyLimit(s.withConfigSyncKick(r))}
+	return &externalAppAwareHandler{apps: s.externalApps, next: dispatch}
+}
+
+func (s *Server) registerMCPRoutes(r chi.Router, dispatch http.Handler) {
+	r.HandleFunc("/mcp", s.handleMCP(dispatch))
+	r.HandleFunc("/mcp/settings", s.requireMCPManager(s.handleMCPSettings))
+	r.HandleFunc("/mcp/memory/*", s.requireMCPManager(s.handleMCPMemory))
+	r.HandleFunc("/mcp/memory", s.requireMCPManager(s.handleMCPMemory))
+	r.HandleFunc("/mcp/tokens/*", s.requireMCPManager(s.handleMCPTokens))
+	r.HandleFunc("/mcp/tokens", s.requireMCPManager(s.handleMCPTokens))
 }
 
 func (s *Server) registerAdminRoutes(r chi.Router) {

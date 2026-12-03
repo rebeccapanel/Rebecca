@@ -46,6 +46,9 @@ const CoreSettingsPage = lazy(() => import("./CoreSettingsPage"));
 const GroupsPage = lazy(() => import("./GroupsPage"));
 const HostsPage = lazy(() => import("./HostsPage"));
 const HAProxyPage = lazy(() => import("./HAProxyPage"));
+const McpPage = lazy(async () => ({
+	default: (await import("./McpPage")).McpPage,
+}));
 const SSLPage = lazy(async () => ({
 	default: (await import("./SSLPage")).SSLPage,
 }));
@@ -317,6 +320,10 @@ export const router = createBrowserRouter(
 				{
 					path: "settings",
 					element: <LazyPage Page={IntegrationSettingsPage} />,
+				},
+				{
+					path: "mcp",
+					element: <LazyPage Page={McpPage} />,
 				},
 				{
 					path: "ssl",

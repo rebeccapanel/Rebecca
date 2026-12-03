@@ -1188,6 +1188,12 @@ function AppLayoutContent() {
 				{ label: t("sidebar.groups.system", "System") },
 				{ label: t("settings.ssl.tabTitle"), path: "/ssl" },
 			];
+		} else if (path === "/mcp") {
+			items = [
+				{ label: t("dashboard"), path: "/" },
+				{ label: t("sidebar.groups.system", "System") },
+				{ label: t("mcp.menu"), path: "/mcp" },
+			];
 		} else if (path === "/api-docs") {
 			items = [
 				{ label: t("dashboard"), path: "/" },
