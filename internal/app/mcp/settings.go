@@ -65,8 +65,6 @@ func DefaultSettings() Settings {
 	}
 }
 
-// Normalize keeps the built-in category list authoritative so a stored document from
-// an older build gains new categories with their safe defaults.
 func Normalize(in Settings) (Settings, error) {
 	out := in
 	if len(out.Instructions) > maxInstructions {

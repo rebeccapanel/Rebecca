@@ -47,7 +47,6 @@ func withAPIRequestBodyLimit(next http.Handler) http.Handler {
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	// MCP tool calls run through the same chain as any other API request.
 	dispatch := withAPIRequestBodyLimit(s.withConfigSyncKick(r))
 
 	r.HandleFunc("/__rebecca_api/healthz", s.handleHealth)

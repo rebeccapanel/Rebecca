@@ -133,4 +133,7 @@ func TestMCPEnforcesItsOwnPermissions(t *testing.T) {
 	if text, failed := call("describe_endpoint", `{"method":"GET","path":"/api/users"}`); failed || strings.Contains(text, `"$ref"`) {
 		t.Fatalf("describe: %s", text)
 	}
+	if text, isError := call("call_api", `{"method":"GET","path":"/api/core/logs"}`); !isError || !strings.Contains(text, "live streams") {
+		t.Fatalf("a websocket route must fail cleanly: %s", text)
+	}
 }

@@ -46,8 +46,6 @@ func Categorize(p string) string {
 	return "other"
 }
 
-// Blocked lists what no permission can open: credentials that would let the client
-// escape its MCP limits, and raw database access.
 func Blocked(p string) bool {
 	if !strings.HasPrefix(p, "/api/") || path.Clean(p) != p || strings.ContainsAny(p, "?#%\\") {
 		return true

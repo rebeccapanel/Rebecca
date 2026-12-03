@@ -37,8 +37,7 @@ type Response struct {
 type Server struct {
 	Store   Store
 	Catalog Catalog
-	// Call runs a panel API request as the token's admin.
-	Call func(ctx context.Context, method, path string, query url.Values, body []byte) (int, []byte, error)
+	Call    func(ctx context.Context, method, path string, query url.Values, body []byte) (int, []byte, error)
 }
 
 func ErrorResponse(id json.RawMessage, code int, message string) *Response {
@@ -48,7 +47,6 @@ func ErrorResponse(id json.RawMessage, code int, message string) *Response {
 	return &Response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}}
 }
 
-// Handle returns nil for notifications, which get no response body.
 func (s Server) Handle(ctx context.Context, settings Settings, req Request) *Response {
 	if len(req.ID) == 0 {
 		return nil

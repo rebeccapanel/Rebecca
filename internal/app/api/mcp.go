@@ -33,8 +33,6 @@ func canUseMCP(admin adminapp.Admin) bool {
 	return admin.Role == adminapp.RoleFullAccess || (admin.Role == adminapp.RoleSudo && admin.Permissions.Sudo.Settings)
 }
 
-// handleMCP serves the Model Context Protocol over streamable HTTP. It only
-// accepts MCP tokens, which are useless against the rest of the API.
 func (s *Server) handleMCP(dispatch http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -127,7 +125,6 @@ func (r *mcpRecorder) WriteHeader(status int) {
 
 func (r *mcpRecorder) Write(p []byte) (int, error) {
 	r.WriteHeader(http.StatusOK)
-	// Keep a bounded prefix; the tool result is truncated far below this anyway.
 	if room := maxMCPBodyBytes - r.body.Len(); room > 0 {
 		r.body.Write(p[:min(room, len(p))])
 	}
@@ -135,8 +132,13 @@ func (r *mcpRecorder) Write(p []byte) (int, error) {
 }
 
 func (s *Server) mcpCall(dispatch http.Handler, principal adminPrincipal, outer *http.Request) func(context.Context, string, string, url.Values, []byte) (int, []byte, error) {
-	return func(parent context.Context, method, path string, query url.Values, body []byte) (int, []byte, error) {
-		// A fresh context keeps the outer router's state out of the inner request.
+	return func(parent context.Context, method, path string, query url.Values, body []byte) (status int, response []byte, failure error) {
+		defer func() {
+			if cause := recover(); cause != nil {
+				logging.Warnf(logging.ComponentAdmin, "mcp call failed method=%s path=%q cause=%v", method, path, cause)
+				failure = errors.New("this endpoint cannot be used through MCP; live streams are not supported")
+			}
+		}()
 		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), mcpPrincipalKey, principal))
 		defer cancel()
 		defer context.AfterFunc(parent, cancel)()
@@ -164,8 +166,6 @@ func (s *Server) mcpCall(dispatch http.Handler, principal adminPrincipal, outer 
 	}
 }
 
-// requireMCPManager guards the MCP page. Only a browser session may change what
-// MCP clients are allowed to do, so no API key or MCP token can widen itself.
 func (s *Server) requireMCPManager(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAdmin(func(w http.ResponseWriter, r *http.Request) {
 		principal := principalOf(r)
@@ -263,7 +263,6 @@ func (s *Server) handleMCPTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal := principalOf(r)
-	// Full access admins manage every token, others only their own.
 	scope := principal.ID
 	if principal.Context.Admin.Role == adminapp.RoleFullAccess {
 		scope = 0

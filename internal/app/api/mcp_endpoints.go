@@ -1,7 +1,5 @@
 package api
 
-// mcpExtraEndpoints lists routes the OpenAPI document does not describe yet, so
-// MCP clients can still discover them.
 var mcpExtraEndpoints = []string{
 	"GET /api/admins/speeds Live traffic speed per admin",
 	"GET /api/inbounds/speeds Live traffic speed per inbound",
@@ -61,7 +59,6 @@ var mcpExtraEndpoints = []string{
 	"GET /api/xray/ech Generate ECH keys",
 	"GET /api/xray/self-signed Generate a self-signed certificate",
 	"POST /api/xray/cert-hash Hash a certificate",
-	"GET /api/settings/subscriptions/certificates Managed certificates",
 	"POST /api/settings/subscriptions/certificates/issue-node Issue a certificate through a node",
 	"GET /api/settings/external-apps Hosted external applications",
 	"DELETE /api/settings/external-apps/{id} Remove an external application",

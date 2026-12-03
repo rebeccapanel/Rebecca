@@ -56,7 +56,6 @@ export const McpPage = () => {
 		queryFn: getMcpTokens,
 		enabled: settingsQuery.isSuccess,
 	});
-	// The AI writes memory too, so always show the stored state when the page opens.
 	const memoryQuery = useQuery({
 		queryKey: ["mcp-memory"],
 		queryFn: getMcpMemory,

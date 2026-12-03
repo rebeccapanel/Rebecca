@@ -101,7 +101,6 @@ func (s Store) Memories(ctx context.Context) ([]Memory, error) {
 	return out, rows.Err()
 }
 
-// SaveMemory creates an entry when id is zero and replaces it otherwise.
 func (s Store) SaveMemory(ctx context.Context, id int64, title, content string) (Memory, error) {
 	title, content = strings.TrimSpace(title), strings.TrimSpace(content)
 	if title == "" || content == "" || len(title) > maxMemoryTitle || len(content) > maxMemoryContent {
@@ -179,7 +178,6 @@ func (s Store) CreateToken(ctx context.Context, adminID int64, name string, days
 	return item, secret, err
 }
 
-// Tokens lists one admin's tokens, or every token when adminID is zero.
 func (s Store) Tokens(ctx context.Context, adminID int64) ([]Token, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.id, t.admin_id, COALESCE(a.username, ''), t.name, t.hint, t.created_at, t.last_used_at, t.expires_at
 FROM mcp_tokens t LEFT JOIN admins a ON a.id = t.admin_id WHERE ? = 0 OR t.admin_id = ? ORDER BY t.id`, adminID, adminID)

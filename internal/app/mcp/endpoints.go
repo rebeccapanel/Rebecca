@@ -20,8 +20,6 @@ type Catalog struct {
 	components map[string]map[string]any
 }
 
-// NewCatalog merges the OpenAPI document with routes it does not describe yet.
-// extra entries are "METHOD /api/path summary".
 func NewCatalog(openAPI []byte, extra []string) (Catalog, error) {
 	var doc struct {
 		Paths      map[string]map[string]any `json:"paths"`
