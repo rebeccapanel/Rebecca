@@ -187,11 +187,13 @@ func (s *Server) handleMyAccountNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.db.QueryContext(
 		r.Context(),
-		`SELECT node_id, COALESCE(node_name, ''), COALESCE(SUM(used_traffic), 0)
-FROM node_user_usages
-WHERE user_id IN (SELECT id FROM users WHERE admin_id = ?)
-GROUP BY node_id, node_name
-ORDER BY node_name`,
+		`SELECT nuu.node_id, COALESCE(n.name, CASE WHEN nuu.node_id IS NULL OR nuu.node_id = 0 THEN 'Master' ELSE '' END), COALESCE(SUM(nuu.used_traffic), 0)
+FROM node_user_usages nuu
+JOIN users u ON u.id = nuu.user_id
+LEFT JOIN nodes n ON n.id = nuu.node_id
+WHERE u.admin_id = ?
+GROUP BY nuu.node_id, n.name
+ORDER BY 2`,
 		principal.Context.Admin.ID,
 	)
 	if err != nil {
