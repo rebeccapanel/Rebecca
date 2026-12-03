@@ -229,16 +229,13 @@ func (r Repository) onlineUsers(ctx context.Context, adminID *int64) (int64, err
 
 func (r Repository) onlineUserStats(ctx context.Context, adminID *int64) (int64, int64, error) {
 	cutoff := r.timeArg(online.Cutoff(time.Now()))
-	clauses := []string{
-		"u.status != ?",
-		online.UserPredicate,
-	}
-	args := []any{"deleted", cutoff, cutoff, cutoff}
+	clauses := []string{"u.status != ?"}
+	args := []any{cutoff, cutoff, cutoff, "deleted"}
 	if adminID != nil {
 		clauses = append(clauses, "u.admin_id = ?")
 		args = append(args, *adminID)
 	}
-	query := `SELECT COUNT(u.id), COALESCE(SUM(COALESCE(u.used_traffic, 0)), 0) FROM users u WHERE ` + strings.Join(clauses, " AND ")
+	query := `SELECT COUNT(u.id), COALESCE(SUM(COALESCE(u.used_traffic, 0)), 0) FROM (` + online.UserIDsQuery + `) o JOIN users u ON u.id = o.user_id WHERE ` + strings.Join(clauses, " AND ")
 	var count, usage int64
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&count, &usage); err != nil {
 		return 0, 0, err
