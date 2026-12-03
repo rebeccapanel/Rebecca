@@ -435,6 +435,20 @@ func (r Repository) manageableInboundsWithTargets(ctx context.Context) ([]map[st
 	byTag := make(map[string]map[string]any)
 	order := make([]string, 0)
 	subscriptionTags := r.subscriptionOutboundTags(ctx)
+	directByTag := make(map[string][]string)
+	for _, item := range stored {
+		seenTags := map[string]bool{}
+		for _, inbound := range listOfMaps(item.Config["inbounds"]) {
+			tag := jsonvalue.String(inbound["tag"])
+			if tag == "" || seenTags[tag] {
+				continue
+			}
+			seenTags[tag] = true
+			directByTag[tag] = append(directByTag[tag], item.TargetID)
+		}
+	}
+	var defaultModeNodes []string
+	defaultModeLoaded := false
 	for _, item := range stored {
 		inbounds := listOfMaps(item.Config["inbounds"])
 		routingErrors := routingInboundErrors(item.Config, subscriptionTags)
@@ -449,13 +463,30 @@ func (r Repository) manageableInboundsWithTargets(ctx context.Context) ([]map[st
 			if _, exists := byTag[tag]; exists {
 				continue
 			}
-			direct, err := r.directTargetsForInbound(ctx, tag)
-			if err != nil {
-				return nil, err
-			}
-			effective, err := r.effectiveTargetsForInbound(ctx, tag, direct)
-			if err != nil {
-				return nil, err
+			direct := append([]string(nil), directByTag[tag]...)
+			sort.Strings(direct)
+			effective := direct
+			if hasTarget(direct, MasterTargetID) {
+				if !defaultModeLoaded {
+					nodes, err := r.defaultModeNodeTargets(ctx)
+					if err != nil {
+						return nil, err
+					}
+					defaultModeNodes = nodes
+					defaultModeLoaded = true
+				}
+				merged := map[string]bool{}
+				for _, id := range direct {
+					merged[id] = true
+				}
+				for _, id := range defaultModeNodes {
+					merged[id] = true
+				}
+				effective = make([]string, 0, len(merged))
+				for id := range merged {
+					effective = append(effective, id)
+				}
+				sort.Strings(effective)
 			}
 			sanitized := sanitizeInbound(inbound, direct, effective)
 			if err := inboundValidationError(inbound); err != nil {
@@ -477,6 +508,32 @@ func (r Repository) manageableInboundsWithTargets(ctx context.Context) ([]map[st
 		out = append(out, byTag[tag])
 	}
 	return out, nil
+}
+
+func hasTarget(targets []string, id string) bool {
+	for _, target := range targets {
+		if target == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (r Repository) defaultModeNodeTargets(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND COALESCE(xray_config_mode, ?) != ?`, ConfigModeDefault, ConfigModeCustom)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprintf("%s%d", NodePrefix, id))
+	}
+	return out, rows.Err()
 }
 
 type inboundMetadata struct {
