@@ -23,6 +23,8 @@ Generate the state key with `openssl rand -base64 32`. Keep the same key across 
 
 Open the node's edit form and expand **Management connection**. Select the direction and save the connection settings. The existing master-to-node proxy is edited in the regular node form. The reverse profile is independent and can be edited in the management section.
 
+For a master-to-node proxy, enter the proxy host and TCP port separately in the node form. The proxy must be reachable from the master and must allow TCP connections to the node's control port. With HTTP CONNECT or SOCKS5 enabled, the master sends the node's hostname to the proxy. Re-enter any existing proxy password whose leading or trailing spaces were removed by an older panel version.
+
 An upgraded and reachable node enrolls its public reverse identity automatically. The panel reports the requested and active directions while Rebecca verifies and activates the new path. A proxy failure during preparation leaves the previous route active. While an activation is awaiting confirmation, restore the requested path. Rebecca retries the same generation to resolve an interrupted activation. If the node was configured to listen only in reverse mode, enable its management listener and allow the incoming connection before requesting master-to-node mode.
 
 ## Bootstrap with no incoming access to the node

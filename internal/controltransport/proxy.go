@@ -29,6 +29,16 @@ type Proxy struct {
 	Password string `json:"password,omitempty"`
 }
 
+type ProxyAuthenticationError struct {
+	Type string
+}
+
+func (e *ProxyAuthenticationError) Error() string {
+	return e.Type + " proxy authentication was rejected"
+}
+
+func (e *ProxyAuthenticationError) Temporary() bool { return false }
+
 func (p Proxy) Validate() error {
 	if p.Type == "" {
 		if p.Host != "" || p.Port != 0 || p.Username != "" || p.Password != "" {
@@ -90,7 +100,16 @@ func (p Proxy) Dial(ctx context.Context, address string) (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		return dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", address)
+		conn, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", address)
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "socks connect" {
+			// x/net returns these SOCKS5 authentication failures without exported error types.
+			switch opErr.Err.Error() {
+			case "username/password authentication failed", "no acceptable authentication methods":
+				return nil, &ProxyAuthenticationError{Type: "SOCKS5"}
+			}
+		}
+		return conn, err
 	}
 	return dialHTTP(ctx, base, upstream, address, p)
 }
@@ -120,9 +139,18 @@ func dialHTTP(ctx context.Context, dialer *net.Dialer, proxyAddress, address str
 	}
 	header := &io.LimitedReader{R: conn, N: 16 << 10}
 	reader := bufio.NewReader(header)
-	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		return fail(errors.New("invalid or incomplete HTTP CONNECT response"))
+	var response *http.Response
+	for {
+		response, err = http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			return fail(errors.New("invalid or incomplete HTTP CONNECT response"))
+		}
+		if response.StatusCode < 100 || response.StatusCode >= 200 || response.StatusCode == http.StatusSwitchingProtocols {
+			break
+		}
+	}
+	if response.StatusCode == http.StatusProxyAuthRequired {
+		return fail(&ProxyAuthenticationError{Type: "HTTP CONNECT"})
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fail(fmt.Errorf("proxy refused CONNECT (HTTP %d)", response.StatusCode))

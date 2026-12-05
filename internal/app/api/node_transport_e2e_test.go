@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -33,6 +32,9 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	if binaryPath == "" || xray == "" {
 		t.Skip("set REBECCA_E2E_NODE and REBECCA_E2E_XRAY to built binaries")
 	}
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "127.0.0.1")
 	work := t.TempDir()
 	masterCert, masterKey := controlTestCertificate(t, work, "master")
 	nodeCert, nodeKey := controlTestCertificate(t, work, "node")
@@ -75,9 +77,13 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	stopWorker := startWorker(server.nodeController)
 	t.Cleanup(func() { stopWorker(); server.nodeController.CloseControlTransport() })
 
-	forward := newControlTestProxy(t, "http", nodeEndpoint)
-	reverseHTTP := newControlTestProxy(t, "http", endpoint)
-	reverseSOCKS := newControlTestProxy(t, "socks5", endpoint)
+	const forwardHost = "node-through-proxy.invalid"
+	const forwardPassword = " fixture "
+	forwardTarget := net.JoinHostPort(forwardHost, strconv.Itoa(nodePort))
+	forward := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword)
+	forwardSOCKS := newControlTestProxy(t, "socks5", forwardTarget, nodeEndpoint, forwardPassword)
+	reverseHTTP := newControlTestProxy(t, "http", endpoint, endpoint, "fixture")
+	reverseSOCKS := newControlTestProxy(t, "socks5", endpoint, endpoint, "fixture")
 
 	nodeDir := filepath.Join(work, "node-data")
 	if err := os.MkdirAll(nodeDir, 0700); err != nil {
@@ -108,9 +114,9 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		return string(encoded)
 	}
 	response := adminJSONRequest(t, server, http.MethodPost, "/api/node", token, jsonBody(map[string]any{
-		"name": "control-e2e", "address": "127.0.0.1", "port": nodePort, "api_port": xrayPort,
+		"name": "control-e2e", "address": forwardHost, "control_port": nodePort, "api_port": xrayPort,
 		"proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
-		"proxy_port": forward.port, "proxy_username": "profile", "proxy_password": "fixture",
+		"proxy_port": forward.port, "proxy_username": "profile", "proxy_password": forwardPassword,
 		"certificate": read(nodeCert), "certificate_key": read(nodeKey),
 	}))
 	if response.Code != http.StatusOK {
@@ -172,6 +178,47 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		res := health()
 		if !res.Connected || forward.accepted.Load() == 0 {
 			t.Fatal("master did not use the legacy proxy")
+		}
+	})
+	t.Run("legacy proxy changes validate and reconnect", func(t *testing.T) {
+		change := func(fields map[string]any, expected int) {
+			t.Helper()
+			rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(fields))
+			if rec.Code != expected {
+				t.Fatalf("update legacy node: %d %s, expected %d", rec.Code, rec.Body, expected)
+			}
+		}
+		rejectCredentials := func(p *controlTestProxy, kind string) {
+			t.Helper()
+			change(map[string]any{"proxy_password": "wrong"}, http.StatusOK)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, err := server.nodeController.Health(ctx, nodecontroller.Request{NodeID: 1})
+			if err == nil || !strings.Contains(err.Error(), kind+" proxy authentication was rejected") ||
+				strings.Contains(err.Error(), forwardPassword) || p.denied.Load() == 0 {
+				t.Fatalf("expected the proxy authentication failure, got %v", err)
+			}
+		}
+		rejectCredentials(forward, "HTTP CONNECT")
+		change(map[string]any{"proxy_type": "socks5", "proxy_port": forwardSOCKS.port, "proxy_password": forwardPassword}, http.StatusOK)
+		if !health().Connected || forwardSOCKS.accepted.Load() == 0 {
+			t.Fatal("master did not reconnect through SOCKS5")
+		}
+		change(map[string]any{"proxy_host": "http://127.0.0.1"}, http.StatusBadRequest)
+		if !health().Connected {
+			t.Fatal("an invalid proxy update changed the active profile")
+		}
+		rejectCredentials(forwardSOCKS, "SOCKS5")
+		change(map[string]any{"proxy_enabled": false, "proxy_type": "socks5", "proxy_host": "127.0.0.1", "address": "127.0.0.1"}, http.StatusOK)
+		assertDBInt64(t, server.db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND NOT proxy_enabled
+			AND proxy_type IS NULL AND proxy_host IS NULL AND proxy_port IS NULL AND proxy_username IS NULL AND proxy_password IS NULL`, 1)
+		if !health().Connected {
+			t.Fatal("direct connection did not recover after intentionally disabling the proxy")
+		}
+		change(map[string]any{"address": forwardHost, "proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
+			"proxy_port": forward.port, "proxy_username": "profile", "proxy_password": forwardPassword}, http.StatusOK)
+		if !health().Connected || forward.accepted.Load() < 2 {
+			t.Fatal("HTTP CONNECT did not recover after restoring the legacy profile")
 		}
 	})
 	// A second, direct-only node shares this master for the entire cutover.
@@ -431,7 +478,7 @@ type controlTestProxy struct {
 	denied   atomic.Int64
 }
 
-func newControlTestProxy(t *testing.T, kind, expected string) *controlTestProxy {
+func newControlTestProxy(t *testing.T, kind, target, backend, password string) *controlTestProxy {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -445,23 +492,23 @@ func newControlTestProxy(t *testing.T, kind, expected string) *controlTestProxy 
 			if err != nil {
 				return
 			}
-			go p.forward(conn, expected)
+			go p.forward(conn, target, backend, password)
 		}
 	}()
 	return p
 }
 
-func (p *controlTestProxy) forward(conn net.Conn, expected string) {
+func (p *controlTestProxy) forward(conn net.Conn, target, upstream, password string) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	reader := bufio.NewReader(conn)
 	switch p.kind {
 	case "http":
 		req, err := http.ReadRequest(reader)
-		if err != nil || req.Method != http.MethodConnect || req.Host != expected {
+		if err != nil || req.Method != http.MethodConnect || req.Host != target {
 			return
 		}
-		if req.Header.Get("Proxy-Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte("profile:fixture")) {
+		if req.Header.Get("Proxy-Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte("profile:"+password)) {
 			p.denied.Add(1)
 			_, _ = io.WriteString(conn, "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
 			return
@@ -476,19 +523,55 @@ func (p *controlTestProxy) forward(conn net.Conn, expected string) {
 			return
 		}
 		_, _ = conn.Write([]byte{5, 2})
-		if !exact("\x01\x07profile\x07fixture") {
+		if !exact("\x01\x07profile") {
+			return
+		}
+		size, err := reader.ReadByte()
+		if err != nil {
+			return
+		}
+		provided := make([]byte, int(size))
+		if _, err := io.ReadFull(reader, provided); err != nil {
+			return
+		}
+		if string(provided) != password {
 			p.denied.Add(1)
 			_, _ = conn.Write([]byte{1, 1})
 			return
 		}
 		_, _ = conn.Write([]byte{1, 0})
-		var address [10]byte
-		if _, err := io.ReadFull(reader, address[:]); err != nil || address[0] != 5 || address[1] != 1 || address[3] != 1 ||
-			net.JoinHostPort(net.IP(address[4:8]).String(), fmt.Sprint(binary.BigEndian.Uint16(address[8:]))) != expected {
+		var header [4]byte
+		if _, err := io.ReadFull(reader, header[:]); err != nil || header[0] != 5 || header[1] != 1 {
+			return
+		}
+		var sizeAndPort int
+		switch header[3] {
+		case 1:
+			sizeAndPort = 4 + 2
+		case 3:
+			length, err := reader.ReadByte()
+			if err != nil {
+				return
+			}
+			sizeAndPort = int(length) + 2
+		default:
+			return
+		}
+		address := make([]byte, sizeAndPort)
+		if _, err := io.ReadFull(reader, address); err != nil {
+			return
+		}
+		hostBytes := address[:sizeAndPort-2]
+		host := string(hostBytes)
+		if header[3] == 1 {
+			host = net.IP(hostBytes).String()
+		}
+		port := binary.BigEndian.Uint16(address[sizeAndPort-2:])
+		if net.JoinHostPort(host, strconv.Itoa(int(port))) != target {
 			return
 		}
 	}
-	backend, err := net.DialTimeout("tcp", expected, time.Second)
+	backend, err := net.DialTimeout("tcp", upstream, time.Second)
 	if err != nil {
 		return
 	}

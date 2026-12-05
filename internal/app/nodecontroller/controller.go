@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1156,19 +1157,25 @@ func (c Controller) dialDirect(ctx context.Context, node NodeRow, candidate bool
 				}
 				return cached.client, nil
 			}
-			c.nodeClients.Delete(nodeID)
-			_ = cached.client.Close()
+			if c.nodeClients.CompareAndDelete(nodeID, cached) {
+				_ = cached.client.Close()
+			}
 		}
 	}
-	errors := make([]string, 0, len(addresses))
+	dialErrors := make([]string, 0, len(addresses))
 	for _, address := range addresses {
 		attemptCtx, cancel := withNodeDialAttemptTimeout(ctx)
 		dialOptions := []grpc.DialOption{grpc.WithBlock(), grpc.WithNoProxy(), grpc.WithReturnConnectionError()}
 		if node.Proxy.enabled() {
-			dialOptions = append(dialOptions, grpc.WithContextDialer(node.Proxy.dialer()))
+			dialOptions = append(dialOptions, grpc.WithContextDialer(node.Proxy.dialer()), grpc.FailOnNonTempDialError(true))
 		}
-		client, err := nodeclient.Dial(attemptCtx, address, tlsConfig, dialOptions...)
+		// Pass the original hostname to CONNECT or SOCKS5 so the proxy can resolve it.
+		client, err := nodeclient.Dial(attemptCtx, "passthrough:///"+address, tlsConfig, dialOptions...)
 		cancel()
+		var rejected *controltransport.ProxyAuthenticationError
+		if errors.As(err, &rejected) {
+			return nil, rejected
+		}
 		if err == nil && !candidate {
 			// The dial deadline only covers transport setup. Reusing that context
 			// for Hello makes a slow TLS handshake leave no time for the first RPC.
@@ -1187,14 +1194,18 @@ func (c Controller) dialDirect(ctx context.Context, node NodeRow, candidate bool
 				actual, loaded := c.nodeClients.LoadOrStore(nodeID, cachedNodeClient{key: cacheKey, client: client})
 				if loaded {
 					_ = client.Close()
-					client = actual.(cachedNodeClient).client
+					cached := actual.(cachedNodeClient)
+					if cached.key != cacheKey || cached.client.State() == connectivity.Shutdown {
+						return nil, status.Error(codes.Unavailable, "node connection settings changed during dial")
+					}
+					client = cached.client
 				}
 			}
 			return client, nil
 		}
-		errors = append(errors, address+": "+err.Error())
+		dialErrors = append(dialErrors, address+": "+err.Error())
 	}
-	return nil, fmt.Errorf("node gRPC dial failed: %s", strings.Join(errors, "; "))
+	return nil, fmt.Errorf("node gRPC dial failed: %s", strings.Join(dialErrors, "; "))
 }
 
 func refreshNodeHandshake(ctx context.Context, client *nodeclient.Client) {

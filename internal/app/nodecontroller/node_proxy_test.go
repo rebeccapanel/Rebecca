@@ -120,7 +120,7 @@ func TestProxyCancellationStopsConnectAndKeepsAdmittedSocket(t *testing.T) {
 				}
 				close(received)
 				if admit {
-					_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\nearly")
+					_, _ = io.WriteString(conn, "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 Connection Established\r\n\r\nearly")
 				}
 				_, _ = io.Copy(conn, reader)
 			}()
