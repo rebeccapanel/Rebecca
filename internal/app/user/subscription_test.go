@@ -2221,7 +2221,7 @@ func TestSubscriptionPageTemplateIncludesOnHoldLinks(t *testing.T) {
 	}
 }
 
-func TestBundledSubscriptionPageTemplateRendersPanelStyleContext(t *testing.T) {
+func TestBundledSubscriptionPageTemplateRendersPanelContext(t *testing.T) {
 	template := readTestTemplateFile(t, filepath.Join("templates", "subscription", "index.html"))
 	onlineAt := "2026-07-01 10:20:30"
 	serviceName := "Premium Plan"
@@ -2242,20 +2242,7 @@ func TestBundledSubscriptionPageTemplateRendersPanelStyleContext(t *testing.T) {
 	}, []string{
 		"vless://id@example.com:443?security=tls&type=ws#Alpha",
 		"ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNz@example.net:8388#Beta",
-	}, "/sub/token/usage", "https://support.example", "Netiva", "token", map[string]any{
-		"wireguard": map[string]any{
-			"profiles": []WGProfile{{
-				HostTag:     "wg-edge",
-				Remark:      "WG Edge",
-				Filename:    "alice-wg-edge.conf",
-				DownloadURL: "/sub/token/wg/wg-edge.conf",
-				Link:        "wireguard://key@wg.example.com:51820?address=10.70.0.2%2F32&publickey=pub&reserved=0%2C0%2C0#WG",
-				Body:        "[Interface]\nPrivateKey = key\n",
-			}},
-		},
-		"ikev2":      []RemoteAccessInfo{{HostName: "IKE Edge", Server: "ike.example.com", Port: 500, Username: "alice", Password: "ike-password"}},
-		"anyconnect": []RemoteAccessInfo{{HostName: "Cisco Edge", Server: "cisco.example.com", Port: 443, Username: "alice", Password: "cisco-password"}},
-	})
+	}, "/sub/token/usage", "https://support.example", "Netiva", "token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2265,28 +2252,19 @@ func TestBundledSubscriptionPageTemplateRendersPanelStyleContext(t *testing.T) {
 		`data-online-at="2026-07-01 10:20:30"`,
 		`data-service-name="Premium Plan"`,
 		`data-profile-title="Netiva"`,
-		`href="https://support.example"`,
-		`id="langMenu"`,
-		`data-lang-choice="zh"`,
-		`id="appDownloadList"`,
-		`data-fallback-platform="android"`,
-		`class="rb-app-icon"`,
-		`https://raw.githubusercontent.com/2dust/v2rayNG/master/V2rayNG/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png`,
-		`appDownloadsTitle: 'Download apps'`,
-		`name: 'v2rayNG'`,
-		`var rawLinks = ['vless://id@example.com:443?security=tls&type=ws#Alpha', 'ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNz@example.net:8388#Beta'];`,
-		`id="wgProtocolPanel"`,
-		`id="wg-config-wg-edge"`,
-		`href="/sub/token/wg/wg-edge.conf"`,
-		`data-copy-target="wg-config-wg-edge"`,
-		`id="remoteAccessProtocolPanel"`,
-		`ike.example.com:500`,
-		`cisco.example.com:443`,
-		`ike-password`,
-		`cisco-password`,
+		`data-support-url="https://support.example"`,
+		`data-subscription-url="/sub/token"`,
+		`data-usage-url="/sub/token/usage"`,
+		`id="lang-menu"`,
+		`id="apps-list"`,
+		`id="vpn-tabs"`,
+		`id="vpn-list"`,
+		`"name": "v2rayNG"`,
+		"id=\"aurora-links\">vless://id@example.com:443?security=tls&amp;type=ws#Alpha\n" +
+			"ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNz@example.net:8388#Beta\n</script>",
 	} {
 		if !strings.Contains(html, expected) {
-			t.Fatalf("expected %q in rendered bundled template:\n%s", expected, html)
+			t.Errorf("expected %q in rendered bundled template", expected)
 		}
 	}
 }
