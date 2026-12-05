@@ -157,18 +157,8 @@ func TestShadowsocksTLSUsesClientNativeLinkWithoutLossyConversion(t *testing.T) 
 	if masks := listOfMaps(mapValue(stream["finalmask"])["tcp"]); len(masks) != 1 || jsonvalue.String(masks[0]["type"]) != "fragment" {
 		t.Fatalf("Xray JSON lost Shadowsocks FinalMask: %#v", stream)
 	}
-	if binary := strings.TrimSpace(os.Getenv("REBECCA_XRAY_TEST_BINARY")); binary != "" {
-		config, err := json.Marshal(configs[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(t.TempDir(), "config.json")
-		if err := os.WriteFile(path, config, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if output, err := exec.Command(binary, "run", "-test", "-config", path).CombinedOutput(); err != nil {
-			t.Fatalf("official Xray rejected Shadowsocks TLS: %v\n%s", err, output)
-		}
+	if binary := strings.TrimSpace(os.Getenv("REBECCA_XRAY_CURRENT_TEST_BINARY")); binary != "" {
+		assertOfficialXraySubscription(t, binary, body)
 	}
 	if _, err := renderClashLikeYAML("alice", []string{link}, true); err == nil {
 		t.Fatal("Mihomo conversion must reject native Shadowsocks TLS instead of silently emitting plain SS")
@@ -1984,14 +1974,14 @@ func TestGenericXrayJSONCurrentDialectAcceptedByOfficialXray(t *testing.T) {
 		t.Skip("set REBECCA_XRAY_CURRENT_TEST_BINARY to the official current Xray binary")
 	}
 	fm := url.QueryEscape(`{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","lengths":["3-5"],"delays":["10-20"],"maxSplit":"3"}}]}`)
-	kcp := "vless://11111111-1111-4111-8111-111111111111@example.com:443?type=kcp&security=none&encryption=none&seed=seed-value&headerType=dns&host=dns.example&mtu=1350&tti=20&fm=" + fm
+	kcp := "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:443?type=kcp&security=none&encryption=none&seed=seed-value&headerType=dns&host=dns.example&mtu=1350&tti=20&fm=" + fm
 	extra, err := json.Marshal(map[string]any{
 		"sessionIDPlacement": "query", "sessionIDKey": "sid", "sessionIDTable": "Base62", "sessionIDLength": "16-32",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	xhttp := "vless://22222222-2222-4222-8222-222222222222@example.com:443?type=xhttp&security=none&encryption=none&path=%2Fx&mode=packet-up&extra=" + url.QueryEscape(string(extra))
+	xhttp := "vless://22222222-2222-4222-8222-222222222222@127.0.0.1:443?type=xhttp&security=none&encryption=none&path=%2Fx&mode=packet-up&extra=" + url.QueryEscape(string(extra))
 	body, err := renderXrayJSONSubscription([]string{kcp, xhttp}, false)
 	if err != nil {
 		t.Fatal(err)

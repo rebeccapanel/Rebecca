@@ -766,7 +766,7 @@ func (r Repository) prepareInboundPayload(payload map[string]any, enforceTag str
 		return nil, err
 	}
 	if err := validateStreamCertificateFiles(inbound); err != nil {
-		return nil, fmt.Errorf("inbound %q TLS certificate: %w", tag, err)
+		return nil, fmt.Errorf("%w: inbound %q TLS certificate: %w", ErrInvalidInbound, tag, err)
 	}
 	return inbound, nil
 }

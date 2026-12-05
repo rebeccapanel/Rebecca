@@ -1421,7 +1421,7 @@
           "Nodes"
         ],
         "summary": "Get node control transport",
-        "description": "Administrator only. Returns requested and active direction, generation and reverse proxy settings without the password.",
+        "description": "Returns the requested and active management directions and their generations, the reverse connection state, and the saved reverse proxy configuration. Use the requested generation when submitting another change. The proxy password is omitted.",
         "operationId": "getNodeControlTransport",
         "parameters": [
           {
@@ -1442,7 +1442,7 @@
           "Nodes"
         ],
         "summary": "Request a node control transport change",
-        "description": "Administrator only. The previous working path remains active while the proposed path is verified.",
+        "description": "Requests a management direction or reverse proxy change for this node. Send the current requested generation to detect concurrent edits. The panel verifies the proposed path before switching the active connection.",
         "operationId": "putNodeControlTransport",
         "parameters": [
           {
@@ -1535,7 +1535,7 @@
           "Nodes"
         ],
         "summary": "Download reverse control bootstrap",
-        "description": "Administrator only. This file may include a proxy credential and should be stored privately.",
+        "description": "Downloads the bootstrap configuration for a node that must enroll through a reverse connection. Install it on the node before starting the agent. Treat the download as a secret because it can contain a proxy credential.",
         "operationId": "downloadNodeControlBootstrap",
         "parameters": [
           {
@@ -1564,7 +1564,7 @@
           "Nodes"
         ],
         "summary": "Revoke the reverse control identity",
-        "description": "Administrator only. Existing reverse sessions for the node are closed.",
+        "description": "Revokes the saved reverse identity and closes its active reverse sessions. Register a replacement identity before using reverse management for this node again.",
         "operationId": "revokeNodeControlIdentity",
         "parameters": [
           {
@@ -3364,7 +3364,7 @@
           "Settings"
         ],
         "summary": "Update a subscription placeholder policy",
-        "description": "Set separate expired, traffic-limited, and disabled subscription messages for one admin and service assignment.",
+        "description": "Sets the subscription messages returned for expired, traffic-limited, and disabled users associated with a specific administrator and service assignment.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JSON"
         },
@@ -3549,7 +3549,7 @@
           "Settings"
         ],
         "summary": "Delete subscription certificate",
-        "description": "Remove one managed certificate and its metadata. Requires sudo/full_access.",
+        "description": "Removes the managed subscription TLS certificate and its stored metadata for the domain in the path. This operation requires a sudo or full-access administrator.",
         "parameters": [
           {
             "name": "domain",
@@ -3577,7 +3577,7 @@
           "Settings"
         ],
         "summary": "Revoke subscription certificate",
-        "description": "Revoke an ACME certificate at its issuing CA and stop serving it through SNI. Requires sudo/full_access.",
+        "description": "Revokes the managed subscription TLS certificate for the specified domain at its issuing ACME CA and stops serving it through SNI. This operation requires a sudo or full-access administrator.",
         "parameters": [
           {
             "name": "domain",
