@@ -1,11 +1,9 @@
-import { Badge } from "components/ui/badge";
 import { Button } from "components/ui/button";
 import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "components/ui/popover";
-import { useSeasonal } from "contexts/SeasonalContext";
 import { AnimatePresence, motion } from "framer-motion";
 import { useDisclosure } from "hooks/useDisclosure";
 import { useMediaQuery } from "hooks/useMediaQuery";
@@ -14,7 +12,6 @@ import {
 	CalendarDays,
 	ChevronLeft,
 	ChevronRight,
-	Sparkles,
 } from "lucide-react";
 import {
 	type FC,
@@ -110,7 +107,6 @@ export const HeaderCalendar: FC<HeaderCalendarProps> = memo(
 		const [today, setToday] = useState(() => new Date());
 		const [displayDate, setDisplayDate] = useState(() => new Date());
 		const [monthDirection, setMonthDirection] = useState<1 | -1>(1);
-		const { isChristmas, window: seasonWindow } = useSeasonal();
 		const isDesktop = useMediaQuery("(min-width: 769px)");
 		const isPersian = Boolean(i18n.language?.startsWith("fa"));
 		const isRTL = i18n.dir(i18n.language) === "rtl";
@@ -208,16 +204,6 @@ export const HeaderCalendar: FC<HeaderCalendarProps> = memo(
 			setDisplayDate(new Date());
 		};
 
-		const christmasRange = useMemo(() => {
-			if (!seasonWindow) return null;
-			const locale = i18n.language || "en";
-			const formatter = new Intl.DateTimeFormat(locale, {
-				month: "short",
-				day: "numeric",
-			});
-			return `${formatter.format(seasonWindow.start)} - ${formatter.format(seasonWindow.end)}`;
-		}, [i18n.language, seasonWindow]);
-
 		const calendarContent = (
 			<div
 				dir={isRTL ? "rtl" : "ltr"}
@@ -247,12 +233,6 @@ export const HeaderCalendar: FC<HeaderCalendarProps> = memo(
 						<span className="text-[13px] font-bold text-panel-text">
 							{monthLabel}
 						</span>
-						{isChristmas ? (
-							<Badge className="inline-flex items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-[10px] font-semibold text-destructive">
-								<Sparkles className="size-3" />
-								{t("season.christmas")}
-							</Badge>
-						) : null}
 					</div>
 
 					<button
@@ -328,12 +308,6 @@ export const HeaderCalendar: FC<HeaderCalendarProps> = memo(
 						</motion.div>
 					</AnimatePresence>
 				</div>
-
-				{isChristmas && christmasRange ? (
-					<p className="pt-1 text-center text-[10px] text-panel-text-muted">
-						{t("season.window")} ({christmasRange})
-					</p>
-				) : null}
 			</div>
 		);
 

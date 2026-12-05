@@ -3017,8 +3017,6 @@
 	"sidebar.groups.system": "System",
 	"pages.xray.outbound.empty": "No outbound found",
 	"common.confirmDelete": "Delete this item?",
-	"season.christmas": "Christmas mode",
-	"season.window": "Holiday cheer is on",
 	"hostsDialog.rotationMode": "Selection mode",
 	"inbounds.randomPort": "Random",
 	"hostsDialog.rotationTTL": "TTL",

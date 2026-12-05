@@ -1141,8 +1141,6 @@
 	"theme.accent": "强调色",
 	"dateTimePicker.previousMonth": "上个月",
 	"dateTimePicker.nextMonth": "下个月",
-	"season.christmas": "圣诞模式",
-	"season.window": "节日氛围已开启",
 	"notifications.bell.label": "通知",
 	"notifications.inbox.markAllRead": "全部标记为已读",
 	"notifications.bell.empty": "暂无通知。",

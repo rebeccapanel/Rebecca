@@ -3023,8 +3023,6 @@
 	"sidebar.groups.system": "سیستم",
 	"pages.xray.outbound.empty": "هیچ اوتباندی یافت نشد",
 	"common.confirmDelete": "آیا از حذف این مورد اطمینان دارید؟",
-	"season.christmas": "حالت سال نو",
-	"season.window": "تم ویژه سال نو فعال است",
 	"hostsDialog.rotationMode": "حالت انتخاب",
 	"inbounds.randomPort": "تصادفی",
 	"hostsDialog.rotationTTL": "TTL",

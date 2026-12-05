@@ -1140,8 +1140,6 @@
 	"theme.accent": "Акцентный цвет",
 	"dateTimePicker.previousMonth": "Предыдущий месяц",
 	"dateTimePicker.nextMonth": "Следующий месяц",
-	"season.christmas": "Рождественский режим",
-	"season.window": "Праздничное настроение включено",
 	"notifications.bell.label": "Уведомления",
 	"notifications.inbox.markAllRead": "Отметить все как прочитанные",
 	"notifications.bell.empty": "Уведомлений пока нет.",
