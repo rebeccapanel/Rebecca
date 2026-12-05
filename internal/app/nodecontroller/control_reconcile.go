@@ -304,5 +304,12 @@ func (c Controller) lockCurrentTransportResult(ctx context.Context, node NodeRow
 			return nil, false
 		}
 	}
+	if active.ActiveDirection == controltransport.Direct && client != nil && c.nodeClients != nil {
+		latest, ok := c.nodeClients.Load(node.ID)
+		if !ok || latest.(cachedNodeClient).client != client {
+			unlock()
+			return nil, false
+		}
+	}
 	return unlock, true
 }

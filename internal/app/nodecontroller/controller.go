@@ -2,7 +2,6 @@ package nodecontroller
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -21,9 +20,7 @@ import (
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 	"github.com/rebeccapanel/rebecca/internal/controltransport"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 )
 
@@ -32,6 +29,7 @@ type Controller struct {
 	outboundSubs       outboundsubapp.Service
 	nodeLocks          *sync.Map
 	nodeClients        *sync.Map
+	directDialLocks    *sync.Map
 	metricsCache       *sync.Map
 	healthFailures     *sync.Map
 	runtimeDiagnostics *sync.Map
@@ -53,6 +51,7 @@ func NewController(repo Repository) Controller {
 		outboundSubs:       outboundsubapp.NewService(repo.db, repo.dialect),
 		nodeLocks:          &sync.Map{},
 		nodeClients:        &sync.Map{},
+		directDialLocks:    &sync.Map{},
 		metricsCache:       &sync.Map{},
 		healthFailures:     &sync.Map{},
 		runtimeDiagnostics: &sync.Map{},
@@ -62,7 +61,7 @@ func NewController(repo Repository) Controller {
 }
 
 func (c Controller) recordHealthFailure(ctx context.Context, nodeID int64, err error) int32 {
-	if err == nil || nodeID <= 0 {
+	if err == nil || nodeID <= 0 || errors.Is(err, errDirectConnectionChanged) {
 		return 0
 	}
 	if c.healthFailures == nil {
@@ -116,10 +115,20 @@ func (c Controller) lockNode(nodeID int64) func() {
 }
 
 func (c Controller) lockNodeContext(ctx context.Context, nodeID int64) (func(), error) {
-	if c.nodeLocks == nil {
+	return lockNodeSlot(ctx, c.nodeLocks, nodeID)
+}
+
+func lockNodeSlot(ctx context.Context, slots *sync.Map, nodeID int64) (func(), error) {
+	if slots == nil {
 		return func() {}, nil
 	}
-	value, _ := c.nodeLocks.LoadOrStore(nodeID, make(chan struct{}, 1))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	value, ok := slots.Load(nodeID)
+	if !ok {
+		value, _ = slots.LoadOrStore(nodeID, make(chan struct{}, 1))
+	}
 	slot := value.(chan struct{})
 	select {
 	case slot <- struct{}{}:
@@ -148,7 +157,9 @@ func (c Controller) Connect(ctx context.Context, req Request) (RuntimeResult, er
 	}
 	client, node, err := c.dial(ctx, req.NodeID)
 	if err != nil {
-		_ = c.repo.SetError(ctx, req.NodeID, err.Error())
+		if !errors.Is(err, errDirectConnectionChanged) {
+			_ = c.repo.SetError(ctx, req.NodeID, err.Error())
+		}
 		return RuntimeResult{}, friendlyNodeError("connect", req.NodeID, err)
 	}
 	supersededIDs, err := c.fullSyncOperationIDs(ctx, node.ID)
@@ -1132,82 +1143,6 @@ func (c Controller) dial(ctx context.Context, nodeID int64) (*nodeclient.Client,
 	return client, node, err
 }
 
-// A candidate is a disposable channel without Hello, which requires an active route.
-func (c Controller) dialDirect(ctx context.Context, node NodeRow, candidate bool) (*nodeclient.Client, error) {
-	nodeID := node.ID
-	if node.ProxyConfigured && !node.Proxy.enabled() {
-		return nil, fmt.Errorf("node proxy is enabled but its type is missing")
-	}
-	if err := controltransport.Proxy(node.Proxy).Validate(); err != nil {
-		return nil, err
-	}
-	tlsConfig, err := transportClientTLS(ctx, c.repo, node)
-	if err != nil {
-		return nil, err
-	}
-	addresses := NodeGRPCAddressCandidates(node.Address, node.Port, node.APIPort)
-	cacheKey := fmt.Sprintf("%s:%x:%s", strings.Join(addresses, ","), sha256.Sum256(tlsConfig.Certificates[0].Certificate[0]), node.Proxy.cacheKey())
-	if !candidate && c.nodeClients != nil {
-		if value, ok := c.nodeClients.Load(nodeID); ok {
-			cached := value.(cachedNodeClient)
-			state := cached.client.State()
-			if cached.key == cacheKey && state != connectivity.TransientFailure && state != connectivity.Shutdown {
-				if cached.client.HandshakeDue(nodeHandshakeRefreshInterval) {
-					refreshNodeHandshake(ctx, cached.client)
-				}
-				return cached.client, nil
-			}
-			if c.nodeClients.CompareAndDelete(nodeID, cached) {
-				_ = cached.client.Close()
-			}
-		}
-	}
-	dialErrors := make([]string, 0, len(addresses))
-	for _, address := range addresses {
-		attemptCtx, cancel := withNodeDialAttemptTimeout(ctx)
-		dialOptions := []grpc.DialOption{grpc.WithBlock(), grpc.WithNoProxy(), grpc.WithReturnConnectionError()}
-		if node.Proxy.enabled() {
-			dialOptions = append(dialOptions, grpc.WithContextDialer(node.Proxy.dialer()), grpc.FailOnNonTempDialError(true))
-		}
-		// Pass the original hostname to CONNECT or SOCKS5 so the proxy can resolve it.
-		client, err := nodeclient.Dial(attemptCtx, "passthrough:///"+address, tlsConfig, dialOptions...)
-		cancel()
-		var rejected *controltransport.ProxyAuthenticationError
-		if errors.As(err, &rejected) {
-			return nil, rejected
-		}
-		if err == nil && !candidate {
-			// The dial deadline only covers transport setup. Reusing that context
-			// for Hello makes a slow TLS handshake leave no time for the first RPC.
-			helloCtx, helloCancel := withNodeDialAttemptTimeout(ctx)
-			hello, helloErr := client.Control().Hello(helloCtx, &nodev1.HelloRequest{MasterId: "rebecca-master"})
-			helloCancel()
-			if helloErr != nil {
-				_ = client.Close()
-				err = helloErr
-			} else {
-				client.SetHandshake(hello.GetNodeVersion(), hello.GetRuntime().GetCapabilities())
-			}
-		}
-		if err == nil {
-			if !candidate && c.nodeClients != nil {
-				actual, loaded := c.nodeClients.LoadOrStore(nodeID, cachedNodeClient{key: cacheKey, client: client})
-				if loaded {
-					_ = client.Close()
-					cached := actual.(cachedNodeClient)
-					if cached.key != cacheKey || cached.client.State() == connectivity.Shutdown {
-						return nil, status.Error(codes.Unavailable, "node connection settings changed during dial")
-					}
-					client = cached.client
-				}
-			}
-			return client, nil
-		}
-		dialErrors = append(dialErrors, address+": "+err.Error())
-	}
-	return nil, fmt.Errorf("node gRPC dial failed: %s", strings.Join(dialErrors, "; "))
-}
-
 func refreshNodeHandshake(ctx context.Context, client *nodeclient.Client) {
 	helloCtx, cancel := withNodeDialAttemptTimeout(ctx)
 	defer cancel()
@@ -1217,11 +1152,6 @@ func refreshNodeHandshake(ctx context.Context, client *nodeclient.Client) {
 		return
 	}
 	client.SetHandshake(hello.GetNodeVersion(), hello.GetRuntime().GetCapabilities())
-}
-
-type cachedNodeClient struct {
-	key    string
-	client *nodeclient.Client
 }
 
 func (c Controller) finishRuntime(ctx context.Context, node NodeRow, state *nodev1.RuntimeState, message string) (RuntimeResult, error) {

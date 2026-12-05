@@ -650,16 +650,27 @@ func (h *reverseHub) drop(nodeID int64, keep uint64) {
 }
 
 func transportClientTLS(ctx context.Context, repo Repository, node NodeRow) (*tls.Config, error) {
-	defaults, err := repo.TLS(ctx)
+	material, err := transportTLSMaterial(ctx, repo, node)
 	if err != nil {
 		return nil, err
 	}
-	cert := firstNonEmpty(node.Certificate, defaults.Certificate)
-	key := firstNonEmpty(node.CertificateKey, defaults.Key)
-	if key == "" {
-		return nil, errors.New("node client certificate key is required")
+	return nodeclient.LoadClientTLSFromPEM(material)
+}
+
+func transportTLSMaterial(ctx context.Context, repo Repository, node NodeRow) (nodeclient.PEMTLSConfig, error) {
+	cert, key := node.Certificate, node.CertificateKey
+	if strings.TrimSpace(cert) == "" || strings.TrimSpace(key) == "" {
+		defaults, err := repo.TLS(ctx)
+		if err != nil {
+			return nodeclient.PEMTLSConfig{}, err
+		}
+		cert = firstNonEmpty(cert, defaults.Certificate)
+		key = firstNonEmpty(key, defaults.Key)
 	}
-	return nodeclient.LoadClientTLSFromPEM(nodeclient.PEMTLSConfig{
+	if key == "" {
+		return nodeclient.PEMTLSConfig{}, errors.New("node client certificate key is required")
+	}
+	return nodeclient.PEMTLSConfig{
 		ClientCertPEM: cert, ClientKeyPEM: key, ServerCertPEM: cert,
-	})
+	}, nil
 }

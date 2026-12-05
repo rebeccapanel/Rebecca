@@ -80,10 +80,10 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	const forwardHost = "node-through-proxy.invalid"
 	const forwardPassword = " fixture "
 	forwardTarget := net.JoinHostPort(forwardHost, strconv.Itoa(nodePort))
-	forward := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword)
-	forwardSOCKS := newControlTestProxy(t, "socks5", forwardTarget, nodeEndpoint, forwardPassword)
-	reverseHTTP := newControlTestProxy(t, "http", endpoint, endpoint, "fixture")
-	reverseSOCKS := newControlTestProxy(t, "socks5", endpoint, endpoint, "fixture")
+	forward := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword, nil)
+	forwardSOCKS := newControlTestProxy(t, "socks5", forwardTarget, nodeEndpoint, forwardPassword, nil)
+	reverseHTTP := newControlTestProxy(t, "http", endpoint, endpoint, "fixture", nil)
+	reverseSOCKS := newControlTestProxy(t, "socks5", endpoint, endpoint, "fixture", nil)
 
 	nodeDir := filepath.Join(work, "node-data")
 	if err := os.MkdirAll(nodeDir, 0700); err != nil {
@@ -172,6 +172,13 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		return res
 	}
+	change := func(t *testing.T, fields map[string]any, expected int) {
+		t.Helper()
+		rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(fields))
+		if rec.Code != expected {
+			t.Fatalf("update legacy node: %d %s, expected %d", rec.Code, rec.Body, expected)
+		}
+	}
 
 	t.Run("legacy direct path uses existing proxy", func(t *testing.T) {
 		wait(controltransport.Direct, 0)
@@ -181,16 +188,9 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 	})
 	t.Run("legacy proxy changes validate and reconnect", func(t *testing.T) {
-		change := func(fields map[string]any, expected int) {
-			t.Helper()
-			rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(fields))
-			if rec.Code != expected {
-				t.Fatalf("update legacy node: %d %s, expected %d", rec.Code, rec.Body, expected)
-			}
-		}
 		rejectCredentials := func(p *controlTestProxy, kind string) {
 			t.Helper()
-			change(map[string]any{"proxy_password": "wrong"}, http.StatusOK)
+			change(t, map[string]any{"proxy_password": "wrong"}, http.StatusOK)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err := server.nodeController.Health(ctx, nodecontroller.Request{NodeID: 1})
@@ -200,25 +200,95 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 			}
 		}
 		rejectCredentials(forward, "HTTP CONNECT")
-		change(map[string]any{"proxy_type": "socks5", "proxy_port": forwardSOCKS.port, "proxy_password": forwardPassword}, http.StatusOK)
+		change(t, map[string]any{"proxy_type": "socks5", "proxy_port": forwardSOCKS.port, "proxy_password": forwardPassword}, http.StatusOK)
 		if !health().Connected || forwardSOCKS.accepted.Load() == 0 {
 			t.Fatal("master did not reconnect through SOCKS5")
 		}
-		change(map[string]any{"proxy_host": "http://127.0.0.1"}, http.StatusBadRequest)
+		change(t, map[string]any{"proxy_host": "http://127.0.0.1"}, http.StatusBadRequest)
 		if !health().Connected {
 			t.Fatal("an invalid proxy update changed the active profile")
 		}
 		rejectCredentials(forwardSOCKS, "SOCKS5")
-		change(map[string]any{"proxy_enabled": false, "proxy_type": "socks5", "proxy_host": "127.0.0.1", "address": "127.0.0.1"}, http.StatusOK)
+		change(t, map[string]any{"proxy_enabled": false, "proxy_type": "socks5", "proxy_host": "127.0.0.1", "address": "127.0.0.1"}, http.StatusOK)
 		assertDBInt64(t, server.db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND NOT proxy_enabled
 			AND proxy_type IS NULL AND proxy_host IS NULL AND proxy_port IS NULL AND proxy_username IS NULL AND proxy_password IS NULL`, 1)
 		if !health().Connected {
 			t.Fatal("direct connection did not recover after intentionally disabling the proxy")
 		}
-		change(map[string]any{"address": forwardHost, "proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
+		change(t, map[string]any{"address": forwardHost, "proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
 			"proxy_port": forward.port, "proxy_username": "profile", "proxy_password": forwardPassword}, http.StatusOK)
 		if !health().Connected || forward.accepted.Load() < 2 {
 			t.Fatal("HTTP CONNECT did not recover after restoring the legacy profile")
+		}
+	})
+	t.Run("a proxy edit supersedes an in-flight connection", func(t *testing.T) {
+		entered, releaseTunnel := make(chan struct{}), make(chan struct{})
+		signal := sync.OnceFunc(func() { close(entered) })
+		release := sync.OnceFunc(func() { close(releaseTunnel) })
+		defer release()
+		slow := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword, func() {
+			signal()
+			<-releaseTunnel
+		})
+		change(t, map[string]any{"proxy_port": slow.port}, http.StatusOK)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, err := server.nodeController.Health(ctx, nodecontroller.Request{NodeID: 1})
+			result <- err
+		}()
+		select {
+		case <-ctx.Done():
+			t.Fatal("the old proxy did not receive CONNECT")
+		case <-entered:
+		}
+		change(t, map[string]any{"proxy_port": forward.port}, http.StatusOK)
+		release()
+		select {
+		case <-ctx.Done():
+			t.Fatal("the superseded dial did not return")
+		case err := <-result:
+			if err == nil || !strings.Contains(err.Error(), "node connection settings changed during dial") {
+				t.Fatalf("expected the old dial to be discarded, got %v", err)
+			}
+		}
+		if !health().Connected {
+			t.Fatal("the current proxy could not connect after the previous dial was discarded")
+		}
+	})
+	t.Run("concurrent direct probes share a connection", func(t *testing.T) {
+		proxy := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword, nil)
+		change(t, map[string]any{"proxy_port": proxy.port}, http.StatusOK)
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		const probes = 12
+		start := make(chan struct{})
+		type probeResult struct {
+			connected bool
+			err       error
+		}
+		results := make(chan probeResult, probes)
+		for range probes {
+			go func() {
+				<-start
+				result, err := server.nodeController.Health(ctx, nodecontroller.Request{NodeID: 1})
+				results <- probeResult{connected: result.Connected, err: err}
+			}()
+		}
+		close(start)
+		for range probes {
+			result := <-results
+			if result.err != nil || !result.connected {
+				t.Errorf("concurrent health probe failed: %v", result.err)
+			}
+		}
+		if tunnels := proxy.accepted.Load(); tunnels != 1 {
+			t.Fatalf("expected %d probes to use one proxy tunnel, got %d tunnels", probes, tunnels)
+		}
+		change(t, map[string]any{"proxy_port": forward.port}, http.StatusOK)
+		if !health().Connected {
+			t.Fatal("the original proxy did not reconnect")
 		}
 	})
 	// A second, direct-only node shares this master for the entire cutover.
@@ -478,7 +548,7 @@ type controlTestProxy struct {
 	denied   atomic.Int64
 }
 
-func newControlTestProxy(t *testing.T, kind, target, backend, password string) *controlTestProxy {
+func newControlTestProxy(t *testing.T, kind, target, backend, password string, beforeTunnel func()) *controlTestProxy {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -492,13 +562,13 @@ func newControlTestProxy(t *testing.T, kind, target, backend, password string) *
 			if err != nil {
 				return
 			}
-			go p.forward(conn, target, backend, password)
+			go p.forward(conn, target, backend, password, beforeTunnel)
 		}
 	}()
 	return p
 }
 
-func (p *controlTestProxy) forward(conn net.Conn, target, upstream, password string) {
+func (p *controlTestProxy) forward(conn net.Conn, target, upstream, password string, beforeTunnel func()) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	reader := bufio.NewReader(conn)
@@ -570,6 +640,9 @@ func (p *controlTestProxy) forward(conn net.Conn, target, upstream, password str
 		if net.JoinHostPort(host, strconv.Itoa(int(port))) != target {
 			return
 		}
+	}
+	if beforeTunnel != nil {
+		beforeTunnel()
 	}
 	backend, err := net.DialTimeout("tcp", upstream, time.Second)
 	if err != nil {
