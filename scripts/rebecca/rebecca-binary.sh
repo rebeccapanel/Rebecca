@@ -1576,6 +1576,45 @@ prepare_external_app_hosting() {
     colorized_echo green "PHP application hosting prerequisites are ready (Apache was not installed)."
 }
 
+prepare_external_app_php() {
+    if ! is_binary_install; then
+        colorized_echo red "PHP application hosting is available only in binary installations."
+        return 1
+    fi
+    local version="${1:-}" minimum="${2:-}" candidate extension
+    if ! [[ "$version" =~ ^8\.[0-9]$ && "$minimum" =~ ^8\.[0-9]\.[0-9]+$ ]]; then
+        colorized_echo red "Usage: prepare-external-app-php <branch> <minimum release>"
+        return 1
+    fi
+    command -v apt-get >/dev/null 2>&1 || {
+        colorized_echo red "Install PHP $minimum or newer with FPM manually, then retry."
+        return 1
+    }
+    apt-get update || return 1
+    candidate=$(apt-cache policy "php${version}-fpm" | awk '/Candidate:/{print $2}')
+    candidate="${candidate%%-*}"
+    if [ -z "$candidate" ] || ! dpkg --compare-versions "$candidate" ge "$minimum"; then
+        if ! grep -q '^ID=ubuntu' /etc/os-release; then
+            colorized_echo red "No PHP $minimum package is available. Add a repository that provides it, then retry."
+            return 1
+        fi
+        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common || return 1
+        add-apt-repository -y ppa:ondrej/php || return 1
+        apt-get update || return 1
+    fi
+    local packages=()
+    for extension in cli fpm mysql curl mbstring xml bcmath gd zip intl; do
+        packages+=("php${version}-${extension}")
+    done
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold "${packages[@]}" || return 1
+    systemctl enable "php${version}-fpm" >/dev/null 2>&1
+    systemctl restart "php${version}-fpm" || {
+        colorized_echo red "Could not start PHP $version FPM."
+        return 1
+    }
+    colorized_echo green "PHP $version is ready."
+}
+
 prepare_external_app_node_hosting() {
     if ! is_binary_install; then
         colorized_echo red "Node.js application hosting is available only in binary installations."
@@ -5178,6 +5217,7 @@ usage() {
     colorized_echo yellow "  enable-phpmyadmin - Enable phpMyAdmin for local MySQL/MariaDB"
     colorized_echo yellow "  disable-phpmyadmin - Disable phpMyAdmin"
     colorized_echo yellow "  prepare-external-app-hosting - Install PHP-FPM hosting prerequisites without Apache"
+    colorized_echo yellow "  prepare-external-app-php - Install or update one PHP branch for an application template"
     colorized_echo yellow "  prepare-external-app-node-hosting - Install an isolated Node.js LTS runtime"
     colorized_echo yellow "  edit            - Edit docker-compose.yml (via nano or vi editor)"
     colorized_echo yellow "  edit-env        - Edit environment file (via nano or vi editor)"
@@ -5239,6 +5279,7 @@ dispatch_command() {
         enable-phpmyadmin) enable_phpmyadmin "$@" ;;
         disable-phpmyadmin) disable_phpmyadmin "$@" ;;
         prepare-external-app-hosting) prepare_external_app_hosting "$@" ;;
+        prepare-external-app-php) prepare_external_app_php "$@" ;;
         prepare-external-app-node-hosting) prepare_external_app_node_hosting "$@" ;;
         ssl) ssl_command "$@" ;;
         edit) edit_command "$@" ;;

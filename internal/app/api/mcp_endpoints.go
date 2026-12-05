@@ -61,6 +61,7 @@ var mcpExtraEndpoints = []string{
 	"POST /api/xray/cert-hash Hash a certificate",
 	"POST /api/settings/subscriptions/certificates/issue-node Issue a certificate through a node",
 	"GET /api/settings/external-apps Hosted external applications",
+	"POST /api/settings/external-apps/amobot Install the AmoBot shop with domain, bot_token, panel_username and panel_password",
 	"DELETE /api/settings/external-apps/{id} Remove an external application",
 	"POST /api/settings/external-apps/{id}/enable Enable an external application",
 	"POST /api/settings/external-apps/{id}/disable Disable an external application",

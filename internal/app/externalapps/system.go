@@ -303,7 +303,7 @@ func externalAppPoolConfig(record Record, mirza bool) string {
 		disabledFunctions = "passthru,shell_exec,system,proc_open,popen,pcntl_exec"
 	}
 	maxChildren := 2
-	if record.Template == "faoxima" {
+	if record.Template == "faoxima" || record.Template == AmoBotTemplate {
 		maxChildren = 6
 	}
 	return fmt.Sprintf(`[%s]
