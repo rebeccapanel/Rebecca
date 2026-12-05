@@ -47,6 +47,7 @@ func withAPIRequestBodyLimit(next http.Handler) http.Handler {
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
+	dispatch := withAPIRequestBodyLimit(s.withConfigSyncKick(r))
 
 	r.HandleFunc("/__rebecca_api/healthz", s.handleHealth)
 	if s.cfg.APIDocsEnabled {
@@ -78,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	r.HandleFunc("/hosts", s.requireAdmin(s.handleHostsRoot))
 	r.HandleFunc("/sub/*", s.handleSubscriptionPath)
 	r.Get(notifications.ServiceWorkerPath, s.handleNotificationPushServiceWorker)
+	r.Get(notifications.UserServiceWorkerPath, s.handleSubscriptionPushServiceWorker)
 
 	r.Route("/api", func(r chi.Router) {
 		s.registerAdminRoutes(r)
@@ -95,10 +97,20 @@ func (s *Server) Handler() http.Handler {
 		s.registerNotificationRoutes(r)
 		s.registerNoteRoutes(r)
 		s.registerLabelRoutes(r)
+		s.registerMCPRoutes(r, dispatch)
 	})
 
 	r.NotFound(s.handleHomeOrSubscriptionPath)
-	return &externalAppAwareHandler{apps: s.externalApps, next: withAPIRequestBodyLimit(s.withConfigSyncKick(r))}
+	return &externalAppAwareHandler{apps: s.externalApps, next: dispatch}
+}
+
+func (s *Server) registerMCPRoutes(r chi.Router, dispatch http.Handler) {
+	r.HandleFunc("/mcp", s.handleMCP(dispatch))
+	r.HandleFunc("/mcp/settings", s.requireMCPManager(s.handleMCPSettings))
+	r.HandleFunc("/mcp/memory/*", s.requireMCPManager(s.handleMCPMemory))
+	r.HandleFunc("/mcp/memory", s.requireMCPManager(s.handleMCPMemory))
+	r.HandleFunc("/mcp/tokens/*", s.requireMCPManager(s.handleMCPTokens))
+	r.HandleFunc("/mcp/tokens", s.requireMCPManager(s.handleMCPTokens))
 }
 
 func (s *Server) registerAdminRoutes(r chi.Router) {
@@ -280,7 +292,7 @@ func (s *Server) withConfigSyncKick(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.URL.Path, "/push/") {
 			next.ServeHTTP(w, r)
 			return
 		}

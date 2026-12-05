@@ -56,6 +56,13 @@ export const generateRealityShortId =
 		return fetch<RealityShortIdResponse>("/xray/reality-shortid");
 	};
 
+export const fetchCertificateHash = async (body: {
+	certificate?: string;
+	certificate_file?: string;
+	server_name?: string;
+}): Promise<{ sha256: string }> =>
+	fetch<{ sha256: string }>("/xray/cert-hash", { method: "POST", body });
+
 export const generateEchCert = async (
 	sni: string,
 ): Promise<EchCertResponse> => {
@@ -75,6 +82,14 @@ export const generateAnyConnectSelfSigned = async (
 		`/xray/anyconnect-self-signed?${query.toString()}`,
 	);
 };
+
+export const generateSelfSignedCertificate = async (
+	name: string,
+): Promise<{ certificate: string; key: string; sha256: string }> =>
+	fetch<{ certificate: string; key: string; sha256: string }>(
+		"/xray/self-signed",
+		{ query: { name } },
+	);
 
 export const generateWGKeypair = async (): Promise<WGKeypairResponse> => {
 	return fetch<WGKeypairResponse>("/xray/wg-keypair");

@@ -31,6 +31,7 @@ import {
 	exportExternalAppDatabase,
 	getExternalApps,
 	getSubscriptionSettings,
+	installAmoBot,
 	installFaoxima,
 	installMirzaBot,
 	installExternalArchive,
@@ -40,7 +41,12 @@ import {
 	type ExternalAppRecord,
 } from "service/settings";
 
-type TemplateID = "archive" | "mirzabot" | "faoxima";
+type TemplateID = "archive" | "mirzabot" | "faoxima" | "amobot";
+const BOT_NAMES: Record<string, string> = {
+	mirzabot: "MirzaBot",
+	faoxima: "Faoxima",
+	amobot: "AmoBot",
+};
 type ArchiveRuntime = "php" | "static" | "node";
 
 const ExternalAppFilesModal = lazy(async () => ({
@@ -92,6 +98,8 @@ export const ExternalAppsPage = () => {
 	const [databasePassword, setDatabasePassword] = useState("");
 	const [botToken, setBotToken] = useState("");
 	const [adminID, setAdminID] = useState("");
+	const [panelUsername, setPanelUsername] = useState("");
+	const [panelPassword, setPanelPassword] = useState("");
 	const [hasDatabaseBackup, setHasDatabaseBackup] = useState(false);
 	const [databaseBackup, setDatabaseBackup] = useState<File | null>(null);
 	const [deleteTarget, setDeleteTarget] = useState<ExternalAppRecord | null>(
@@ -112,7 +120,7 @@ export const ExternalAppsPage = () => {
 	const [managerView, setManagerView] = useState<"file" | "php-config">("file");
 
 	const appsQuery = useQuery({ queryKey: ["external-apps"], queryFn: getExternalApps, refetchOnWindowFocus: false, });
-	const certificatesQuery = useQuery({ queryKey: ["subscription-settings"], queryFn: getSubscriptionSettings, refetchOnWindowFocus: false,
+	const certificatesQuery = useQuery({ queryKey: ["subscription-settings"], queryFn: getSubscriptionSettings, refetchOnWindowFocus: false, refetchOnMount: "always",
 			enabled: appsQuery.data?.supported === true, });
 	const apps = appsQuery.data?.apps ?? [];
 	const usedRootDomains = useMemo(
@@ -124,9 +132,8 @@ export const ExternalAppsPage = () => {
 		return (certificatesQuery.data?.certificates ?? [])
 			.filter(
 				(certificate) =>
-					certificate.serve_tls &&
-					(certificate.status === "active" ||
-						certificate.status === "expiring"),
+					certificate.status === "active" ||
+					certificate.status === "expiring",
 			)
 			.flatMap((certificate) => [
 				certificate.domain,
@@ -182,6 +189,17 @@ export const ExternalAppsPage = () => {
 					database_password: databasePassword,
 				});
 			}
+			if (template === "amobot") {
+				if (!botToken.trim() || !panelUsername.trim() || panelPassword.length < 8) {
+					throw new Error(t("externalApps.errors.amobotFieldsRequired"));
+				}
+				return installAmoBot({
+					domain,
+					bot_token: botToken.trim(),
+					panel_username: panelUsername.trim(),
+					panel_password: panelPassword,
+				});
+			}
 			if (!botToken.trim() || !adminID.trim()) {
 				throw new Error(t("externalApps.errors.botFieldsRequired"));
 			}
@@ -211,6 +229,8 @@ export const ExternalAppsPage = () => {
 				}
 				setBotToken("");
 				setAdminID("");
+				setPanelUsername("");
+				setPanelPassword("");
 				setHasDatabaseBackup(false);
 				setDatabaseBackup(null);
 				setCreateDialogOpen(false);
@@ -300,11 +320,7 @@ export const ExternalAppsPage = () => {
 				cell: (app) => (
 					<div className="flex flex-col gap-0 min-w-0! items-start">
 						<p className="font-semibold truncate">
-							{app.template === "mirzabot"
-								? "MirzaBot"
-								: app.template === "faoxima"
-									? "Faoxima"
-									: app.name}
+							{BOT_NAMES[app.template] ?? app.name}
 						</p>
 						<p className={cn(mutedColor, "text-[0.75rem] truncate")}>
 							{app.bot_username
@@ -338,11 +354,7 @@ export const ExternalAppsPage = () => {
 				cell: (app) => (
 					<div className="flex flex-row items-center gap-1.5 flex-wrap">
 						<Badge>
-							{app.template === "mirzabot"
-								? "MirzaBot"
-								: app.template === "faoxima"
-									? "Faoxima"
-								: app.runtime.toUpperCase()}
+							{BOT_NAMES[app.template] ?? app.runtime.toUpperCase()}
 						</Badge>
 						{app.php_version ? (
 							<Badge className="bg-purple-100 text-purple-800 hover:bg-purple-200 dark:bg-purple-500/20 dark:text-purple-200">PHP {app.php_version}</Badge>
@@ -400,7 +412,7 @@ export const ExternalAppsPage = () => {
 				onClick: () => setUpdateTarget(app),
 			});
 		}
-		if ((app.template === "mirzabot" || app.template === "faoxima") && app.has_database) {
+		if (BOT_NAMES[app.template] && app.has_database) {
 			actions.push({
 				id: "database-backup",
 				label: t("externalApps.downloadDatabaseBackup"),
@@ -673,12 +685,19 @@ export const ExternalAppsPage = () => {
 											options={[
 												{ value: "mirzabot", label: t("externalApps.mirzaTemplate") },
 												{ value: "faoxima", label: t("externalApps.faoximaTemplate") },
+												{ value: "amobot", label: t("externalApps.amobotTemplate") },
 												{ value: "archive", label: t("externalApps.archiveTemplate") },
 											]}
 										/>
-										{(template === "mirzabot" || template === "faoxima") && selectedTemplate?.source_url ? (
+										{BOT_NAMES[template] && selectedTemplate?.source_url ? (
 											<a href={selectedTemplate.source_url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm text-primary">
-												{t(template === "faoxima" ? "externalApps.latestFaoximaRelease" : "externalApps.latestRelease")}
+												{t(
+													template === "faoxima"
+														? "externalApps.latestFaoximaRelease"
+														: template === "amobot"
+															? "externalApps.latestAmoBotRelease"
+															: "externalApps.latestRelease",
+												)}
 												<ExternalLink className="w-[14px]" />
 											</a>
 										) : null}
@@ -692,14 +711,29 @@ export const ExternalAppsPage = () => {
 											showSearch
 											emptyText={t("externalApps.noCertificates")}
 										/>
-										<RouterLink to="/settings#ssl" className="mt-1 inline-flex text-sm text-primary">
+										<RouterLink to="/ssl" className="mt-1 inline-flex text-sm text-primary">
 											{t("externalApps.openSSLManager")}
 										</RouterLink>
 									</FormField>
 								</div>
 							</FormSection>
 
-							{template !== "archive" ? (
+							{template === "amobot" ? (
+								<FormSection>
+									<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+										<FormField label={requiredLabel(t("externalApps.botToken"))}>
+											<UiInput type="password" value={botToken} onChange={(event) => setBotToken(event.target.value)} autoComplete="off" />
+										</FormField>
+										<FormField label={requiredLabel(t("externalApps.panelUsername"))}>
+											<UiInput value={panelUsername} maxLength={64} dir="ltr" autoComplete="off" onChange={(event) => setPanelUsername(event.target.value)} />
+										</FormField>
+										<FormField label={requiredLabel(t("externalApps.panelPassword"))}>
+											<UiInput type="password" value={panelPassword} maxLength={72} autoComplete="new-password" onChange={(event) => setPanelPassword(event.target.value)} />
+										</FormField>
+									</div>
+									<p className="text-xs text-muted-foreground">{t("externalApps.amobotHint")}</p>
+								</FormSection>
+							) : template !== "archive" ? (
 								<FormSection>
 									<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 										<FormField label={requiredLabel(t("externalApps.botToken"))}>

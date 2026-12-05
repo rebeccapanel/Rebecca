@@ -43,23 +43,24 @@ var (
 )
 
 type Record struct {
-	ID                *int64   `json:"id"`
-	Domain            string   `json:"domain"`
-	AdminID           *int64   `json:"admin_id"`
-	Email             *string  `json:"email"`
-	Provider          *string  `json:"provider"`
-	AltNames          []string `json:"alt_names"`
-	LastIssuedAt      *string  `json:"last_issued_at"`
-	LastRenewedAt     *string  `json:"last_renewed_at"`
-	Path              string   `json:"path"`
-	Status            string   `json:"status"`
-	NotBefore         *string  `json:"not_before"`
-	NotAfter          *string  `json:"not_after"`
-	Issuer            *string  `json:"issuer"`
-	FingerprintSHA256 *string  `json:"fingerprint_sha256"`
-	AutoRenew         bool     `json:"auto_renew"`
-	ServeTLS          bool     `json:"serve_tls"`
-	NodeID            *int64   `json:"node_id"`
+	ID                 *int64   `json:"id"`
+	Domain             string   `json:"domain"`
+	AdminID            *int64   `json:"admin_id"`
+	Email              *string  `json:"email"`
+	Provider           *string  `json:"provider"`
+	AltNames           []string `json:"alt_names"`
+	LastIssuedAt       *string  `json:"last_issued_at"`
+	LastRenewedAt      *string  `json:"last_renewed_at"`
+	Path               string   `json:"path"`
+	Status             string   `json:"status"`
+	NotBefore          *string  `json:"not_before"`
+	NotAfter           *string  `json:"not_after"`
+	Issuer             *string  `json:"issuer"`
+	FingerprintSHA256  *string  `json:"fingerprint_sha256"`
+	AutoRenew          bool     `json:"auto_renew"`
+	AutoRenewSupported bool     `json:"auto_renew_supported"`
+	ServeTLS           bool     `json:"serve_tls"`
+	NodeID             *int64   `json:"node_id"`
 }
 
 type IssueRequest struct {
@@ -395,6 +396,28 @@ func (m *Manager) SetServeTLS(ctx context.Context, domain string, enabled bool) 
 	return m.Get(ctx, record.Domain)
 }
 
+func (m *Manager) SetAutoRenew(ctx context.Context, domain string, enabled bool) (Record, error) {
+	if !m.operationMutex.TryLock() {
+		return Record{}, ErrBusy
+	}
+	defer m.operationMutex.Unlock()
+
+	record, err := m.Get(ctx, domain)
+	if err != nil {
+		return Record{}, err
+	}
+	if enabled && !record.AutoRenewSupported {
+		return Record{}, fmt.Errorf("%w: this certificate cannot be renewed automatically", ErrUnsupported)
+	}
+	dir := filepath.Join(m.baseDir, record.Domain)
+	metadata := readMetadata(filepath.Join(dir, ".metadata"))
+	metadata["auto_renew"] = strconv.FormatBool(enabled)
+	if err := writeMetadata(dir, metadata); err != nil {
+		return Record{}, err
+	}
+	return m.Get(ctx, record.Domain)
+}
+
 func (m *Manager) Renew(ctx context.Context, domain string) (Record, error) {
 	if !m.operationMutex.TryLock() {
 		return Record{}, ErrBusy
@@ -634,6 +657,11 @@ func (m *Manager) store(ctx context.Context, domain string, adminID *int64, emai
 	if err := ensureChildPath(m.baseDir, dir); err != nil {
 		return Record{}, err
 	}
+	if _, set := metadata["auto_renew"]; !set {
+		if previous, exists := readMetadata(filepath.Join(dir, ".metadata"))["auto_renew"]; exists {
+			metadata["auto_renew"] = previous
+		}
+	}
 	if err := os.MkdirAll(m.baseDir, 0o700); err != nil {
 		return Record{}, fmt.Errorf("create certificate directory: %w", err)
 	}
@@ -766,7 +794,8 @@ func (m *Manager) enrich(record *Record) {
 		record.Status = "active"
 	}
 	provider := normalizeProvider(valueOrEmpty(record.Provider))
-	record.AutoRenew = (provider == "letsencrypt" || provider == "zerossl") && (strings.TrimSpace(metadata["certbot_cert_name"]) != "" || record.NodeID != nil)
+	record.AutoRenewSupported = (provider == "letsencrypt" || provider == "zerossl") && (strings.TrimSpace(metadata["certbot_cert_name"]) != "" || record.NodeID != nil)
+	record.AutoRenew = record.AutoRenewSupported && metadataAutoRenews(metadata)
 }
 
 type rowScanner interface {
@@ -1074,6 +1103,10 @@ func readMetadata(path string) map[string]string {
 
 func metadataServesTLS(metadata map[string]string) bool {
 	return strings.EqualFold(strings.TrimSpace(metadata["serve_tls"]), "true")
+}
+
+func metadataAutoRenews(metadata map[string]string) bool {
+	return !strings.EqualFold(strings.TrimSpace(metadata["auto_renew"]), "false")
 }
 
 func writeMetadata(dir string, metadata map[string]string) error {

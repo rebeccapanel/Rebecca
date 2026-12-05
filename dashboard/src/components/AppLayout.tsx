@@ -1156,7 +1156,6 @@ function AppLayoutContent() {
 				panel: t("settings.panel.tabTitle"),
 				telegram: t("settings.telegram"),
 				subscriptions: t("settings.subscriptions.tabTitle"),
-				ssl: t("settings.ssl.tabTitle"),
 			};
 			const activeSettingsTab = settingsTabs[hashKey] || settingsTabs.panel;
 			items = [
@@ -1182,6 +1181,18 @@ function AppLayoutContent() {
 				{ label: t("dashboard"), path: "/" },
 				{ label: t("sidebar.groups.system", "System") },
 				{ label: t("externalApps.menu"), path: "/external-apps" },
+			];
+		} else if (path === "/ssl") {
+			items = [
+				{ label: t("dashboard"), path: "/" },
+				{ label: t("sidebar.groups.system", "System") },
+				{ label: t("settings.ssl.tabTitle"), path: "/ssl" },
+			];
+		} else if (path === "/mcp") {
+			items = [
+				{ label: t("dashboard"), path: "/" },
+				{ label: t("sidebar.groups.system", "System") },
+				{ label: t("mcp.menu"), path: "/mcp" },
 			];
 		} else if (path === "/api-docs") {
 			items = [

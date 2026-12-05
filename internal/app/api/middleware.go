@@ -73,6 +73,9 @@ func (s *Server) requireSudo(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) authenticate(ctx context.Context, r *http.Request) (adminPrincipal, error) {
+	if principal, ok := ctx.Value(mcpPrincipalKey).(adminPrincipal); ok {
+		return principal, nil
+	}
 	token := bearerToken(r)
 	if token != "" {
 		authCtx, err := s.adminAuth.AuthenticateBearer(ctx, token)

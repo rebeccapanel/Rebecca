@@ -303,7 +303,7 @@ func externalAppPoolConfig(record Record, mirza bool) string {
 		disabledFunctions = "passthru,shell_exec,system,proc_open,popen,pcntl_exec"
 	}
 	maxChildren := 2
-	if record.Template == "faoxima" {
+	if record.Template == "faoxima" || record.Template == AmoBotTemplate {
 		maxChildren = 6
 	}
 	return fmt.Sprintf(`[%s]
@@ -1139,7 +1139,13 @@ func (m *Manager) telegramRequest(ctx context.Context, token, method string, pay
 		}
 		defer response.Body.Close()
 		if response.StatusCode != http.StatusOK {
-			return fmt.Errorf("Telegram API returned HTTP %d", response.StatusCode)
+			var failure struct {
+				Description string `json:"description"`
+			}
+			if json.NewDecoder(io.LimitReader(response.Body, 1<<16)).Decode(&failure) == nil && failure.Description != "" {
+				return fmt.Errorf("Telegram %s returned HTTP %d: %s", method, response.StatusCode, failure.Description)
+			}
+			return fmt.Errorf("Telegram %s returned HTTP %d", method, response.StatusCode)
 		}
 		if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(target); err != nil {
 			return errors.New("Telegram API returned an invalid response")

@@ -87,24 +87,6 @@
   --surface-dark: #ffffff;
 }
 
-/* Christmas seasonal palette, moved from chakra.config.ts. It comes after the theme blocks so it wins, as it did there. */
-.rb-seasonal-christmas {
-  --primary-50: #ffe6e6;
-  --primary-100: #ffcdd2;
-  --primary-200: #ef9a9a;
-  --primary-300: #e57373;
-  --primary-400: #ef5350;
-  --primary-500: #d32f2f;
-  --primary-600: #c62828;
-  --primary-700: #b71c1c;
-  --primary-800: #8d0f0f;
-  --primary-900: #5f0a0a;
-  --bg-light: #fdf7f2;
-  --bg-dark: #0b0f19;
-  --surface-light: #f7eee8;
-  --surface-dark: #172235;
-}
-
 @supports (height: 100svh) {
   :root {
     --rb-dialog-viewport-height: 100svh;
@@ -1790,44 +1772,6 @@ img.apple-emoji {
   gap: 4px;
 }
 
-/* Seasonal: soft snowfall overlay */
-.rb-snow-layer {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  background:
-    radial-gradient(1px 1px at 20px 20px, rgba(255, 255, 255, 0.5), transparent 55%),
-    radial-gradient(1px 1px at 120px 10px, rgba(240, 245, 255, 0.5), transparent 55%),
-    radial-gradient(1.4px 1.4px at 200px 30px, rgba(255, 255, 255, 0.45), transparent 60%);
-  background-size: 240px 260px, 260px 280px, 320px 320px;
-  animation: rb-snow-fall 14s linear infinite;
-  opacity: 0.3;
-  z-index: 5;
-}
-
-.rb-snow-layer::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(1px 1px at 60px 40px, rgba(255, 255, 255, 0.5), transparent 55%),
-    radial-gradient(1.2px 1.2px at 10px 80px, rgba(255, 255, 255, 0.45), transparent 55%),
-    radial-gradient(1.6px 1.6px at 180px 120px, rgba(240, 245, 255, 0.5), transparent 55%);
-  background-size: 260px 280px, 300px 320px, 340px 340px;
-  animation: rb-snow-fall 18s linear infinite reverse;
-}
-
-@keyframes rb-snow-fall {
-  from {
-    transform: translate3d(0, -30px, 0);
-  }
-  to {
-    transform: translate3d(0, 90px, 0);
-  }
-}
-
-/* Seasonal: festive cursor */
 .rb-seasonal-christmas body,
 .rb-seasonal-christmas button,
 .rb-seasonal-christmas a,
@@ -2249,9 +2193,7 @@ img.apple-emoji {
 
 @media (prefers-reduced-motion: reduce) {
   :is(.rb-users-section, .rb-admins-section, .rb-nodes-section) .rb-resource-expanded,
-  .rb-users-section .rb-bulk-action-bar[data-visible="true"],
-  .rb-snow-layer,
-  .rb-snow-layer::after {
+  .rb-users-section .rb-bulk-action-bar[data-visible="true"] {
     animation: none !important;
     transition-duration: 1ms !important;
   }

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -76,6 +77,8 @@ type InstallRequest struct {
 	Domain         string `json:"domain"`
 	BotToken       string `json:"bot_token"`
 	AdminID        string `json:"admin_id"`
+	PanelUsername  string `json:"panel_username"`
+	PanelPassword  string `json:"panel_password"`
 	DatabaseBackup []byte `json:"-"`
 }
 
@@ -263,7 +266,7 @@ func (m *Manager) reload() {
 				continue
 			}
 			var record Record
-			if json.Unmarshal(data, &record) != nil || (record.Template != "archive" && !IsTelegramBotTemplate(record.Template)) {
+			if json.Unmarshal(data, &record) != nil || (record.Template != "archive" && !isHostedBot(record.Template)) {
 				continue
 			}
 			id := strings.TrimSuffix(entry.Name(), ".json")
@@ -486,7 +489,7 @@ func publicExternalAppRecord(record Record) PublicRecord {
 		StaticCacheSeconds: ExternalAppStaticCacheSeconds(record),
 		NotFoundFile:       record.NotFoundFile,
 		HasDatabase:        record.Database != "",
-		PublicURL:          externalAppPublicURL(record) + "/",
+		PublicURL:          externalAppEntryURL(record),
 	}
 }
 
@@ -634,12 +637,12 @@ func (m *Manager) certificateDomain(ctx context.Context, requested string) (stri
 			continue
 		}
 		found = true
-		if (record.Status == "active" || record.Status == "expiring") && record.ServeTLS {
+		if record.Status == "active" || record.Status == "expiring" {
 			return requested, nil
 		}
 	}
 	if found {
-		return "", errors.New("select an active managed certificate that is enabled for SNI serving")
+		return "", errors.New("select a managed certificate that is currently valid")
 	}
 	return "", errors.New("a managed SSL certificate is required for this domain")
 }
@@ -1145,7 +1148,7 @@ func (m *Manager) ensureBotTokenAvailable(token string) error {
 	m.mu.RLock()
 	records := make([]Record, 0, len(m.apps))
 	for _, record := range m.apps {
-		if IsTelegramBotTemplate(record.Template) {
+		if isHostedBot(record.Template) {
 			records = append(records, record)
 		}
 	}
@@ -1212,6 +1215,12 @@ func validateExternalAppIndexFile(record Record, rootPath, raw string) (string, 
 	}
 	if record.Runtime == "static" && extension == ".php" {
 		return "", errors.New("static applications cannot use a PHP default document")
+	}
+	if record.Template == AmoBotTemplate && name != "index.php" {
+		return "", errors.New("AmoBot applications always use their own front controller")
+	}
+	if record.Template == AmoBotTemplate {
+		return name, nil
 	}
 	if IsTelegramBotTemplate(record.Template) && extension != ".php" {
 		return "", errors.New("Telegram bot applications require a PHP default document")
@@ -1534,6 +1543,14 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 				return PublicRecord{}, err
 			}
 		}
+		if record.Template == AmoBotTemplate {
+			if err := m.registerAmoBot(ctx, record); err != nil {
+				return PublicRecord{}, err
+			}
+			if err := writeAmoBotCron(record); err != nil {
+				return PublicRecord{}, err
+			}
+		}
 		if record.Runtime == "node" {
 			if err := startExternalAppNode(ctx, record); err != nil {
 				return PublicRecord{}, err
@@ -1559,7 +1576,7 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 				_ = startExternalAppNode(context.Background(), record)
 			}
 		}
-		if enabled && IsTelegramBotTemplate(record.Template) {
+		if enabled && isHostedBot(record.Template) {
 			_ = os.Remove(record.CronConfig)
 			if secrets, secretErr := m.readSecrets(record); secretErr == nil {
 				_ = m.deleteTelegramWebhook(context.Background(), secrets.BotToken)
@@ -1568,7 +1585,7 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 		return PublicRecord{}, err
 	}
 	m.setRecord(record)
-	if !enabled && IsTelegramBotTemplate(record.Template) {
+	if !enabled && isHostedBot(record.Template) {
 		if err := os.Remove(record.CronConfig); err != nil && !os.IsNotExist(err) {
 			return publicExternalAppRecord(record), err
 		}
@@ -1597,7 +1614,7 @@ func (m *Manager) delete(ctx context.Context, identifier string, keepDatabase bo
 		return err
 	}
 	m.setRecord(record)
-	if IsTelegramBotTemplate(record.Template) {
+	if isHostedBot(record.Template) {
 		if secrets, err := m.readSecrets(record); err == nil {
 			_ = m.deleteTelegramWebhook(ctx, secrets.BotToken)
 		}
@@ -1755,6 +1772,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					{"id": "archive", "name": "PHP / HTML ZIP", "supported": false, "detail": externalAppsSQLiteDetail},
 					{"id": "mirzabot", "name": "MirzaBot", "supported": false, "detail": externalAppsSQLiteDetail},
 					{"id": "faoxima", "name": "Faoxima", "supported": false, "detail": externalAppsSQLiteDetail},
+					{"id": "amobot", "name": "AmoBot", "supported": false, "detail": externalAppsSQLiteDetail},
 				},
 				"apps": []PublicRecord{},
 			})
@@ -1794,6 +1812,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				{"id": "archive", "name": "PHP / HTML ZIP", "supported": supported},
 				{"id": "mirzabot", "name": "MirzaBot", "version": mirzaVersion, "source_sha": release.SHA, "source_url": mirzaSourceURL, "supported": mirzaSupported, "detail": mirzaDetail},
 				{"id": "faoxima", "name": "Faoxima", "version": "main", "source_url": faoximaRepositoryURL, "supported": mirzaSupported, "detail": mirzaDetail},
+				{"id": "amobot", "name": "AmoBot", "version": "latest", "source_url": amoBotRepositoryURL + "/releases/latest", "supported": mirzaSupported, "detail": mirzaDetail},
 			},
 			"apps": apps,
 		})
@@ -1823,6 +1842,29 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		record, err := m.installMirzaBot(r.Context(), payload)
 		if err != nil {
+			log.Printf("[ExternalApps] ERROR MirzaBot install failed domain=%q: %v", payload.Domain, err)
+			writeExternalAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, record)
+		return
+	case AmoBotTemplate:
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var payload InstallRequest
+		if err := decodeOptionalJSON(r, &payload); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if externalAppUsesCurrentPanelHost(r, payload.Domain) {
+			writeError(w, http.StatusBadRequest, "the current panel hostname cannot be replaced by an application")
+			return
+		}
+		record, err := m.installAmoBot(r.Context(), payload)
+		if err != nil {
+			log.Printf("[ExternalApps] ERROR AmoBot install failed domain=%q: %v", payload.Domain, err)
 			writeExternalAppError(w, err)
 			return
 		}
@@ -1844,6 +1886,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		record, err := m.installFaoximaBot(r.Context(), payload)
 		if err != nil {
+			log.Printf("[ExternalApps] ERROR Faoxima install failed domain=%q: %v", payload.Domain, err)
 			writeExternalAppError(w, err)
 			return
 		}
@@ -1964,7 +2007,7 @@ func (m *Manager) handleExternalAppDatabaseBackup(w http.ResponseWriter, r *http
 		writeExternalAppError(w, errExternalAppNotFound)
 		return
 	}
-	if !IsTelegramBotTemplate(record.Template) || record.Database == "" {
+	if !isHostedBot(record.Template) || record.Database == "" {
 		m.operationMu.Unlock()
 		writeError(w, http.StatusBadRequest, "database backup is available only for Telegram bot applications")
 		return
@@ -2196,11 +2239,15 @@ func extractExternalAppArchive(data []byte, destination string) (string, error) 
 }
 
 func extractZIPArchive(data []byte, destination string, requireSingleRoot bool) (string, error) {
+	return extractZIPArchiveUpTo(data, destination, requireSingleRoot, maxExternalAppFiles)
+}
+
+func extractZIPArchiveUpTo(data []byte, destination string, requireSingleRoot bool, maxFiles int) (string, error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return "", errors.New("upload is not a valid ZIP archive")
 	}
-	if len(reader.File) == 0 || len(reader.File) > maxExternalAppFiles {
+	if len(reader.File) == 0 || len(reader.File) > maxFiles {
 		return "", errors.New("ZIP archive has an invalid file count")
 	}
 	rootName := ""

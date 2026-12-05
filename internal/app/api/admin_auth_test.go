@@ -86,6 +86,7 @@ func testAdminServer(t *testing.T) (*Server, *sql.DB) {
 			otp_attempts INTEGER NOT NULL DEFAULT 0,
 			revoked_at DATETIME NULL
 		)`,
+		`CREATE TABLE mcp_tokens (id INTEGER PRIMARY KEY, admin_id INTEGER)`,
 		`CREATE TABLE admin_api_keys (
 			id INTEGER PRIMARY KEY,
 			admin_id INTEGER NOT NULL,

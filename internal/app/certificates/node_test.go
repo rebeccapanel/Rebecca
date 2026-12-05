@@ -226,3 +226,51 @@ func TestRenewDueKeepsNodeCertificateOutsideRenewWindow(t *testing.T) {
 		t.Fatalf("issuer calls = %d, want 0", calls)
 	}
 }
+
+func TestAutoRenewCanBeDisabledSeparatelyFromServingTLS(t *testing.T) {
+	db := newNodeTestDB(t)
+	base := t.TempDir()
+	writeNodeManagedCertificate(t, db, base, "203.0.113.10", time.Now().UTC().Add(time.Hour), "issued_via_node=3\nstatus=active\nserve_tls=true\n")
+	manager := NewManager(db, Config{BaseDir: base})
+	calls := 0
+	manager.SetNodeIssuer(func(context.Context, int64, string, string) ([]byte, []byte, error) {
+		calls++
+		fullchain, privateKey := writeNodeTestCertificate(t, "203.0.113.10", time.Now().UTC().Add(6*24*time.Hour))
+		return fullchain, privateKey, nil
+	})
+	record, err := manager.SetAutoRenew(context.Background(), "203.0.113.10", false)
+	if err != nil || record.AutoRenew || !record.AutoRenewSupported || !record.ServeTLS {
+		t.Fatalf("disable auto-renew: record=%+v err=%v", record, err)
+	}
+	if errs := manager.RenewDue(context.Background(), time.Now().UTC().Add(30*24*time.Hour)); len(errs) != 0 || calls != 0 {
+		t.Fatalf("renewed with auto-renew off: calls=%d errs=%v", calls, errs)
+	}
+	if _, err := manager.Renew(context.Background(), "203.0.113.10"); err != nil || calls != 1 {
+		t.Fatalf("manual renewal: calls=%d err=%v", calls, err)
+	}
+	record, err = manager.Get(context.Background(), "203.0.113.10")
+	if err != nil || record.AutoRenew {
+		t.Fatalf("manual renewal changed the auto-renew setting: record=%+v err=%v", record, err)
+	}
+	record, err = manager.SetAutoRenew(context.Background(), "203.0.113.10", true)
+	if err != nil || !record.AutoRenew || !record.ServeTLS {
+		t.Fatalf("enable auto-renew: record=%+v err=%v", record, err)
+	}
+}
+
+func TestAutoRenewIsUnsupportedForManualCertificates(t *testing.T) {
+	db := newNodeTestDB(t)
+	base := t.TempDir()
+	writeNodeManagedCertificate(t, db, base, "manual.example.com", time.Now().UTC().Add(24*time.Hour), "provider=manual\nstatus=active\n")
+	if _, err := db.Exec(`UPDATE subscription_domains SET provider = 'manual' WHERE domain = 'manual.example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(db, Config{BaseDir: base})
+	record, err := manager.Get(context.Background(), "manual.example.com")
+	if err != nil || record.AutoRenewSupported || record.AutoRenew {
+		t.Fatalf("manual certificate: record=%+v err=%v", record, err)
+	}
+	if _, err := manager.SetAutoRenew(context.Background(), "manual.example.com", true); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("enabling auto-renew on a manual certificate: %v", err)
+	}
+}

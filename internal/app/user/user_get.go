@@ -207,7 +207,7 @@ LIMIT 1`
 	}
 	err := scan("u.username = ?")
 	if err == sql.ErrNoRows {
-		err = scan("LOWER(u.username) = LOWER(?)")
+		err = scan("u.username IN (SELECT x.username FROM users x WHERE LOWER(x.username) = LOWER(?))")
 	}
 	if err != nil {
 		if err == sql.ErrNoRows {

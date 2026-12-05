@@ -2,7 +2,6 @@ export const integrationTabKeys = [
 	"panel",
 	"telegram",
 	"subscriptions",
-	"ssl",
 ] as const;
 
 export const parseSettingsHash = (value: string) => {
