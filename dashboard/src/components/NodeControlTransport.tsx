@@ -1,0 +1,182 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "components/ui/button";
+import { FormField } from "components/ui/form-field";
+import { Input } from "components/ui/input";
+import { Textarea } from "components/ui/textarea";
+import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
+
+type Direction = "master_to_node" | "node_to_master";
+type ProxyType = "" | "http" | "socks5";
+type Profile = { type: ProxyType; host: string; port: number; username: string };
+type Settings = {
+	direction: Direction;
+	active_direction: Direction;
+	generation: number;
+	active_generation: number;
+	activating: boolean;
+	identity_revoked: boolean;
+	reverse_proxy: Profile;
+	has_password: boolean;
+	has_certificate: boolean;
+	reverse_available: boolean;
+	reverse_connected: boolean;
+	last_error: string;
+};
+
+const selectClass = "h-9 w-full rounded-md border bg-background px-3 text-sm";
+
+export function NodeControlTransport({ nodeId }: { nodeId: number }) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const path = `/node/${nodeId}/transport`;
+	const key = ["node-control-transport", nodeId];
+	const result = useQuery({
+		queryKey: key,
+		queryFn: () => apiFetch<Settings>(path),
+		enabled: expanded,
+		refetchInterval: expanded ? 2500 : false,
+	});
+	return (
+		<details className="rounded-lg border p-4" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+			<summary className="cursor-pointer text-sm font-semibold">{t("nodes.controlTransport")}</summary>
+			{expanded && result.isPending && <p className="mt-3 text-sm text-muted-foreground">{t("common.loading")}</p>}
+			{expanded && result.isError && <p className="mt-3 text-sm text-destructive" role="alert">{getAPIErrorMessage(result.error)}</p>}
+			{expanded && result.data && (
+				<TransportFields key={result.data.generation} settings={result.data} path={path} nodeId={nodeId} />
+			)}
+		</details>
+	);
+}
+
+function TransportFields({ settings, path, nodeId }: { settings: Settings; path: string; nodeId: number }) {
+	const { t } = useTranslation();
+	const queries = useQueryClient();
+	const [direction, setDirection] = useState(settings.direction);
+	const [profile, setProfile] = useState<Profile>(settings.reverse_proxy);
+	const [password, setPassword] = useState("");
+	const [clearPassword, setClearPassword] = useState(false);
+	const [certificate, setCertificate] = useState("");
+	const [saved, setSaved] = useState(false);
+	const switching = settings.generation !== settings.active_generation;
+	const labels = {
+		master_to_node: t("nodes.controlMasterToNode"),
+		node_to_master: t("nodes.controlNodeToMaster"),
+	};
+	const save = useMutation({
+		mutationFn: () => apiFetch<Settings>(path, {
+			method: "PUT",
+			body: {
+				direction,
+				generation: settings.generation,
+				reverse_proxy: profile.type ? profile : { type: "", host: "", port: 0, username: "" },
+				reverse_proxy_password: clearPassword ? "" : password || undefined,
+				node_certificate_pem: certificate.trim(),
+			},
+		}),
+		onSuccess(data) {
+			setPassword("");
+			setCertificate("");
+			setSaved(true);
+			queries.setQueryData(["node-control-transport", nodeId], data);
+		},
+		onError() {
+			void queries.invalidateQueries({ queryKey: ["node-control-transport", nodeId] });
+		},
+	});
+	const bootstrap = useMutation({
+		mutationFn: async () => {
+			const content = await apiFetch<Record<string, unknown>>(`${path}/bootstrap`);
+			const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: "application/json" }));
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = "rebecca-control-bootstrap.json";
+			link.click();
+			window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+		},
+	});
+	const revoke = useMutation({
+		mutationFn: () => apiFetch(`${path}/identity`, { method: "DELETE" }),
+		onSuccess: () => queries.invalidateQueries({ queryKey: ["node-control-transport", nodeId] }),
+	});
+	return (
+		<div
+			className="mt-3 flex flex-col gap-3"
+			onKeyDown={(event) => {
+				if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
+			}}
+		>
+			<p className="text-sm" role="status">
+				{t("nodes.controlActive", { direction: labels[settings.active_direction] })}
+				{switching && ` · ${t("nodes.controlPending", { direction: labels[settings.direction] })}`}
+				{settings.active_direction === "node_to_master" && !settings.reverse_connected && ` · ${t("nodes.controlWaiting")}`}
+			</p>
+			{settings.activating && <p className="text-sm text-muted-foreground" role="status">{t("nodes.controlActivating")}</p>}
+			{settings.last_error && <p className="text-sm text-muted-foreground" role="status">{settings.last_error}</p>}
+			{!settings.reverse_available && <p className="text-sm text-muted-foreground">{t("nodes.controlUnavailable")}</p>}
+			<fieldset disabled={!settings.reverse_available || save.isPending} className="flex flex-col gap-3">
+				<FormField label={t("nodes.controlDirection")}>
+					<select className={selectClass} value={direction} onChange={(event) => setDirection(event.target.value as Direction)}>
+						<option value="master_to_node">{labels.master_to_node}</option>
+						<option value="node_to_master">{labels.node_to_master}</option>
+					</select>
+				</FormField>
+				<FormField label={t("nodes.controlReverseProxy")}>
+					<select className={selectClass} value={profile.type} onChange={(event) => setProfile({ ...profile, type: event.target.value as ProxyType })}>
+						<option value="">{t("nodes.controlNoProxy")}</option>
+						<option value="http">HTTP CONNECT</option>
+						<option value="socks5">SOCKS5</option>
+					</select>
+				</FormField>
+				{profile.type && (
+					<div className="grid gap-3 sm:grid-cols-2">
+						<FormField label={t("nodes.proxyHost")}>
+							<Input value={profile.host} onChange={(event) => setProfile({ ...profile, host: event.target.value })} />
+						</FormField>
+						<FormField label={t("nodes.proxyPort")}>
+							<Input type="number" min={1} max={65535} value={profile.port || ""} onChange={(event) => setProfile({ ...profile, port: Number(event.target.value) })} />
+						</FormField>
+						<FormField label={t("nodes.proxyUsername")}>
+							<Input value={profile.username} onChange={(event) => setProfile({ ...profile, username: event.target.value })} />
+						</FormField>
+						<FormField label={t("nodes.proxyPassword")}>
+							<Input type="password" autoComplete="new-password" value={password} disabled={clearPassword} onChange={(event) => setPassword(event.target.value)} />
+						</FormField>
+						{settings.has_password && (
+							<label className="flex items-center gap-2 text-sm sm:col-span-2">
+								<input type="checkbox" checked={clearPassword} onChange={(event) => setClearPassword(event.target.checked)} />
+								{t("nodes.controlClearPassword")}
+							</label>
+						)}
+					</div>
+				)}
+				{direction === "node_to_master" && (
+					<FormField label={t("nodes.controlIdentity")}>
+						<Textarea rows={3} value={certificate} onChange={(event) => setCertificate(event.target.value)} maxLength={8192} />
+						<p className="text-xs text-muted-foreground">{t("nodes.controlIdentityHint")}</p>
+					</FormField>
+				)}
+				<div className="flex flex-wrap gap-2">
+					<Button type="button" disabled={settings.activating} onClick={() => save.mutate()}>{t("nodes.controlSave")}</Button>
+					{settings.direction === "node_to_master" && settings.has_certificate && (
+						<Button type="button" variant="outline" disabled={bootstrap.isPending} onClick={() => bootstrap.mutate()}>
+							{t("nodes.controlBootstrap")}
+						</Button>
+					)}
+					{settings.has_certificate && (
+						<Button type="button" variant="outline" disabled={revoke.isPending} onClick={() => {
+							if (window.confirm(t("nodes.controlRevokeConfirm"))) revoke.mutate();
+						}}>
+							{t("nodes.controlRevoke")}
+						</Button>
+					)}
+				</div>
+			</fieldset>
+			{saved && <p className="text-sm" role="status">{t("nodes.controlSaved")}</p>}
+			{(save.isError || bootstrap.isError || revoke.isError) && (
+				<p className="text-sm text-destructive" role="alert">{getAPIErrorMessage(save.error ?? bootstrap.error ?? revoke.error)}</p>
+			)}
+		</div>
+	);
+}

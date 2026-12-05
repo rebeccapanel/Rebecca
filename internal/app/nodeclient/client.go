@@ -31,6 +31,7 @@ type Client struct {
 	runtime     nodev1.NodeRuntimeServiceClient
 	usage       nodev1.NodeUsageServiceClient
 	logs        nodev1.NodeLogsServiceClient
+	transport   nodev1.TransportServiceClient
 	mu          sync.RWMutex
 	caps        map[string]struct{}
 	version     string
@@ -104,11 +105,12 @@ func Dial(ctx context.Context, address string, tlsConfig *tls.Config, options ..
 	}
 
 	return &Client{
-		conn:    conn,
-		control: nodev1.NewNodeControlServiceClient(conn),
-		runtime: nodev1.NewNodeRuntimeServiceClient(conn),
-		usage:   nodev1.NewNodeUsageServiceClient(conn),
-		logs:    nodev1.NewNodeLogsServiceClient(conn),
+		conn:      conn,
+		control:   nodev1.NewNodeControlServiceClient(conn),
+		runtime:   nodev1.NewNodeRuntimeServiceClient(conn),
+		usage:     nodev1.NewNodeUsageServiceClient(conn),
+		logs:      nodev1.NewNodeLogsServiceClient(conn),
+		transport: nodev1.NewTransportServiceClient(conn),
 	}, nil
 }
 
@@ -140,4 +142,16 @@ func (c *Client) Usage() nodev1.NodeUsageServiceClient {
 
 func (c *Client) Logs() nodev1.NodeLogsServiceClient {
 	return c.logs
+}
+
+func (c *Client) Transport() nodev1.TransportServiceClient { return c.transport }
+
+func (c *Client) WaitForDisconnect(ctx context.Context) {
+	for {
+		state := c.conn.GetState()
+		if state == connectivity.TransientFailure || state == connectivity.Shutdown ||
+			!c.conn.WaitForStateChange(ctx, state) {
+			return
+		}
+	}
 }

@@ -1,3 +1,4 @@
+import { NodeControlTransport } from "./NodeControlTransport";
 import { TagsSelect } from "components/labels/TagsSelect";
 import { saveLabels, useInvalidateLabels, useLabelItems, useTags } from "service/labels";
 import { AppleEmojiText } from "components/common/AppleEmojiText";
@@ -499,6 +500,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 								</label>
 							</section>
 
+							{!isAddMode && isOpen && typeof node?.id === "number" && <NodeControlTransport key={node.id} nodeId={node.id} />}
 							{proxyEnabled ? (
 								<section className="flex flex-col gap-4 rounded-lg border p-4">
 									<p className="text-sm font-semibold">{t("nodes.proxySettings")}</p>

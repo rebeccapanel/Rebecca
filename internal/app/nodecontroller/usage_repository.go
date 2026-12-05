@@ -370,8 +370,14 @@ func (r Repository) StoreCollectedUsageWithInbounds(ctx context.Context, node No
 	var operations []usageQueuedOperation
 	if len(normalizedUsers) > 0 {
 		if userBatchID != "" {
-			if err := r.insertStagedUserUsage(ctx, tx, node.ID, userBatchID, normalizedUsers, now); err != nil {
-				return fmt.Errorf("stage user usage: %w", err)
+			first, err := r.claimUsageBatch(ctx, tx, node.ID, "user", userBatchID)
+			if err != nil {
+				return fmt.Errorf("claim user usage batch: %w", err)
+			}
+			if first {
+				if err := r.insertStagedUserUsage(ctx, tx, node.ID, userBatchID, normalizedUsers, now); err != nil {
+					return fmt.Errorf("stage user usage: %w", err)
+				}
 			}
 		} else {
 			direct := usageMapToDeltas(normalizedUsers, onlineUsers)
@@ -384,8 +390,14 @@ func (r Repository) StoreCollectedUsageWithInbounds(ctx context.Context, node No
 	}
 	if len(normalizedOutbound) > 0 || len(normalizedInbound) > 0 {
 		if outboundBatchID != "" {
-			if err := r.insertStagedOutboundUsage(ctx, tx, node.ID, outboundBatchID, normalizedOutbound, normalizedInbound, now); err != nil {
-				return fmt.Errorf("stage outbound usage: %w", err)
+			first, err := r.claimUsageBatch(ctx, tx, node.ID, "outbound", outboundBatchID)
+			if err != nil {
+				return fmt.Errorf("claim outbound usage batch: %w", err)
+			}
+			if first {
+				if err := r.insertStagedOutboundUsage(ctx, tx, node.ID, outboundBatchID, normalizedOutbound, normalizedInbound, now); err != nil {
+					return fmt.Errorf("stage outbound usage: %w", err)
+				}
 			}
 		} else {
 			if err := r.persistOutboundUsage(ctx, tx, node, outboundMapToDeltas(normalizedOutbound), now.Truncate(time.Hour), now, options); err != nil {

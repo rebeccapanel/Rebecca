@@ -841,6 +841,7 @@ INSERT INTO master_usage (id, uplink, downlink) VALUES (1, 0, 0);`)
 func createUsageTables(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	statements := []string{
+		`CREATE TABLE node_usage_receipts (node_id INTEGER NOT NULL, kind TEXT NOT NULL, batch_key TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (node_id, kind, batch_key))`,
 		`CREATE TABLE admins (id INTEGER PRIMARY KEY, users_usage INTEGER NOT NULL DEFAULT 0, lifetime_usage INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, used_traffic INTEGER NOT NULL DEFAULT 0, lifetime_used_traffic INTEGER NOT NULL DEFAULT 0, users_usage INTEGER NOT NULL DEFAULT 0, usage_coefficient REAL NOT NULL DEFAULT 1, updated_at DATETIME NULL)`,
 		`CREATE TABLE service_admins (admin_id INTEGER NOT NULL, service_id INTEGER NOT NULL, used_traffic INTEGER NOT NULL DEFAULT 0, lifetime_used_traffic INTEGER NOT NULL DEFAULT 0, usage_coefficient REAL NULL, updated_at DATETIME NULL, PRIMARY KEY (admin_id, service_id))`,
@@ -929,4 +930,44 @@ INSERT INTO master_usage (id, uplink, downlink) VALUES (1, 0, 0);`)
 	assertInt64(t, db, `SELECT users_usage FROM admins WHERE id = 2`, 4200)
 	assertInt64(t, db, `SELECT used_traffic FROM service_admins WHERE admin_id = 3 AND service_id = 6`, 600)
 	assertInt64(t, db, `SELECT users_usage FROM admins WHERE id = 3`, 600)
+}
+
+func TestUsageReceiptSurvivesQueuePruning(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	createUsageTables(t, ctx, db)
+	if _, err := db.Exec("INSERT INTO nodes (id,status) VALUES (7,'connected')"); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewRepository(db, "sqlite")
+	record := func(batch string) {
+		t.Helper()
+		err := repo.StoreCollectedUsage(ctx, NodeRow{ID: 7}, "", nil, batch, []OutboundUsageDelta{{Tag: "fixture", Up: 123, Down: 456}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.FlushStagedUsage(ctx, 100); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.FlushStagedUsageHistory(ctx, 100, UsagePersistOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := "v2.a179732a-48dd-41e3-88ce-bb1f54017628.1"
+	second := "v2.a179732a-48dd-41e3-88ce-bb1f54017628.7"
+	record(first)
+	record(second)
+	record("legacy-batch")
+	if count, err := repo.PruneProcessedUsageQueue(ctx, time.Now().Add(time.Hour), 100); err != nil || count != 3 {
+		t.Fatalf("expected all processed rows pruned, got %d %v", count, err)
+	}
+	record(first)
+	record(second)
+	record("legacy-batch")
+	assertInt64(t, db, "SELECT uplink FROM nodes WHERE id=7", 369)
+	assertInt64(t, db, "SELECT COUNT(*) FROM node_usage_receipts", 2)
 }

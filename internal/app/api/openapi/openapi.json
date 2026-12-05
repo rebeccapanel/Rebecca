@@ -1415,6 +1415,175 @@
         "operationId": "postNode"
       }
     },
+    "/api/node/{node_id}/transport": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Get node control transport",
+        "description": "Administrator only. Returns requested and active direction, generation and reverse proxy settings without the password.",
+        "operationId": "getNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Request a node control transport change",
+        "description": "Administrator only. The previous working path remains active while the proposed path is verified.",
+        "operationId": "putNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "direction",
+                  "generation"
+                ],
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "master_to_node",
+                      "node_to_master"
+                    ]
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Generation from the latest GET response."
+                  },
+                  "reverse_proxy": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "",
+                          "http",
+                          "socks5"
+                        ]
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "reverse_proxy_password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "Omit to keep the stored password. Send an empty value to clear it."
+                  },
+                  "node_certificate_pem": {
+                    "type": "string",
+                    "description": "Optional public reverse identity for offline enrollment."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "202": {
+            "description": "The requested transport is awaiting activation."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/bootstrap": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Download reverse control bootstrap",
+        "description": "Administrator only. This file may include a proxy credential and should be stored privately.",
+        "operationId": "downloadNodeControlBootstrap",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON bootstrap file."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/identity": {
+      "delete": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Revoke the reverse control identity",
+        "description": "Administrator only. Existing reverse sessions for the node are closed.",
+        "operationId": "revokeNodeControlIdentity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Identity revoked."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/node/{node_id}": {
       "get": {
         "tags": [

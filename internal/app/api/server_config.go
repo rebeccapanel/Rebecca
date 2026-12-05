@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/rebeccapanel/rebecca/internal/app/nodecontroller"
 )
 
 const defaultSponsorManifestURL = "https://raw.githubusercontent.com/rebeccapanel/Rebecca/dev/sponsors/webdade/manifest.json"
 
 type Config struct {
+	ControlTransport             nodecontroller.ControlConfig
 	Database                     string
 	CertificateBase              string
 	CertbotBinary                string
@@ -62,6 +65,11 @@ func LoadConfig() (Config, error) {
 	}
 
 	cfg := Config{
+		ControlTransport: nodecontroller.ControlConfig{
+			Listen: lookup("REBECCA_CONTROL_LISTEN"), Endpoint: lookup("REBECCA_CONTROL_ENDPOINT"),
+			CertificateFile: lookup("REBECCA_CONTROL_TLS_CERT"), KeyFile: lookup("REBECCA_CONTROL_TLS_KEY"),
+			TrustFile: lookup("REBECCA_CONTROL_TLS_CA"), StateKey: lookup("REBECCA_CONTROL_STATE_KEY"),
+		},
 		Database:                     lookup("SQLALCHEMY_DATABASE_URL", "DATABASE_URL"),
 		CertificateBase:              lookup("REBECCA_CERT_BASE"),
 		CertbotBinary:                lookup("REBECCA_CERTBOT_BIN"),

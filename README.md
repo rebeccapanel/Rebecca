@@ -25,6 +25,8 @@
 
 ## Overview
 
+See [per-node management connections](docs/node-control-transport.md) for node-initiated connections and proxy settings.
+
 Rebecca is a proxy management panel for hundreds of accounts. It lets you create different proxies for your users without complicated configuration, and monitor, modify and limit them from a built-in web dashboard. It is powered by [Xray-core](https://github.com/XTLS/Xray-core), with a Go backend and a React dashboard.
 
 - Built-in **web dashboard** and a full **REST API**
