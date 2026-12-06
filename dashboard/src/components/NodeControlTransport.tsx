@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "components/ui/button";
 import { FormField } from "components/ui/form-field";
@@ -30,6 +30,7 @@ const selectClass = "h-9 w-full rounded-md border bg-background px-3 text-sm";
 export function NodeControlTransport({ nodeId }: { nodeId: number }) {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
+	const [savedGeneration, setSavedGeneration] = useState<number>();
 	const path = `/node/${nodeId}/transport`;
 	const key = ["node-control-transport", nodeId];
 	const result = useQuery({
@@ -39,18 +40,31 @@ export function NodeControlTransport({ nodeId }: { nodeId: number }) {
 		refetchInterval: expanded ? 2500 : false,
 	});
 	return (
-		<details className="rounded-lg border p-4" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+		<details className="rounded-lg border p-4" onToggle={(event) => {
+			setExpanded(event.currentTarget.open);
+			if (!event.currentTarget.open) setSavedGeneration(undefined);
+		}}>
 			<summary className="cursor-pointer text-sm font-semibold">{t("nodes.controlTransport")}</summary>
 			{expanded && result.isPending && <p className="mt-3 text-sm text-muted-foreground">{t("common.loading")}</p>}
 			{expanded && result.isError && <p className="mt-3 text-sm text-destructive" role="alert">{getAPIErrorMessage(result.error)}</p>}
 			{expanded && result.data && (
-				<TransportFields key={result.data.generation} settings={result.data} path={path} nodeId={nodeId} />
+				<TransportFields key={result.data.generation} settings={result.data} path={path} nodeId={nodeId}
+					saved={savedGeneration === result.data.generation} onSaved={setSavedGeneration} />
 			)}
 		</details>
 	);
 }
 
-function TransportFields({ settings, path, nodeId }: { settings: Settings; path: string; nodeId: number }) {
+type TransportFieldsProps = {
+	settings: Settings;
+	path: string;
+	nodeId: number;
+	saved: boolean;
+	onSaved: (generation?: number) => void;
+};
+
+function TransportFields({ settings, path, nodeId, saved, onSaved }: TransportFieldsProps) {
+	const prefix = useId();
 	const { t } = useTranslation();
 	const queries = useQueryClient();
 	const [direction, setDirection] = useState(settings.direction);
@@ -58,7 +72,6 @@ function TransportFields({ settings, path, nodeId }: { settings: Settings; path:
 	const [password, setPassword] = useState("");
 	const [clearPassword, setClearPassword] = useState(false);
 	const [certificate, setCertificate] = useState("");
-	const [saved, setSaved] = useState(false);
 	const switching = settings.generation !== settings.active_generation;
 	const labels = {
 		master_to_node: t("nodes.controlMasterToNode"),
@@ -71,14 +84,14 @@ function TransportFields({ settings, path, nodeId }: { settings: Settings; path:
 				direction,
 				generation: settings.generation,
 				reverse_proxy: profile.type ? profile : { type: "", host: "", port: 0, username: "" },
-				reverse_proxy_password: clearPassword ? "" : password || undefined,
+				reverse_proxy_password: profile.type && profile.username ? (clearPassword ? "" : password || undefined) : undefined,
 				node_certificate_pem: certificate.trim(),
 			},
 		}),
 		onSuccess(data) {
 			setPassword("");
 			setCertificate("");
-			setSaved(true);
+			onSaved(data.generation);
 			queries.setQueryData(["node-control-transport", nodeId], data);
 		},
 		onError() {
@@ -103,6 +116,7 @@ function TransportFields({ settings, path, nodeId }: { settings: Settings; path:
 	return (
 		<div
 			className="mt-3 flex flex-col gap-3"
+			onChange={() => { if (saved) onSaved(); }}
 			onKeyDown={(event) => {
 				if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
 			}}
@@ -116,14 +130,14 @@ function TransportFields({ settings, path, nodeId }: { settings: Settings; path:
 			{settings.last_error && <p className="text-sm text-muted-foreground" role="status">{settings.last_error}</p>}
 			{!settings.reverse_available && <p className="text-sm text-muted-foreground">{t("nodes.controlUnavailable")}</p>}
 			<fieldset disabled={!settings.reverse_available || save.isPending} className="flex flex-col gap-3">
-				<FormField label={t("nodes.controlDirection")}>
-					<select className={selectClass} value={direction} onChange={(event) => setDirection(event.target.value as Direction)}>
+				<FormField htmlFor={`${prefix}-direction`} label={t("nodes.controlDirection")}>
+					<select id={`${prefix}-direction`} className={selectClass} value={direction} onChange={(event) => setDirection(event.target.value as Direction)}>
 						<option value="master_to_node">{labels.master_to_node}</option>
 						<option value="node_to_master">{labels.node_to_master}</option>
 					</select>
 				</FormField>
-				<FormField label={t("nodes.controlReverseProxy")}>
-					<select className={selectClass} value={profile.type} onChange={(event) => setProfile({ ...profile, type: event.target.value as ProxyType })}>
+				<FormField htmlFor={`${prefix}-proxy-type`} label={t("nodes.controlReverseProxy")}>
+					<select id={`${prefix}-proxy-type`} className={selectClass} value={profile.type} onChange={(event) => setProfile({ ...profile, type: event.target.value as ProxyType })}>
 						<option value="">{t("nodes.controlNoProxy")}</option>
 						<option value="http">HTTP CONNECT</option>
 						<option value="socks5">SOCKS5</option>
@@ -131,17 +145,17 @@ function TransportFields({ settings, path, nodeId }: { settings: Settings; path:
 				</FormField>
 				{profile.type && (
 					<div className="grid gap-3 sm:grid-cols-2">
-						<FormField label={t("nodes.proxyHost")}>
-							<Input value={profile.host} onChange={(event) => setProfile({ ...profile, host: event.target.value })} />
+						<FormField htmlFor={`${prefix}-host`} label={t("nodes.proxyHost")}>
+							<Input id={`${prefix}-host`} value={profile.host} onChange={(event) => setProfile({ ...profile, host: event.target.value })} />
 						</FormField>
-						<FormField label={t("nodes.proxyPort")}>
-							<Input type="number" min={1} max={65535} value={profile.port || ""} onChange={(event) => setProfile({ ...profile, port: Number(event.target.value) })} />
+						<FormField htmlFor={`${prefix}-port`} label={t("nodes.proxyPort")}>
+							<Input id={`${prefix}-port`} type="number" min={1} max={65535} value={profile.port || ""} onChange={(event) => setProfile({ ...profile, port: Number(event.target.value) })} />
 						</FormField>
-						<FormField label={t("nodes.proxyUsername")}>
-							<Input value={profile.username} onChange={(event) => setProfile({ ...profile, username: event.target.value })} />
+						<FormField htmlFor={`${prefix}-username`} label={t("nodes.proxyUsername")}>
+							<Input id={`${prefix}-username`} value={profile.username} onChange={(event) => setProfile({ ...profile, username: event.target.value })} />
 						</FormField>
-						<FormField label={t("nodes.proxyPassword")}>
-							<Input type="password" autoComplete="new-password" value={password} disabled={clearPassword} onChange={(event) => setPassword(event.target.value)} />
+						<FormField htmlFor={`${prefix}-password`} label={t("nodes.proxyPassword")}>
+							<Input id={`${prefix}-password`} type="password" autoComplete="new-password" value={password} disabled={clearPassword} onChange={(event) => setPassword(event.target.value)} />
 						</FormField>
 						{settings.has_password && (
 							<label className="flex items-center gap-2 text-sm sm:col-span-2">
@@ -152,8 +166,8 @@ function TransportFields({ settings, path, nodeId }: { settings: Settings; path:
 					</div>
 				)}
 				{direction === "node_to_master" && (
-					<FormField label={t("nodes.controlIdentity")}>
-						<Textarea rows={3} value={certificate} onChange={(event) => setCertificate(event.target.value)} maxLength={8192} />
+					<FormField htmlFor={`${prefix}-identity`} label={t("nodes.controlIdentity")}>
+						<Textarea id={`${prefix}-identity`} rows={3} value={certificate} onChange={(event) => setCertificate(event.target.value)} maxLength={8192} />
 						<p className="text-xs text-muted-foreground">{t("nodes.controlIdentityHint")}</p>
 					</FormField>
 				)}

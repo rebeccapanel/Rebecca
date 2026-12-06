@@ -2,7 +2,7 @@
 
 Rebecca can initiate gRPC to a node, or Rebecca-node can open an authenticated tunnel to the master. The master uses the existing node RPCs in both modes. Traffic from users continues to use the node's configured Xray and VPN endpoints.
 
-Each node can keep a master-to-node proxy and a separate node-to-master proxy. Each path supports a direct connection, HTTP CONNECT and SOCKS5. The proxy host and port are evaluated on the host initiating that path. An explicitly configured proxy is required to work for that path to activate.
+Each node can keep a master-to-node proxy and a separate node-to-master proxy. Each path supports a direct connection, HTTP CONNECT and SOCKS5. The host initiating each path connects to its configured proxy. Enter a hostname or an IPv4 or IPv6 address in the proxy host field and supply the port separately. Both bare and bracketed IPv6 addresses are accepted. An explicitly configured proxy is required to work for that path to activate.
 
 ## Enable the listener
 
@@ -23,7 +23,7 @@ Generate the state key with `openssl rand -base64 32`. Keep the same key across 
 
 Open the node's edit form and expand **Management connection**. Select the direction and save the connection settings. The existing master-to-node proxy is edited in the regular node form. The reverse profile is independent and can be edited in the management section.
 
-For a master-to-node proxy, enter the proxy host and TCP port separately in the node form. The proxy must be reachable from the master and must allow TCP connections to the node's control port. With HTTP CONNECT or SOCKS5 enabled, the master sends the node's hostname to the proxy. Re-enter any existing proxy password whose leading or trailing spaces were removed by an older panel version.
+For a master-to-node proxy, enter the proxy host and TCP port separately in the node form. The proxy must be reachable from the master and must allow TCP connections to the node's control port. With HTTP CONNECT or SOCKS5 enabled, the master sends the node's hostname to the proxy. Proxy usernames and passwords preserve leading and trailing spaces. Re-enter any credential that an older panel version saved with those spaces removed.
 
 An upgraded and reachable node enrolls its public reverse identity automatically. The panel reports the requested and active directions while Rebecca verifies and activates the new path. A proxy failure during preparation leaves the previous route active. While an activation is awaiting confirmation, restore the requested path. Rebecca retries the same generation to resolve an interrupted activation. If the node was configured to listen only in reverse mode, enable its management listener and allow the incoming connection before requesting master-to-node mode.
 
@@ -49,3 +49,5 @@ go test -race ./internal/app/api -run '^TestControlDirectionEndToEnd$' -v
 ```
 
 The test uses temporary key material and loopback ports. It exercises the management API, both directions, HTTP CONNECT, SOCKS5, failure during preparation, process restart, and reverse identity revocation and replacement.
+
+Set `REBECCA_E2E_PROXY_BINARY` to a sing-box executable to also run authenticated HTTP CONNECT and SOCKS5 against an independent proxy implementation. This test routes the master and node hostnames exclusively inside sing-box and stops and restarts the proxy in both directions while Xray runs.

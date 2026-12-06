@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -1320,7 +1319,7 @@ func NodeGRPCAddressCandidates(address string, servicePort int, apiPort int) []s
 	ports := NodeGRPCPortCandidates(servicePort, apiPort)
 	result := make([]string, 0, len(ports))
 	for _, port := range ports {
-		result = append(result, net.JoinHostPort(strings.TrimSpace(address), strconv.Itoa(port)))
+		result = append(result, controltransport.JoinEndpoint(strings.TrimSpace(address), port))
 	}
 	return result
 }
@@ -1329,7 +1328,7 @@ func NodeGRPCPortCandidates(servicePort int, apiPort int) []int {
 	seen := map[int]bool{}
 	result := make([]int, 0, 2)
 	add := func(port int) {
-		if port <= 0 || seen[port] {
+		if port <= 0 || port > 65535 || seen[port] {
 			return
 		}
 		seen[port] = true

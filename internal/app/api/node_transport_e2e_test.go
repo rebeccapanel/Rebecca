@@ -36,9 +36,10 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("NO_PROXY", "127.0.0.1")
 	work := t.TempDir()
-	masterCert, masterKey := controlTestCertificate(t, work, "master")
+	const reverseHost = "master-through-proxy.invalid"
+	masterCert, masterKey := controlTestCertificate(t, work, reverseHost)
 	nodeCert, nodeKey := controlTestCertificate(t, work, "node")
-	read := func(path string) string {
+	read := func(t *testing.T, path string) string {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -46,12 +47,13 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		return string(data)
 	}
 	endpoint := unusedControlEndpoint(t)
+	masterTarget := net.JoinHostPort(reverseHost, strconv.Itoa(controlTestPort(t, endpoint)))
 	nodeEndpoint := unusedControlEndpoint(t)
 	nodePort := controlTestPort(t, nodeEndpoint)
 	xrayPort := controlTestPort(t, unusedControlEndpoint(t))
 
 	serverConfig := Config{
-		ControlTransport: nodecontroller.ControlConfig{Listen: endpoint, Endpoint: endpoint,
+		ControlTransport: nodecontroller.ControlConfig{Listen: endpoint, Endpoint: masterTarget,
 			CertificateFile: masterCert, KeyFile: masterKey, StateKey: base64.StdEncoding.EncodeToString(make([]byte, 32))},
 		Database: "sqlite:///" + filepath.Join(work, "master.db"), CertificateBase: filepath.Join(work, "certs"),
 		ExternalAppsBase: filepath.Join(work, "external"), JWTAccessTokenExpireMinutes: 60,
@@ -63,7 +65,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	t.Cleanup(func() { _ = server.db.Close() })
 	t.Cleanup(server.nodeController.CloseControlTransport)
 	if _, err := server.db.Exec(`INSERT INTO default_certificates(id,private_key,certificate) VALUES(1,?,?)
-		ON CONFLICT (id) DO UPDATE SET private_key=excluded.private_key, certificate=excluded.certificate`, read(nodeKey), read(nodeCert)); err != nil {
+		ON CONFLICT (id) DO UPDATE SET private_key=excluded.private_key, certificate=excluded.certificate`, read(t, nodeKey), read(t, nodeCert)); err != nil {
 		t.Fatal(err)
 	}
 	insertMasterAPIAdmin(t, server.db, 1, "control-admin", "test-pass", adminapp.RoleFullAccess, adminapp.StatusActive)
@@ -82,8 +84,8 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	forwardTarget := net.JoinHostPort(forwardHost, strconv.Itoa(nodePort))
 	forward := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword, nil)
 	forwardSOCKS := newControlTestProxy(t, "socks5", forwardTarget, nodeEndpoint, forwardPassword, nil)
-	reverseHTTP := newControlTestProxy(t, "http", endpoint, endpoint, "fixture", nil)
-	reverseSOCKS := newControlTestProxy(t, "socks5", endpoint, endpoint, "fixture", nil)
+	reverseHTTP := newControlTestProxy(t, "http", masterTarget, endpoint, "fixture", nil)
+	reverseSOCKS := newControlTestProxy(t, "socks5", masterTarget, endpoint, "fixture", nil)
 
 	nodeDir := filepath.Join(work, "node-data")
 	if err := os.MkdirAll(nodeDir, 0700); err != nil {
@@ -102,28 +104,28 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	t.Cleanup(func() {
 		agent.stop()
 		if t.Failed() {
-			t.Log(read(agent.log))
+			t.Log(read(t, agent.log))
 		}
 	})
 
-	jsonBody := func(value any) string {
+	jsonBody := func(t *testing.T, value any) string {
 		encoded, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(encoded)
 	}
-	response := adminJSONRequest(t, server, http.MethodPost, "/api/node", token, jsonBody(map[string]any{
+	response := adminJSONRequest(t, server, http.MethodPost, "/api/node", token, jsonBody(t, map[string]any{
 		"name": "control-e2e", "address": forwardHost, "control_port": nodePort, "api_port": xrayPort,
 		"proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
 		"proxy_port": forward.port, "proxy_username": "profile", "proxy_password": forwardPassword,
-		"certificate": read(nodeCert), "certificate_key": read(nodeKey),
+		"certificate": read(t, nodeCert), "certificate_key": read(t, nodeKey),
 	}))
 	if response.Code != http.StatusOK {
 		t.Fatalf("create node: %d %s", response.Code, response.Body)
 	}
 	path := "/api/node/1/transport"
-	get := func() nodecontroller.TransportSettings {
+	get := func(t *testing.T) nodecontroller.TransportSettings {
 		t.Helper()
 		response := adminJSONRequest(t, server, http.MethodGet, path, token, "")
 		var settings nodecontroller.TransportSettings
@@ -135,34 +137,34 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		return settings
 	}
-	set := func(direction string, generation uint64, p *controlTestProxy, secret string, expected int) {
+	set := func(t *testing.T, direction string, generation uint64, p *controlTestProxy, secret string, expected int) {
 		t.Helper()
 		update := nodecontroller.TransportUpdate{Direction: direction, Generation: generation}
 		if p != nil {
 			update.Proxy = &controltransport.Proxy{Type: p.kind, Host: "127.0.0.1", Port: p.port, Username: "profile"}
 			update.Password = &secret
 		}
-		response := adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(update))
+		response := adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(t, update))
 		if response.Code != expected {
 			t.Fatalf("update transport: %d %s, expected %d", response.Code, response.Body, expected)
 		}
 	}
-	wait := func(mode string, generation uint64) nodecontroller.TransportSettings {
+	wait := func(t *testing.T, mode string, generation uint64) nodecontroller.TransportSettings {
 		t.Helper()
 		deadline := time.Now().Add(25 * time.Second)
 		for {
-			s := get()
+			s := get(t)
 			if s.ActiveDirection == mode && s.ActiveGeneration == generation &&
 				(mode != controltransport.Reverse || s.ReverseConnected) {
 				return s
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("transport did not activate: %+v; node log %s", s, read(agent.log))
+				t.Fatalf("transport did not activate: %+v; node log %s", s, read(t, agent.log))
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	health := func() nodecontroller.RuntimeResult {
+	health := func(t *testing.T) nodecontroller.RuntimeResult {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
@@ -174,15 +176,15 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	}
 	change := func(t *testing.T, fields map[string]any, expected int) {
 		t.Helper()
-		rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(fields))
+		rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(t, fields))
 		if rec.Code != expected {
 			t.Fatalf("update legacy node: %d %s, expected %d", rec.Code, rec.Body, expected)
 		}
 	}
 
 	t.Run("legacy direct path uses existing proxy", func(t *testing.T) {
-		wait(controltransport.Direct, 0)
-		res := health()
+		wait(t, controltransport.Direct, 0)
+		res := health(t)
 		if !res.Connected || forward.accepted.Load() == 0 {
 			t.Fatal("master did not use the legacy proxy")
 		}
@@ -201,23 +203,23 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		rejectCredentials(forward, "HTTP CONNECT")
 		change(t, map[string]any{"proxy_type": "socks5", "proxy_port": forwardSOCKS.port, "proxy_password": forwardPassword}, http.StatusOK)
-		if !health().Connected || forwardSOCKS.accepted.Load() == 0 {
+		if !health(t).Connected || forwardSOCKS.accepted.Load() == 0 {
 			t.Fatal("master did not reconnect through SOCKS5")
 		}
 		change(t, map[string]any{"proxy_host": "http://127.0.0.1"}, http.StatusBadRequest)
-		if !health().Connected {
+		if !health(t).Connected {
 			t.Fatal("an invalid proxy update changed the active profile")
 		}
 		rejectCredentials(forwardSOCKS, "SOCKS5")
 		change(t, map[string]any{"proxy_enabled": false, "proxy_type": "socks5", "proxy_host": "127.0.0.1", "address": "127.0.0.1"}, http.StatusOK)
 		assertDBInt64(t, server.db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND NOT proxy_enabled
 			AND proxy_type IS NULL AND proxy_host IS NULL AND proxy_port IS NULL AND proxy_username IS NULL AND proxy_password IS NULL`, 1)
-		if !health().Connected {
+		if !health(t).Connected {
 			t.Fatal("direct connection did not recover after intentionally disabling the proxy")
 		}
 		change(t, map[string]any{"address": forwardHost, "proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
 			"proxy_port": forward.port, "proxy_username": "profile", "proxy_password": forwardPassword}, http.StatusOK)
-		if !health().Connected || forward.accepted.Load() < 2 {
+		if !health(t).Connected || forward.accepted.Load() < 2 {
 			t.Fatal("HTTP CONNECT did not recover after restoring the legacy profile")
 		}
 	})
@@ -253,7 +255,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 				t.Fatalf("expected the old dial to be discarded, got %v", err)
 			}
 		}
-		if !health().Connected {
+		if !health(t).Connected {
 			t.Fatal("the current proxy could not connect after the previous dial was discarded")
 		}
 	})
@@ -287,7 +289,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 			t.Fatalf("expected %d probes to use one proxy tunnel, got %d tunnels", probes, tunnels)
 		}
 		change(t, map[string]any{"proxy_port": forward.port}, http.StatusOK)
-		if !health().Connected {
+		if !health(t).Connected {
 			t.Fatal("the original proxy did not reconnect")
 		}
 	})
@@ -308,9 +310,9 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	}
 	secondary.start(t)
 	t.Cleanup(secondary.stop)
-	response = adminJSONRequest(t, server, http.MethodPost, "/api/node", token, jsonBody(map[string]any{
+	response = adminJSONRequest(t, server, http.MethodPost, "/api/node", token, jsonBody(t, map[string]any{
 		"name": "other-node", "address": "127.0.0.1", "port": secondaryPort, "api_port": secondaryXrayPort,
-		"certificate": read(secondCert), "certificate_key": read(secondKey),
+		"certificate": read(t, secondCert), "certificate_key": read(t, secondKey),
 	}))
 	if response.Code != http.StatusOK {
 		t.Fatalf("create second node: %d %s", response.Code, response.Body)
@@ -331,58 +333,58 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	verifySecondary(t)
 	const config = `{"inbounds":[],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`
 	if _, err := server.nodeController.Connect(t.Context(), nodecontroller.Request{NodeID: 1, ConfigJSON: config}); err != nil {
-		t.Fatalf("start the real Xray process: %v; node log %s", err, read(agent.log))
+		t.Fatalf("start the real Xray process: %v; node log %s", err, read(t, agent.log))
 	}
-	pid := health().XrayMetrics.PID
+	pid := health(t).XrayMetrics.PID
 	if pid == 0 {
 		t.Fatal("expected a running Xray process")
 	}
 
 	t.Run("automatic enrollment and reverse SOCKS5", func(t *testing.T) {
-		set(controltransport.Reverse, 0, reverseSOCKS, "fixture", http.StatusAccepted)
-		settings := wait(controltransport.Reverse, 1)
-		if !settings.HasCertificate || !settings.HasPassword || reverseSOCKS.accepted.Load() == 0 || health().XrayMetrics.PID != pid {
+		set(t, controltransport.Reverse, 0, reverseSOCKS, "fixture", http.StatusAccepted)
+		settings := wait(t, controltransport.Reverse, 1)
+		if !settings.HasCertificate || !settings.HasPassword || reverseSOCKS.accepted.Load() == 0 || health(t).XrayMetrics.PID != pid {
 			t.Fatal("reverse SOCKS5 did not preserve the active Xray process")
 		}
-		set(controltransport.Direct, 0, nil, "", http.StatusConflict)
+		set(t, controltransport.Direct, 0, nil, "", http.StatusConflict)
 		verifySecondary(t)
 	})
 	t.Run("bad reverse password preserves current route", func(t *testing.T) {
-		set(controltransport.Reverse, 1, reverseHTTP, "incorrect", http.StatusAccepted)
+		set(t, controltransport.Reverse, 1, reverseHTTP, "incorrect", http.StatusAccepted)
 		deadline := time.Now().Add(10 * time.Second)
 		for reverseHTTP.denied.Load() == 0 && time.Now().Before(deadline) {
 			time.Sleep(100 * time.Millisecond)
 		}
-		settings := get()
-		if reverseHTTP.denied.Load() == 0 || settings.ActiveGeneration != 1 || settings.Generation != 2 || health().XrayMetrics.PID != pid {
+		settings := get(t)
+		if reverseHTTP.denied.Load() == 0 || settings.ActiveGeneration != 1 || settings.Generation != 2 || health(t).XrayMetrics.PID != pid {
 			t.Fatalf("invalid candidate affected the active route: %+v", settings)
 		}
 	})
 	t.Run("replace reverse proxy with HTTP CONNECT", func(t *testing.T) {
-		set(controltransport.Reverse, 2, reverseHTTP, "fixture", http.StatusAccepted)
-		wait(controltransport.Reverse, 3)
-		if reverseHTTP.accepted.Load() == 0 || health().XrayMetrics.PID != pid {
+		set(t, controltransport.Reverse, 2, reverseHTTP, "fixture", http.StatusAccepted)
+		wait(t, controltransport.Reverse, 3)
+		if reverseHTTP.accepted.Load() == 0 || health(t).XrayMetrics.PID != pid {
 			t.Fatal("reverse HTTP replacement did not preserve the active Xray process")
 		}
 	})
 	t.Run("back to master initiated on the existing proxy", func(t *testing.T) {
-		set(controltransport.Direct, 3, nil, "", http.StatusAccepted)
-		stored := wait(controltransport.Direct, 4)
+		set(t, controltransport.Direct, 3, nil, "", http.StatusAccepted)
+		stored := wait(t, controltransport.Direct, 4)
 		if stored.Proxy.Type != "http" || !stored.HasPassword {
 			t.Fatal("switching to direct management erased the saved reverse proxy")
 		}
-		if health().XrayMetrics.PID != pid {
+		if health(t).XrayMetrics.PID != pid {
 			t.Fatal("switching back restarted Xray")
 		}
 	})
 	t.Run("persistent reverse restart with listen port disabled", func(t *testing.T) {
-		set(controltransport.Reverse, 4, nil, "", http.StatusAccepted)
-		wait(controltransport.Reverse, 5)
+		set(t, controltransport.Reverse, 4, nil, "", http.StatusAccepted)
+		wait(t, controltransport.Reverse, 5)
 		agent.stop()
 		agent.env = append(agent.env, "REBECCA_CONTROL_REVERSE_ONLY=true")
 		agent.start(t)
-		wait(controltransport.Reverse, 5)
-		if !health().Connected {
+		wait(t, controltransport.Reverse, 5)
+		if !health(t).Connected {
 			t.Fatal("restarted reverse node was not connected")
 		}
 		dial := net.Dialer{Timeout: 200 * time.Millisecond}
@@ -397,10 +399,10 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := adminJSONRequest(t, server, http.MethodDelete, path+"/identity", token, "")
-		if rec.Code != http.StatusNoContent || !get().IdentityRevoked || get().ReverseConnected {
+		if rec.Code != http.StatusNoContent || !get(t).IdentityRevoked || get(t).ReverseConnected {
 			t.Fatalf("revocation failed: %d %s", rec.Code, rec.Body)
 		}
-		rec = adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(nodecontroller.TransportUpdate{
+		rec = adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(t, nodecontroller.TransportUpdate{
 			Direction: controltransport.Reverse, Generation: 5, NodeCertificatePEM: oldIdentity,
 		}))
 		if rec.Code != http.StatusBadRequest {
@@ -410,7 +412,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		if err != nil || newIdentity == oldIdentity {
 			t.Fatalf("could not rotate the identity: %v", err)
 		}
-		rec = adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(nodecontroller.TransportUpdate{
+		rec = adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(t, nodecontroller.TransportUpdate{
 			Direction: controltransport.Reverse, Generation: 5, NodeCertificatePEM: newIdentity,
 		}))
 		if rec.Code != http.StatusAccepted {
@@ -427,14 +429,14 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		agent.stop()
 		agent.env = append(agent.env, "REBECCA_CONTROL_BOOTSTRAP="+bootstrap)
 		agent.start(t)
-		s := wait(controltransport.Reverse, 6)
-		if s.IdentityRevoked || !health().Connected {
+		s := wait(t, controltransport.Reverse, 6)
+		if s.IdentityRevoked || !health(t).Connected {
 			t.Fatal("reverse-only bootstrap did not recover management")
 		}
 	})
 
 	t.Run("master reconnects the enrolled reverse node after restart", func(t *testing.T) {
-		pid := health().XrayMetrics.PID
+		pid := health(t).XrayMetrics.PID
 		if pid == 0 {
 			t.Fatal("Xray did not recover its cached configuration")
 		}
@@ -447,9 +449,77 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		server.nodeController = controller
 		stopWorker = startWorker(controller)
-		wait(controltransport.Reverse, 6)
-		if health().XrayMetrics.PID != pid {
+		wait(t, controltransport.Reverse, 6)
+		if health(t).XrayMetrics.PID != pid {
 			t.Fatal("master restart disturbed the running Xray process")
+		}
+	})
+
+	t.Run("authenticated sing-box in both directions", func(t *testing.T) {
+		binary := os.Getenv("REBECCA_E2E_PROXY_BINARY")
+		if binary == "" {
+			t.Skip("set REBECCA_E2E_PROXY_BINARY to sing-box for the independent proxy test")
+		}
+		proxy, host, port := startControlInteropProxy(t, binary, forwardHost, reverseHost, forwardPassword)
+		agent.stop()
+		agent.env = append(agent.env, "REBECCA_CONTROL_REVERSE_ONLY=false")
+		agent.start(t)
+		state := wait(t, controltransport.Reverse, 6)
+		initialPID := health(t).XrayMetrics.PID
+		if initialPID == 0 {
+			t.Fatal("Xray did not recover after the node restart")
+		}
+		for _, kind := range []string{"http", "socks5"} {
+			t.Run(kind, func(t *testing.T) {
+				change(t, map[string]any{"proxy_type": kind, "proxy_host": host, "proxy_port": port}, http.StatusOK)
+				set(t, controltransport.Direct, state.Generation, nil, "", http.StatusAccepted)
+				state = wait(t, controltransport.Direct, state.Generation+1)
+				if health(t).XrayMetrics.PID != initialPID {
+					t.Fatal("changing the forward proxy interrupted Xray")
+				}
+				proxy.stop()
+				// This address is directly reachable. An implicit direct fallback would succeed.
+				change(t, map[string]any{"address": "127.0.0.1"}, http.StatusOK)
+				probe, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				_, err := server.nodeController.Health(probe, nodecontroller.Request{NodeID: 1})
+				cancel()
+				if err == nil {
+					t.Fatal("management bypassed the unavailable forward proxy")
+				}
+				change(t, map[string]any{"address": forwardHost}, http.StatusOK)
+				proxy.start(t)
+				if health(t).XrayMetrics.PID != initialPID {
+					t.Fatal("recovering the forward proxy interrupted Xray")
+				}
+
+				password := forwardPassword
+				edit := nodecontroller.TransportUpdate{
+					Generation: state.Generation, Direction: controltransport.Reverse, Password: &password,
+					Proxy: &controltransport.Proxy{Type: kind, Host: host, Port: port, Username: "profile"},
+				}
+				rec := adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(t, edit))
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("set reverse proxy: %d %s", rec.Code, rec.Body)
+				}
+				state = wait(t, controltransport.Reverse, state.Generation+1)
+				proxy.stop()
+				deadline := time.Now().Add(10 * time.Second)
+				for get(t).ReverseConnected && time.Now().Before(deadline) {
+					time.Sleep(50 * time.Millisecond)
+				}
+				if get(t).ReverseConnected {
+					t.Fatal("master still reports a connected reverse tunnel after stopping the proxy")
+				}
+				if _, err := server.nodeController.Health(t.Context(), nodecontroller.Request{NodeID: 1}); err == nil {
+					t.Fatal("management succeeded while the required proxy was down")
+				}
+				proxy.start(t)
+				state = wait(t, controltransport.Reverse, state.Generation)
+				if health(t).XrayMetrics.PID != initialPID {
+					t.Fatal("recovering the reverse proxy interrupted Xray")
+				}
+				verifySecondary(t)
+			})
 		}
 	})
 
@@ -457,7 +527,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 
 func controlTestCertificate(t *testing.T, dir, name string) (string, string) {
 	t.Helper()
-	cert, key, err := nodeapp.GenerateCertificate("127.0.0.1")
+	cert, key, err := nodeapp.GenerateCertificate(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +543,8 @@ func controlTestCertificate(t *testing.T, dir, name string) (string, string) {
 
 type controlAgentProcess struct {
 	binary, dir, log string
-	env              []string
+	readyAddress     string
+	env, args        []string
 	cmd              *exec.Cmd
 }
 
@@ -492,12 +563,26 @@ func (p *controlAgentProcess) start(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	p.cmd = exec.Command(p.binary)
+	p.cmd = exec.Command(p.binary, p.args...)
 	p.cmd.Dir = p.dir
 	p.cmd.Env = append(os.Environ(), p.env...)
 	p.cmd.Stdout, p.cmd.Stderr = file, file
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
+	}
+	if p.readyAddress != "" {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			conn, err := net.DialTimeout("tcp", p.readyAddress, 100*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("process did not open its listener: %v", err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
 	}
 }
 
@@ -667,4 +752,48 @@ func (p *controlTestProxy) forward(conn net.Conn, target, upstream, password str
 	_, _ = io.Copy(conn, backend)
 	_ = conn.Close()
 	relay.Wait()
+}
+
+// Route both test-only hostnames to loopback without adding them to the host resolver.
+func startControlInteropProxy(t *testing.T, binary, forwardHost, reverseHost, password string) (*controlAgentProcess, string, int) {
+	t.Helper()
+	host, fieldHost := "127.0.0.1", "127.0.0.1"
+	if probe, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		_ = probe.Close()
+		host, fieldHost = "::1", "[::1]"
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	settings := map[string]any{
+		"inbounds": []any{map[string]any{"type": "mixed", "listen": host, "listen_port": port,
+			"users": []any{map[string]string{"username": "profile", "password": password}}}},
+		"route": map[string]any{"rules": []any{
+			map[string]any{"domain": []string{forwardHost, reverseHost}, "action": "route", "outbound": "local", "override_address": "127.0.0.1"},
+			map[string]string{"action": "reject"},
+		}},
+		"outbounds": []any{map[string]string{"type": "direct", "tag": "local"}},
+	}
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "proxy.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	proxy := &controlAgentProcess{binary: binary, args: []string{"run", "-c", path}, dir: dir, log: filepath.Join(dir, "proxy.log"), readyAddress: net.JoinHostPort(host, strconv.Itoa(port))}
+	t.Cleanup(func() {
+		proxy.stop()
+		if t.Failed() {
+			log, _ := os.ReadFile(proxy.log)
+			t.Log(string(log))
+		}
+	})
+	proxy.start(t)
+	return proxy, fieldHost, port
 }

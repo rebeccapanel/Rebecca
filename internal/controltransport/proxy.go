@@ -49,7 +49,7 @@ func (p Proxy) Validate() error {
 	if p.Type != "http" && p.Type != "socks5" {
 		return errors.New("proxy type must be http or socks5")
 	}
-	if err := ValidateEndpoint(net.JoinHostPort(p.Host, strconv.Itoa(p.Port))); err != nil {
+	if err := ValidateEndpoint(JoinEndpoint(p.Host, p.Port)); err != nil {
 		return errors.New("proxy host and port are invalid")
 	}
 	if len(p.Username) > 255 || len(p.Password) > 255 || (p.Username == "" && p.Password != "") ||
@@ -59,11 +59,25 @@ func (p Proxy) Validate() error {
 	return nil
 }
 
+// JoinEndpoint accepts a host field containing either a bare or bracketed IPv6 literal.
+func JoinEndpoint(host string, port int) string {
+	if len(host) > 2 && host[0] == '[' && host[len(host)-1] == ']' {
+		literal := host[1 : len(host)-1]
+		if strings.Contains(literal, ":") && net.ParseIP(literal) != nil {
+			host = literal
+		}
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 func ValidateEndpoint(endpoint string) error {
 	host, portText, err := net.SplitHostPort(endpoint)
 	port, portErr := strconv.Atoi(portText)
 	if err != nil || portErr != nil || port < 1 || port > 65535 || host == "" {
 		return errors.New("endpoint must be a host and TCP port")
+	}
+	if strings.HasPrefix(endpoint, "[") && !strings.Contains(host, ":") {
+		return errors.New("brackets are only valid around an IPv6 address")
 	}
 	if net.ParseIP(host) != nil {
 		return nil
@@ -90,7 +104,7 @@ func (p Proxy) Dial(ctx context.Context, address string) (net.Conn, error) {
 	if p.Type == "" {
 		return base.DialContext(ctx, "tcp", address)
 	}
-	upstream := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+	upstream := JoinEndpoint(p.Host, p.Port)
 	if p.Type == "socks5" {
 		var auth *proxy.Auth
 		if p.Username != "" {
@@ -101,6 +115,9 @@ func (p Proxy) Dial(ctx context.Context, address string) (net.Conn, error) {
 			return nil, err
 		}
 		conn, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", address)
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		var opErr *net.OpError
 		if errors.As(err, &opErr) && opErr.Op == "socks connect" {
 			// x/net returns these SOCKS5 authentication failures without exported error types.
