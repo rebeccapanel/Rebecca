@@ -167,6 +167,11 @@ func New(cfg Config) (*Server, error) {
 		sponsors:             newSponsorManager(cfg.SponsorManifestURL, cfg.SponsorCacheDir, nil),
 		recentActionsEnabled: true,
 	}
+	server.nodeController, err = nodecontroller.ConfigureControlTransport(server.nodeController, cfg.ControlTransport)
+	if err != nil {
+		_ = pool.DB.Close()
+		return nil, err
+	}
 	server.nodeCoordinator = nodecontroller.NewCoordinator(server.nodeController)
 	server.configRepo = xrayconfig.NewRepository(pool.DB, pool.Dialect, xrayconfig.Options{
 		MutationRecorder: server.recordXrayMutationTx,
@@ -211,6 +216,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 		} else if cleared > 0 {
 			logging.Infof(logging.ComponentNode, "startup operation queue replaced with full sync cleared=%d", cleared)
 		}
+		go s.nodeController.RunControlTransport(ctx)
 		go s.runNodeCoordinator(ctx)
 		go s.externalApps.RepairTelegramBots(ctx)
 		go s.runNodeRecoveryWorker(ctx)
@@ -422,6 +428,12 @@ func (s *Server) handleNodePath(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
+	case "transport":
+		s.handleNodeTransport(w, r, id)
+	case "transport/bootstrap":
+		s.handleNodeTransportBootstrap(w, r, id)
+	case "transport/identity":
+		s.handleRevokeNodeTransportIdentity(w, r, id)
 	case "reconnect":
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")

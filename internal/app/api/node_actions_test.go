@@ -14,7 +14,8 @@ import (
 )
 
 func TestNodeMutationHandlersCreateUpdateResetRegenerateDelete(t *testing.T) {
-	server, db := testAdminServer(t)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	insertMasterAPIAdmin(t, db, 1, "pouria", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
 	token := adminBearerToken(t, server, "pouria", "pass123")
 
@@ -102,8 +103,8 @@ func TestNodeMutationHandlersCreateUpdateResetRegenerateDelete(t *testing.T) {
 		"proxy_type":"http",
 		"proxy_host":"127.0.0.1",
 		"proxy_port":8080,
-		"proxy_username":"u",
-		"proxy_password":"p",
+		"proxy_username":" u ",
+		"proxy_password":" p ",
 		"geo_mode":"custom",
 		"xray_config_mode":"custom",
 		"xray_config":{"routing":{"rules":[]}}
@@ -128,6 +129,19 @@ func TestNodeMutationHandlersCreateUpdateResetRegenerateDelete(t *testing.T) {
 	}
 	assertDBInt64(t, db, `SELECT data_limit FROM nodes WHERE id = 1`, 4096)
 	assertDBInt64(t, db, `SELECT proxy_enabled FROM nodes WHERE id = 1`, 1)
+
+	// The edit form submits the credentials returned by the node list.
+	rec = adminJSONRequest(t, server, http.MethodGet, "/api/nodes", token, "")
+	var listed []struct {
+		Username string `json:"proxy_username"`
+		Password string `json:"proxy_password"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &listed) != nil || len(listed) != 1 {
+		t.Fatal("could not read node credentials for the edit form")
+	}
+	if listed[0].Username != " u " || listed[0].Password != " p " {
+		t.Fatal("the edit form received altered proxy credentials")
+	}
 
 	rec = adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, `{"status":"connected"}`)
 	if rec.Code != http.StatusOK {
@@ -158,6 +172,7 @@ func TestNodeMutationHandlersCreateUpdateResetRegenerateDelete(t *testing.T) {
 	assertDBInt64(t, db, `SELECT uplink + downlink FROM nodes WHERE id = 1`, 0)
 	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_usages WHERE node_id = 1`, 0)
 	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_user_usages WHERE node_id = 1`, 0)
+	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_operations WHERE node_id = 1 AND operation_type = 'sync_config' AND json_extract(payload, '$.usage_reset') = 1`, 1)
 
 	before := ""
 	if err := db.QueryRow(`SELECT certificate FROM nodes WHERE id = 1`).Scan(&before); err != nil {
@@ -197,7 +212,7 @@ func TestNodeMutationHandlersCreateUpdateResetRegenerateDelete(t *testing.T) {
 	}
 	assertDBInt64(t, db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND status = 'deleted'`, 1)
 	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_usages WHERE node_id = 1`, 1)
-	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_operations WHERE node_id = 1`, operationsBefore)
+	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_operations WHERE node_id = 1`, operationsBefore+1)
 	rec = adminJSONRequest(t, server, http.MethodGet, "/api/nodes", token, ``)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"de-1-edit"`) {
 		t.Fatalf("soft-deleted node remained in operational list: status=%d body=%s", rec.Code, rec.Body.String())

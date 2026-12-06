@@ -142,7 +142,7 @@ func TestServiceMutationRoutesGoNative(t *testing.T) {
 		t.Fatalf("update status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'update_user'`, 0)
-	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config'`, 0)
+	assertDBInt64(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config' AND json_extract(payload, '$.service_ids[0]') = ?`, 1, created.ID)
 	assertDBInt64(t, db, `SELECT data_limit FROM service_admins WHERE service_id = ? AND admin_id = 2`, 1000, created.ID)
 
 	if _, err := db.Exec(`UPDATE services SET used_traffic = 500, users_usage = 700, lifetime_used_traffic = 900 WHERE id = ?`, created.ID); err != nil {
@@ -258,18 +258,18 @@ func TestServiceUsageAnalyticsRoutes(t *testing.T) {
 	if series.ServiceID != 77 || series.Granularity != "day" {
 		t.Fatalf("unexpected timeseries metadata: %#v", series)
 	}
-	if usagePoint(series.Points, "2026-06-01T00:00:00Z") != 350 || usagePoint(series.Points, "2026-06-02T00:00:00Z") != 300 {
+	if usagePoint(series.Points, "2026-06-01T00:00:00Z") != 1349 || usagePoint(series.Points, "2026-06-02T00:00:00Z") != 300 {
 		t.Fatalf("unexpected day points: %#v", series.Points)
 	}
 
-	rec = adminJSONRequest(t, server, http.MethodGet, "/api/v2/services/77/usage/timeseries?start=2026-06-01T00:00:00Z&end=2026-06-01T03:00:00Z&granularity=hour", token, `{}`)
+	rec = adminJSONRequest(t, server, http.MethodGet, "/api/v2/services/77/usage/timeseries?start=2026-06-01T00:00:00Z&end=2026-06-01T03:59:59Z&granularity=hour", token, `{}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("hourly status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &series); err != nil {
 		t.Fatal(err)
 	}
-	if series.Granularity != "hour" || usagePoint(series.Points, "2026-06-01T01:00:00Z") != 300 || usagePoint(series.Points, "2026-06-01T02:00:00Z") != 50 {
+	if series.Granularity != "hour" || usagePoint(series.Points, "2026-06-01T01:00:00Z") != 300 || usagePoint(series.Points, "2026-06-01T02:00:00Z") != 50 || usagePoint(series.Points, "2026-06-01T03:00:00Z") != 999 {
 		t.Fatalf("unexpected hour points: %#v", series.Points)
 	}
 
@@ -544,100 +544,21 @@ func TestServiceDeleteRollsBackWhenNodeOperationFails(t *testing.T) {
 }
 
 func TestServiceHostChangeKeepsSubscriptionLinkAndChangesConfigOutput(t *testing.T) {
-	server, db, token := testServiceServer(t)
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN credential_key TEXT NULL`); err != nil {
+	server := newMigratedAPIServer(t)
+	db := server.db
+	insertMasterAPIAdmin(t, db, 1, "owner", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
+	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
+	token := adminBearerToken(t, server, "owner", "pass123")
+	insertRawMasterXrayConfig(t, db, inboundConfig(inboundEntry("vless-in", "vless", 443)))
+	if _, err := db.Exec(`INSERT INTO inbounds (tag) VALUES ('vless-in')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN used_traffic BIGINT DEFAULT 0`); err != nil {
+	if _, err := db.Exec(`INSERT INTO hosts (id, inbound_tag, remark, address, port) VALUES
+		(1, 'vless-in', 'main', 'example.com', 443),
+		(2, 'vless-in', 'second', 'example.org', 8443)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN data_limit BIGINT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN data_limit_reset_strategy TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN online_at DATETIME NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN note TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN telegram_id TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN contact_number TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN sub_updated_at DATETIME NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN sub_last_user_agent TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN created_at DATETIME NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN flow TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN expire BIGINT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN ip_limit INTEGER DEFAULT 0`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN auto_delete_in_days INTEGER NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN subscription_token TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE auth_secrets ADD COLUMN subscription_secret_key TEXT DEFAULT 'sub-secret'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE auth_secrets ADD COLUMN vmess_mask TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`ALTER TABLE auth_secrets ADD COLUMN vless_mask TEXT NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE panel_settings (id INTEGER PRIMARY KEY, default_subscription_type TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE subscription_settings (id INTEGER PRIMARY KEY, subscription_url_prefix TEXT, subscription_path TEXT, subscription_ports TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE user_usage_logs (id INTEGER PRIMARY KEY, user_id INTEGER, used_traffic_at_reset BIGINT DEFAULT 0)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE user_credentials (id INTEGER PRIMARY KEY, user_id INTEGER, type TEXT, settings TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE next_plans (
-		id INTEGER PRIMARY KEY,
-		user_id INTEGER,
-		position BIGINT DEFAULT 0,
-		data_limit BIGINT DEFAULT 0,
-		expire BIGINT NULL,
-		add_remaining_traffic INTEGER DEFAULT 0,
-		fire_on_either INTEGER DEFAULT 1,
-		increase_data_limit INTEGER DEFAULT 0,
-		start_on_first_connect INTEGER DEFAULT 0,
-		trigger_on TEXT DEFAULT 'data_limit'
-	)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO panel_settings (id, default_subscription_type) VALUES (1, 'key')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO subscription_settings (id, subscription_url_prefix, subscription_path, subscription_ports) VALUES (1, 'https://panel.example', 'sub', '')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO xray_config (id, data) VALUES (1, ?)`, `{"inbounds":[{"tag":"vless-in","protocol":"vless","port":443,"settings":{"clients":[]},"streamSettings":{"network":"tcp","security":"tls"}},{"tag":"vmess-in","protocol":"vmess","port":8443,"settings":{"clients":[]},"streamSettings":{"network":"tcp","security":"tls"}}]}`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE hosts SET inbound_tag = 'vless-in' WHERE id = 2`); err != nil {
+	if _, err := db.Exec(`UPDATE subscription_settings SET subscription_url_prefix = 'https://panel.example' WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
 

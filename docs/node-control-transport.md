@@ -1,0 +1,65 @@
+# Per-node management connection
+
+Rebecca can initiate gRPC to a node, or Rebecca-node can open an authenticated tunnel to the master. The master uses the existing node RPCs in both modes. Traffic from users continues to use the node's configured Xray and VPN endpoints.
+
+Each node can keep a master-to-node proxy and a separate node-to-master proxy. Each path supports a direct connection, HTTP CONNECT and SOCKS5. The host initiating each path connects to its configured proxy. Enter a hostname or an IPv4 or IPv6 address in the proxy host field and supply the port separately. Both bare and bracketed IPv6 addresses are accepted. An explicitly configured proxy is required to work for that path to activate.
+
+## Enable the listener
+
+Upgrade both applications and keep existing nodes in master-to-node mode during the rollout. Set these values on the master, for example in its environment file.
+
+```dotenv
+REBECCA_CONTROL_LISTEN="0.0.0.0:62443"
+REBECCA_CONTROL_ENDPOINT="master.example.com:62443"
+REBECCA_CONTROL_TLS_CERT="/path/to/fullchain.pem"
+REBECCA_CONTROL_TLS_KEY="/path/to/privkey.pem"
+REBECCA_CONTROL_TLS_CA="/path/to/issuer-ca.pem"
+REBECCA_CONTROL_STATE_KEY="<base64-encoded random 32-byte key>"
+```
+
+Generate the state key with `openssl rand -base64 32`. Keep the same key across master restarts and back it up separately from the database. It encrypts node-to-master proxy passwords at rest. The configured master endpoint must match a name or IP in the TLS certificate. For a self-signed master certificate, the CA setting can be omitted. For a certificate signed by a CA, supply the root or trust bundle to retain trust across routine certificate renewal. Permit access to the listener from the node or its configured proxy. A load balancer in front of this port must pass TCP through with TLS intact.
+
+## Switch an existing node
+
+Open the node's edit form and expand **Management connection**. Select the direction and save the connection settings. The existing master-to-node proxy is edited in the regular node form. The reverse profile is independent and can be edited in the management section.
+
+For a master-to-node proxy, enter the proxy host and TCP port separately in the node form. The proxy must be reachable from the master and must allow TCP connections to the node's control port. With HTTP CONNECT or SOCKS5 enabled, the master sends the node's hostname to the proxy. Proxy usernames and passwords preserve leading and trailing spaces. Re-enter any credential that an older panel version saved with those spaces removed.
+
+The management RPCs use mutual TLS through the proxy. The HTTP CONNECT and SOCKS5 authentication exchange happens before this TLS session. Use a protected network path to the proxy when sending a password. The legacy master-to-node profile stores its proxy password in the panel database. Protect access to that database and its backups.
+
+An upgraded and reachable node enrolls its public reverse identity automatically. The panel reports the requested and active directions while Rebecca verifies and activates the new path. A proxy failure during preparation leaves the previous route active. While an activation is awaiting confirmation, restore the requested path. Rebecca retries the same generation to resolve an interrupted activation. If the node was configured to listen only in reverse mode, enable its management listener and allow the incoming connection before requesting master-to-node mode.
+
+## Bootstrap with no incoming access to the node
+
+1. Create the node record and install its regular gRPC certificate and key as usual.
+2. On the node, run `rebecca-node --control-certificate` using the service's data directory and account. Paste the resulting **public** certificate into the management settings, select **Node to master**, and save.
+3. Download the bootstrap from the node's management settings. Place it on the node with mode `0600`. Set `REBECCA_CONTROL_BOOTSTRAP` to its path. Set `REBECCA_CONTROL_REVERSE_ONLY=true` to keep the incoming management listener closed.
+4. Start the node and verify the direction and connection state in the panel. Keep bootstrap files private. They can contain the proxy credential.
+
+A revoked reverse identity cannot enroll again. To recover a reverse-only node after revocation, use `rebecca-node --rotate-control-certificate`, register the new public certificate, and install the new bootstrap. Replacing a healthy enrolled identity can be staged from a reachable master-to-node route. The regular gRPC certificate and the reverse identity are separate.
+
+VPN session callbacks and template downloads use their existing HTTP endpoints and network settings. Configure reachability for those endpoints when deploying a node with restricted egress.
+
+## Usage during a management outage
+
+Both directions use the same accounting protocol. The node collects counters into its local usage spool, and the master acknowledges a batch after committing its receipt and usage deltas to the database. A retry of that batch uses the same ID. A non-reset preview on an upgraded node reads buffered traffic without consuming runtime counters or acknowledging the batch.
+
+During a management outage, the node checks once a minute for counters that regular collection has not sampled recently. It skips a busy collection and retries later. Unacknowledged totals are grouped by user, inbound and outbound, so a longer outage does not create one file per poll. Keep the node data directory on persistent storage across restarts.
+
+When the usage spool cannot be loaded or committed, the node reports a storage error in its health details and retries. The management connection remains available. Check free space and filesystem permissions. Preserve a damaged spool and any adjacent recovery file before restoring a known-good copy. Linux filesystems with allocation support reserve space before runtime counters are reset. A sudden loss of the runtime before sampling, or a disk failure between sampling and a durable write, can still lose traffic. Master-side quotas also see offline usage only after delivery.
+
+## Verify the change
+
+Build the Rebecca-node binary and run the cross-project test from Rebecca. Use an official Xray binary that supports the configuration used by your Rebecca-node version.
+
+```sh
+REBECCA_E2E_NODE=/path/to/rebecca-node \
+REBECCA_E2E_XRAY=/path/to/xray \
+go test -race ./internal/app/api -run '^TestControlDirectionEndToEnd$' -v
+```
+
+The test uses temporary key material and loopback ports. It exercises the management API, both directions, HTTP CONNECT, SOCKS5, failure during preparation, process restart, and reverse identity revocation and replacement.
+
+Set `REBECCA_E2E_PROXY_BINARY` to a sing-box executable to also run authenticated HTTP CONNECT and SOCKS5 against an independent proxy implementation. This test routes the master and node hostnames exclusively inside sing-box and stops and restarts the proxy in both directions while Xray runs.
+
+To reproduce the node's disk-full recovery test on Linux, provide an empty, dedicated tmpfs of at most 4 MiB. From the Rebecca-node checkout run `REBECCA_TEST_USAGE_TMPFS=/path/to/test-mount go test ./internal/node -run '^TestUsageFullVolume$' -v -count=1`. The test fills this mount, checks accounting and health responses, releases its reservation, then checks delivery and acknowledgment.

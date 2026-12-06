@@ -119,8 +119,8 @@ INSERT INTO nodes (
 		nullableProxyType(payload.ProxyType, payload.ProxyEnabled),
 		nullableStringPtr(payload.ProxyHost, payload.ProxyEnabled),
 		nullableInt64PtrIf(payload.ProxyPort, payload.ProxyEnabled),
-		nullableStringPtr(payload.ProxyUsername, payload.ProxyEnabled),
-		nullableStringPtr(payload.ProxyPassword, payload.ProxyEnabled),
+		nullableProxyCredential(payload.ProxyUsername, payload.ProxyEnabled),
+		nullableProxyCredential(payload.ProxyPassword, payload.ProxyEnabled),
 		configMode,
 		nullableJSON(payload.XrayConfig),
 	)
@@ -315,46 +315,13 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 			add("message", nil)
 		}
 	}
-	if payload.ProxyEnabled != nil {
-		add("proxy_enabled", boolInt(*payload.ProxyEnabled))
-		if *payload.ProxyEnabled != current.ProxyEnabled {
-			markConnectionChanged()
+	if payload.ProxyEnabled != nil || payload.ProxyType != nil || payload.ProxyHost != nil ||
+		payload.ProxyPort != nil || payload.ProxyUsername != nil || payload.ProxyPassword != nil {
+		proxyChanged, err := updateForwardProxy(current, payload, add)
+		if err != nil {
+			return NodeResponse{}, err
 		}
-		if !*payload.ProxyEnabled {
-			add("proxy_type", nil)
-			add("proxy_host", nil)
-			add("proxy_port", nil)
-			add("proxy_username", nil)
-			add("proxy_password", nil)
-		}
-	}
-	if payload.ProxyType != nil {
-		add("proxy_type", strings.TrimSpace(string(*payload.ProxyType)))
-		if current.ProxyType == nil || strings.TrimSpace(*current.ProxyType) != strings.TrimSpace(string(*payload.ProxyType)) {
-			markConnectionChanged()
-		}
-	}
-	if payload.ProxyHost != nil {
-		add("proxy_host", emptyStringAsNil(*payload.ProxyHost))
-		if stringPtrValue(current.ProxyHost) != strings.TrimSpace(*payload.ProxyHost) {
-			markConnectionChanged()
-		}
-	}
-	if payload.ProxyPort != nil {
-		add("proxy_port", nullableInt64Ptr(payload.ProxyPort))
-		if current.ProxyPort == nil || *current.ProxyPort != *payload.ProxyPort {
-			markConnectionChanged()
-		}
-	}
-	if payload.ProxyUsername != nil {
-		add("proxy_username", emptyStringAsNil(*payload.ProxyUsername))
-		if stringPtrValue(current.ProxyUsername) != strings.TrimSpace(*payload.ProxyUsername) {
-			markConnectionChanged()
-		}
-	}
-	if payload.ProxyPassword != nil {
-		add("proxy_password", emptyStringAsNil(*payload.ProxyPassword))
-		if stringPtrValue(current.ProxyPassword) != strings.TrimSpace(*payload.ProxyPassword) {
+		if proxyChanged {
 			markConnectionChanged()
 		}
 	}
@@ -676,8 +643,12 @@ FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> ? LIMIT 1`, nodeID, S
 	row.ProxyType = stringPtrFromNull(proxyType)
 	row.ProxyHost = stringPtrFromNull(proxyHost)
 	row.ProxyPort = int64PtrFromNull(proxyPort)
-	row.ProxyUsername = stringPtrFromNull(proxyUsername)
-	row.ProxyPassword = stringPtrFromNull(proxyPassword)
+	if proxyUsername.Valid {
+		row.ProxyUsername = &proxyUsername.String
+	}
+	if proxyPassword.Valid {
+		row.ProxyPassword = &proxyPassword.String
+	}
 	row.Message = stringPtrFromNull(message)
 	row.XrayVersion = stringPtrFromNull(xrayVersion)
 	if cert.Valid && strings.TrimSpace(cert.String) != "" {
@@ -778,15 +749,11 @@ func validateNodeCreate(payload NodeCreate) error {
 		return wrapInvalid("usage_coefficient must be greater than zero")
 	}
 	if payload.ProxyEnabled {
-		if payload.ProxyType == nil || strings.TrimSpace(string(*payload.ProxyType)) == "" {
-			return wrapInvalid("proxy_type is required when proxy is enabled")
+		kind := ""
+		if payload.ProxyType != nil {
+			kind = string(*payload.ProxyType)
 		}
-		if payload.ProxyHost == nil || strings.TrimSpace(*payload.ProxyHost) == "" {
-			return wrapInvalid("proxy_host is required when proxy is enabled")
-		}
-		if payload.ProxyPort == nil || *payload.ProxyPort <= 0 || *payload.ProxyPort > 65535 {
-			return wrapInvalid("proxy_port must be between 1 and 65535")
-		}
+		return validateForwardProxy(forwardProxy(kind, payload.ProxyHost, payload.ProxyPort, payload.ProxyUsername, payload.ProxyPassword))
 	}
 	return nil
 }
@@ -877,7 +844,7 @@ func nullableProxyType(value *NodeProxyType, ok bool) any {
 	if !ok || value == nil {
 		return nil
 	}
-	return emptyStringAsNil(string(*value))
+	return emptyStringAsNil(strings.ToLower(string(*value)))
 }
 
 func emptyStringAsNil(value string) any {

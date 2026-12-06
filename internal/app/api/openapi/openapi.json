@@ -1415,6 +1415,175 @@
         "operationId": "postNode"
       }
     },
+    "/api/node/{node_id}/transport": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Get node control transport",
+        "description": "Returns the requested and active management directions and their generations, the reverse connection state, and the saved reverse proxy configuration. Use the requested generation when submitting another change. The proxy password is omitted.",
+        "operationId": "getNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Request a node control transport change",
+        "description": "Requests a management direction or reverse proxy change for this node. Send the current requested generation to detect concurrent edits. The panel verifies the proposed path before switching the active connection.",
+        "operationId": "putNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "direction",
+                  "generation"
+                ],
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "master_to_node",
+                      "node_to_master"
+                    ]
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Generation from the latest GET response."
+                  },
+                  "reverse_proxy": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "",
+                          "http",
+                          "socks5"
+                        ]
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "reverse_proxy_password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "Omit to keep the stored password. Send an empty value to clear it."
+                  },
+                  "node_certificate_pem": {
+                    "type": "string",
+                    "description": "Optional public reverse identity for offline enrollment."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "202": {
+            "description": "The requested transport is awaiting activation."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/bootstrap": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Download reverse control bootstrap",
+        "description": "Downloads the bootstrap configuration for a node that must enroll through a reverse connection. Install it on the node before starting the agent. Treat the download as a secret because it can contain a proxy credential.",
+        "operationId": "downloadNodeControlBootstrap",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON bootstrap file."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/identity": {
+      "delete": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Revoke the reverse control identity",
+        "description": "Revokes the saved reverse identity and closes its active reverse sessions. Register a replacement identity before using reverse management for this node again.",
+        "operationId": "revokeNodeControlIdentity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Identity revoked."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/node/{node_id}": {
       "get": {
         "tags": [
@@ -3195,7 +3364,7 @@
           "Settings"
         ],
         "summary": "Update a subscription placeholder policy",
-        "description": "Set separate expired, traffic-limited, and disabled subscription messages for one admin and service assignment.",
+        "description": "Sets the subscription messages returned for expired, traffic-limited, and disabled users associated with a specific administrator and service assignment.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JSON"
         },
@@ -3380,7 +3549,7 @@
           "Settings"
         ],
         "summary": "Delete subscription certificate",
-        "description": "Remove one managed certificate and its metadata. Requires sudo/full_access.",
+        "description": "Removes the managed subscription TLS certificate and its stored metadata for the domain in the path. This operation requires a sudo or full-access administrator.",
         "parameters": [
           {
             "name": "domain",
@@ -3408,7 +3577,7 @@
           "Settings"
         ],
         "summary": "Revoke subscription certificate",
-        "description": "Revoke an ACME certificate at its issuing CA and stop serving it through SNI. Requires sudo/full_access.",
+        "description": "Revokes the managed subscription TLS certificate for the specified domain at its issuing ACME CA and stops serving it through SNI. This operation requires a sudo or full-access administrator.",
         "parameters": [
           {
             "name": "domain",

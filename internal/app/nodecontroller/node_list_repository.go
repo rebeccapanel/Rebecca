@@ -108,8 +108,12 @@ WHERE LOWER(COALESCE(status, '')) <> 'deleted'`
 		item.ProxyType = stringPtrFromNull(proxyType)
 		item.ProxyHost = stringPtrFromNull(proxyHost)
 		item.ProxyPort = int64PtrFromNull(proxyPort)
-		item.ProxyUsername = stringPtrFromNull(proxyUsername)
-		item.ProxyPassword = stringPtrFromNull(proxyPassword)
+		if proxyUsername.Valid {
+			item.ProxyUsername = &proxyUsername.String
+		}
+		if proxyPassword.Valid {
+			item.ProxyPassword = &proxyPassword.String
+		}
 		item.Message = stringPtrFromNull(message)
 		item.XrayVersion = stringPtrFromNull(xrayVersion)
 		if capabilities.Valid {

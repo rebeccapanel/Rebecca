@@ -338,23 +338,28 @@ func TestCoordinatorTreatsAPartiallyFailingPassAsAFailure(t *testing.T) {
 	f.process = func(nodeID int64) (ProcessOperationsResult, error) {
 		return ProcessOperationsResult{Processed: 5, Done: 4, Retrying: 1}, nil
 	}
-	co, _ := startCoordinator(t, f)
+	co := newCoordinator(f)
+	now := time.Now()
+	co.now = func() time.Time { return now }
 	f.mu.Lock()
 	f.open[1] = 5
 	f.mu.Unlock()
-	co.Kick()
-	waitFor(t, "first pass", func() bool { return f.processedCount(1) >= 1 })
-	time.Sleep(30 * time.Millisecond)
-	co.mu.Lock()
+	co.notify(t.Context(), 1)
+	co.wg.Wait()
 	failures := co.failures[1]
-	_, cooling := co.cooldown[1]
-	co.mu.Unlock()
-	if failures != 1 || !cooling {
-		t.Fatalf("a node that keeps failing part of its work must cool down, failures=%d cooling=%v", failures, cooling)
+	until := co.cooldown[1]
+	if failures != 1 || !until.After(now) {
+		t.Fatalf("a node that keeps failing part of its work must cool down, failures=%d until=%v", failures, until)
 	}
-	co.Kick()
-	time.Sleep(50 * time.Millisecond)
+	co.notify(t.Context(), 1)
+	co.wg.Wait()
 	if f.processedCount(1) != 1 {
 		t.Fatal("the node must not be retried during its cooldown")
+	}
+	now = until
+	co.notify(t.Context(), 1)
+	co.wg.Wait()
+	if f.processedCount(1) != 2 {
+		t.Fatal("the node must be retried after its cooldown")
 	}
 }

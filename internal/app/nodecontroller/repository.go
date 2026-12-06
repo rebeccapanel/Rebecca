@@ -23,20 +23,22 @@ type Repository struct {
 }
 
 type NodeRow struct {
-	ID               int64
-	Name             string
-	Address          string
-	Port             int
-	APIPort          int
-	Status           string
-	XrayVersion      string
-	Message          string
-	Certificate      string
-	CertificateKey   string
-	XrayConfigMode   string
-	XrayConfig       json.RawMessage
-	UsageCoefficient float64
-	Proxy            NodeProxy
+	ID                  int64
+	Name                string
+	Address             string
+	Port                int
+	APIPort             int
+	Status              string
+	XrayVersion         string
+	Message             string
+	Certificate         string
+	CertificateKey      string
+	XrayConfigMode      string
+	XrayConfig          json.RawMessage
+	UsageCoefficient    float64
+	Proxy               NodeProxy
+	ProxyConfigured     bool
+	TransportGeneration uint64
 }
 
 type TLSRow struct {
@@ -136,6 +138,7 @@ FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> 'deleted' LIMIT 1`, n
 	row.Certificate = cert.String
 	row.CertificateKey = key.String
 	row.XrayConfigMode = mode.String
+	row.ProxyConfigured = proxyEnabled
 	if proxyEnabled {
 		row.Proxy = NodeProxy{Type: strings.ToLower(strings.TrimSpace(proxyType.String)), Host: strings.TrimSpace(proxyHost.String), Port: int(proxyPort.Int64), Username: proxyUser.String, Password: proxyPass.String}
 	}

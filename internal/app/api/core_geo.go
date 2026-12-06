@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,11 +25,8 @@ var (
 )
 
 type geoTargetNode struct {
-	ID      int64
-	Name    string
-	Address string
-	Port    int
-	APIPort int
+	ID   int64
+	Name string
 }
 
 func (s *Server) handleCoreXrayReleases(w http.ResponseWriter, r *http.Request) {
@@ -211,12 +207,6 @@ func (s *Server) handleGeoApply(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		nodeResult := map[string]any{"status": "ok"}
-		if err := ensureGeoNodeReachable(node); err != nil {
-			nodeResult["status"] = "error"
-			nodeResult["detail"] = fmt.Sprintf("Node %q has problem: %s", node.Name, err.Error())
-			nodesResult[strconv.FormatInt(node.ID, 10)] = nodeResult
-			continue
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		_, updateErr := s.nodeController.UpdateGeo(ctx, nodecontroller.Request{NodeID: node.ID, Files: files})
 		if updateErr == nil {
@@ -256,7 +246,7 @@ func geoSkipNodeSet(payload geoUpdatePayload) map[int64]bool {
 func (s *Server) geoDefaultNodes(ctx context.Context) ([]geoTargetNode, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, COALESCE(name, ''), address, port, api_port FROM nodes
+		`SELECT id, COALESCE(name, '') FROM nodes
 WHERE LOWER(COALESCE(status, '')) NOT IN ('disabled', 'limited', 'deleted')
   AND COALESCE(geo_mode, 'default') = 'default'
 ORDER BY id`,
@@ -268,27 +258,10 @@ ORDER BY id`,
 	var nodes []geoTargetNode
 	for rows.Next() {
 		var node geoTargetNode
-		if err := rows.Scan(&node.ID, &node.Name, &node.Address, &node.Port, &node.APIPort); err != nil {
+		if err := rows.Scan(&node.ID, &node.Name); err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, node)
 	}
 	return nodes, rows.Err()
-}
-
-func ensureGeoNodeReachable(node geoTargetNode) error {
-	addresses := nodecontroller.NodeGRPCAddressCandidates(node.Address, node.Port, node.APIPort)
-	if len(addresses) == 0 {
-		return fmt.Errorf("invalid node gRPC port")
-	}
-	errors := make([]string, 0, len(addresses))
-	for _, address := range addresses {
-		conn, err := net.DialTimeout("tcp", address, 3*time.Second)
-		if err == nil {
-			_ = conn.Close()
-			return nil
-		}
-		errors = append(errors, address+": "+err.Error())
-	}
-	return fmt.Errorf("%s", strings.Join(errors, "; "))
 }
