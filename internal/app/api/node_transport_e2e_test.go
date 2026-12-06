@@ -4,6 +4,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,6 +189,12 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		res := health(t)
 		if !res.Connected || forward.accepted.Load() == 0 {
 			t.Fatal("master did not use the legacy proxy")
+		}
+		if !slices.Contains(res.Capabilities, "usage_buffered_preview") {
+			preview, err := server.nodeController.CollectUsage(t.Context(), nodecontroller.CollectUsageRequest{NodeID: 1, Users: true, NoReset: true})
+			if err != nil || len(preview.Errors) != 1 || !strings.Contains(preview.Errors[0], "upgrade Rebecca-node") || preview.UserAcked != 0 {
+				t.Fatalf("unsafe legacy preview: %+v, %v", preview, err)
+			}
 		}
 	})
 	t.Run("legacy proxy changes validate and reconnect", func(t *testing.T) {
@@ -455,6 +463,83 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 	})
 
+	// Run after the mixed-version compatibility cases. This scenario uses the
+	// periodic usage checkpoint implemented by the upgraded node.
+	t.Run("offline usage survives a node crash and a failed master commit", func(t *testing.T) {
+		if _, err := server.db.Exec(`INSERT INTO users (id,username,status) VALUES (93761,'offline-usage','active')`); err != nil {
+			t.Fatal(err)
+		}
+		stopWorker()
+		server.nodeController.CloseControlTransport()
+		// Supply the same disconnect record that the OpenVPN hook appends.
+		source := filepath.Join(nodeDir, "openvpn", "usage.tsv")
+		if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(source, []byte("openvpn:93761\t8193\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(140 * time.Second)
+		for {
+			data, _ := os.ReadFile(filepath.Join(nodeDir, "usage-spool.json"))
+			if bytes.Contains(data, []byte("openvpn:93761")) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("offline node did not checkpoint the user's traffic")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err := agent.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_ = agent.cmd.Wait()
+		agent.cmd = nil
+		controller, err := nodecontroller.ConfigureControlTransport(nodecontroller.NewController(nodecontroller.NewRepository(server.db, server.dialect)), serverConfig.ControlTransport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.nodeController = controller
+		stopWorker = startWorker(controller)
+		agent.start(t)
+		wait(t, controltransport.Reverse, 6)
+		if !health(t).Connected {
+			t.Fatal("management did not recover")
+		}
+		collect := func(preview bool) nodecontroller.CollectUsageResult {
+			t.Helper()
+			res, err := controller.CollectUsage(t.Context(), nodecontroller.CollectUsageRequest{NodeID: 1, Users: true, NoReset: preview})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+		for range 2 {
+			if result := collect(true); len(result.Errors) > 0 || result.UserSamples < 1 || result.UserAcked != 0 {
+				t.Fatalf("invalid preview: %+v", result)
+			}
+		}
+		assertDBInt64(t, server.db, `SELECT COUNT(*) FROM node_usage_user_queue WHERE user_id=93761`, 0)
+		if _, err := server.db.Exec(`CREATE TRIGGER reject_test_receipt BEFORE INSERT ON node_usage_receipts BEGIN SELECT RAISE(ABORT,'usage storage fixture'); END`); err != nil {
+			t.Fatal(err)
+		}
+		if result := collect(false); len(result.Errors) == 0 || result.UserAcked != 0 {
+			t.Fatalf("master acknowledged failed write: %+v", result)
+		}
+		if _, err := server.db.Exec("DROP TRIGGER reject_test_receipt"); err != nil {
+			t.Fatal(err)
+		}
+		if result := collect(false); len(result.Errors) > 0 || result.UserAcked != 1 {
+			t.Fatalf("batch retry failed: %+v", result)
+		}
+		if result := collect(false); len(result.Errors) > 0 || result.UserAcked != 0 {
+			t.Fatalf("unexpected second delivery: %+v", result)
+		}
+		if _, err := controller.FlushStagedUsage(t.Context(), 100, nodecontroller.UsagePersistOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		assertDBInt64(t, server.db, `SELECT used_traffic FROM users WHERE id=93761`, 8193)
+	})
 	t.Run("authenticated sing-box in both directions", func(t *testing.T) {
 		binary := os.Getenv("REBECCA_E2E_PROXY_BINARY")
 		if binary == "" {
