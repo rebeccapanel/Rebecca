@@ -529,7 +529,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 										</p>
 									)}
 									{transport.data && (
-										<NodeTransportStatus settings={transport.data} />
+										<NodeTransportStatus nodeId={nodeId} settings={transport.data} />
 									)}
 								</section>
 								<section className="flex flex-col gap-4">

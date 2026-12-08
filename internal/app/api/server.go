@@ -439,6 +439,8 @@ func (s *Server) handleNodePath(w http.ResponseWriter, r *http.Request) {
 		}
 	case "transport":
 		s.handleNodeTransport(w, r, id)
+	case "transport/diagnostics":
+		s.handleNodeConnectionDiagnostics(w, r, id)
 	case "transport/install-token":
 		s.handleInstallIssue(w, r, id)
 	case "transport/bootstrap":

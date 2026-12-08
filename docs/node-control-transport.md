@@ -33,6 +33,14 @@ On upgrade, the master encrypts existing master-to-node passwords with the priva
 
 An upgraded and reachable node enrolls its public reverse identity automatically. The panel reports the requested and active directions while Rebecca verifies and activates the new path. A proxy failure during preparation leaves the previous route active. While an activation is awaiting confirmation, restore the requested path. Rebecca retries the same generation to resolve an interrupted activation. If the node was configured to listen only in reverse mode, enable its management listener and allow the incoming connection before requesting master-to-node mode.
 
+## Diagnose the management connection
+
+Select **Test saved connection** in the node's edit form or installation dialog. The read-only test checks the saved active direction, including while a requested direction awaits activation.
+
+For master-to-node, the panel opens a temporary authenticated connection through the saved route, then sends a management health request. For node-to-master, the panel sends the health request through the active reverse session. If the node has yet to open a session, check its service logs and its outgoing path to the panel. The panel can report an absent session, a revoked identity or an unavailable listener from its side. A reachable management service can report that its runtime is stopped.
+
+API clients with full access can call `POST /api/node/{node_id}/transport/diagnostics` with an empty body. HTTP 200 contains the diagnostic `status`, `stage`, `code`, active direction and generation, and duration in milliseconds. `runtime_running` is present when the node returned runtime state. Use `code` to look up the cause or the next check. A missing node returns HTTP 404.
+
 ## Install a fresh node from the dashboard
 
 On the master, place a trusted build of the matching Rebecca-node agent in

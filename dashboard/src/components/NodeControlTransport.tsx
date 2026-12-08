@@ -49,8 +49,10 @@ export function useNodeControlTransport(nodeId?: number, open = true) {
 }
 
 export function NodeTransportStatus({
+	nodeId,
 	settings,
 }: {
+	nodeId?: number;
 	settings: NodeTransportSettings;
 }) {
 	const { t } = useTranslation();
@@ -83,6 +85,75 @@ export function NodeTransportStatus({
 			{settings.last_error && !settings.can_install && (
 				<p className="text-muted-foreground">{settings.last_error}</p>
 			)}
+			{nodeId != null && (
+				<NodeConnectionDiagnostics
+					key={`${nodeId}:${settings.active_generation}`}
+					nodeId={nodeId}
+				/>
+			)}
+		</div>
+	);
+}
+
+type ConnectionDiagnostic = {
+	active_direction: NodeDirection;
+	status: "ok" | "failed" | "waiting" | "skipped";
+	code: string;
+	duration_ms: number;
+	runtime_running?: boolean;
+};
+
+function NodeConnectionDiagnostics({ nodeId }: { nodeId: number }) {
+	const { t } = useTranslation();
+	const check = useMutation({
+		mutationFn: () =>
+			apiFetch<ConnectionDiagnostic>(`${transportPath(nodeId)}/diagnostics`, {
+				method: "POST",
+			}),
+	});
+	const result = check.data;
+	return (
+		<div className="space-y-2 pt-2">
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				disabled={check.isPending}
+				onClick={() => check.mutate()}
+			>
+				{t(
+					check.isPending ? "nodes.diagnostics.checking" : "nodes.diagnostics.check",
+				)}
+			</Button>
+			{check.isError && (
+				<p className="text-destructive" role="alert">
+					{getAPIErrorMessage(check.error)}
+				</p>
+			)}
+			<output className="block space-y-1 empty:hidden">
+				{result && (
+					<>
+						<span className={result.status === "failed" ? "block text-destructive" : "block"}>
+							{t([`nodes.diagnostics.${result.code}`, "nodes.diagnostics.unknown"])}
+						</span>
+						{result.runtime_running === false && (
+							<span className="block text-muted-foreground">
+								{t("nodes.diagnostics.runtime_stopped")}
+							</span>
+						)}
+						<span className="block text-xs text-muted-foreground">
+							{t("nodes.diagnostics.duration", {
+								duration: result.duration_ms,
+								direction: t(
+									result.active_direction === "master_to_node"
+										? "nodes.controlMasterToNode"
+										: "nodes.controlNodeToMaster",
+								),
+							})}
+						</span>
+					</>
+				)}
+			</output>
 		</div>
 	);
 }

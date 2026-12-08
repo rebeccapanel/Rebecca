@@ -171,6 +171,15 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		return res
 	}
+	diagnose := func(t *testing.T, direction string, generation uint64, code string) {
+		t.Helper()
+		rec := adminJSONRequest(t, server, http.MethodPost, path+"/diagnostics", token, "")
+		var result nodecontroller.ConnectionDiagnostic
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
+			result.ActiveDirection != direction || result.ActiveGeneration != generation || result.Code != code {
+			t.Fatalf("diagnose active transport: %d %s", rec.Code, rec.Body)
+		}
+	}
 	change := func(t *testing.T, fields map[string]any, expected int) string {
 		t.Helper()
 		rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(t, fields))
@@ -182,6 +191,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 
 	t.Run("legacy direct path uses existing proxy", func(t *testing.T) {
 		wait(t, controltransport.Direct, 0)
+		diagnose(t, controltransport.Direct, 0, "ok")
 		res := health(t)
 		if !res.Connected || forward.accepted.Load() == 0 {
 			t.Fatal("master did not use the legacy proxy")
@@ -356,6 +366,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		if !settings.HasCertificate || !settings.HasPassword || reverseSOCKS.accepted.Load() == 0 || health(t).XrayMetrics.PID != pid {
 			t.Fatal("reverse SOCKS5 did not preserve the active Xray process")
 		}
+		diagnose(t, controltransport.Reverse, 1, "ok")
 		set(t, controltransport.Direct, 0, nil, "", http.StatusConflict)
 		verifySecondary(t)
 	})
@@ -369,6 +380,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		if reverseHTTP.denied.Load() == 0 || settings.ActiveGeneration != 1 || settings.Generation != 2 || health(t).XrayMetrics.PID != pid {
 			t.Fatalf("invalid candidate affected the active route: %+v", settings)
 		}
+		diagnose(t, controltransport.Reverse, 1, "ok")
 	})
 	t.Run("replace reverse proxy with HTTP CONNECT", func(t *testing.T) {
 		set(t, controltransport.Reverse, 2, reverseHTTP, "fixture", http.StatusAccepted)
@@ -412,6 +424,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		if rec.Code != http.StatusNoContent || !get(t).IdentityRevoked || get(t).ReverseConnected {
 			t.Fatalf("revocation failed: %d %s", rec.Code, rec.Body)
 		}
+		diagnose(t, controltransport.Reverse, 5, "identity_revoked")
 		rec = adminJSONRequest(t, server, http.MethodPut, path, token, jsonBody(t, nodecontroller.TransportUpdate{
 			Direction: controltransport.Reverse, Generation: 5, NodeCertificatePEM: oldIdentity,
 		}))
