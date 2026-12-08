@@ -38,7 +38,16 @@ func validateForwardProxy(profile controltransport.Proxy) error {
 	return nil
 }
 
-func updateForwardProxy(current NodeResponse, payload NodeModify, set func(string, any)) (bool, error) {
+func (payload NodeModify) HasForwardProxyUpdate() bool {
+	return payload.ProxyEnabled != nil || payload.ProxyType != nil || payload.ProxyHost != nil ||
+		payload.ProxyPort != nil || payload.ProxyUsername != nil || payload.ProxyPassword != nil
+}
+
+func (current NodeResponse) ForwardProxyChange(payload NodeModify) (controltransport.Proxy, bool, error) {
+	return updateForwardProxy(current, payload, func(string, any) {}, func(string) {})
+}
+
+func updateForwardProxy(current NodeResponse, payload NodeModify, set func(string, any), setPassword func(string)) (controltransport.Proxy, bool, error) {
 	enabled := current.ProxyEnabled
 	if payload.ProxyEnabled != nil {
 		enabled = *payload.ProxyEnabled
@@ -48,11 +57,11 @@ func updateForwardProxy(current NodeResponse, payload NodeModify, set func(strin
 			set("proxy_host", nil)
 			set("proxy_port", nil)
 			set("proxy_username", nil)
-			set("proxy_password", nil)
-			return current.ProxyEnabled, nil
+			setPassword("")
+			return controltransport.Proxy{}, current.ProxyEnabled, nil
 		}
 	}
-	before := forwardProxy(stringPtrValue(current.ProxyType), current.ProxyHost, current.ProxyPort, current.ProxyUsername, current.ProxyPassword)
+	before := forwardProxy(stringPtrValue(current.ProxyType), current.ProxyHost, current.ProxyPort, current.ProxyUsername, current.proxyPassword)
 	profile := before
 	if payload.ProxyType != nil {
 		profile.Type = strings.ToLower(strings.TrimSpace(string(*payload.ProxyType)))
@@ -72,14 +81,20 @@ func updateForwardProxy(current NodeResponse, payload NodeModify, set func(strin
 	}
 	if payload.ProxyPassword != nil {
 		profile.Password = *payload.ProxyPassword
-		set("proxy_password", nullableProxyCredential(payload.ProxyPassword, true))
+	}
+	if payload.ProxyPassword == nil && payload.ProxyUsername != nil && profile.Username == "" {
+		profile.Password = ""
+	}
+	if profile.Password != before.Password {
+		setPassword(profile.Password)
 	}
 	if enabled {
 		if err := validateForwardProxy(profile); err != nil {
-			return false, err
+			return controltransport.Proxy{}, false, err
 		}
+		return profile, !current.ProxyEnabled || profile != before, nil
 	}
-	return enabled != current.ProxyEnabled || (enabled && profile != before), nil
+	return controltransport.Proxy{}, false, nil
 }
 
 func nullableProxyCredential(value *string, enabled bool) any {

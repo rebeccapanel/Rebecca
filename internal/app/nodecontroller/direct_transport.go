@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	nodeapp "github.com/rebeccapanel/rebecca/internal/app/node"
 	"github.com/rebeccapanel/rebecca/internal/app/nodeclient"
 	"github.com/rebeccapanel/rebecca/internal/controltransport"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
@@ -17,6 +19,47 @@ import (
 )
 
 var errDirectConnectionChanged = status.Error(codes.Unavailable, "node connection settings changed during dial")
+
+// CheckForwardProxy uses a disposable authenticated connection without touching the live client.
+func (c Controller) CheckForwardProxy(ctx context.Context, nodeID int64, edit nodeapp.NodeModify, proxy controltransport.Proxy) error {
+	active, err := loadTransport(ctx, c.repo.db, nodeID)
+	if err != nil || active.ActiveDirection != controltransport.Direct {
+		return err
+	}
+	node, err := c.repo.Node(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	material, err := transportTLSMaterial(ctx, c.repo, node)
+	if err != nil {
+		return err
+	}
+	if edit.Address != nil {
+		node.Address = strings.TrimSpace(*edit.Address)
+	}
+	if edit.Port != nil {
+		node.Port = int(*edit.Port)
+	}
+	if edit.ControlPort != nil {
+		node.Port = int(*edit.ControlPort)
+	}
+	if edit.APIPort != nil {
+		node.APIPort = int(*edit.APIPort)
+	}
+	node.Proxy, node.ProxyConfigured = NodeProxy(proxy), proxy.Type != ""
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	client, err := openDirectConnection(probeCtx, node, material, false)
+	if err == nil {
+		_ = client.Close()
+		return nil
+	}
+	var rejected *controltransport.ProxyAuthenticationError
+	if errors.As(err, &rejected) {
+		return status.Error(codes.FailedPrecondition, rejected.Error()+". Current proxy settings were kept.")
+	}
+	return status.Error(codes.FailedPrecondition, "Could not verify the node connection with the new proxy settings. Current settings were kept.")
+}
 
 type directClientKey struct {
 	address          string

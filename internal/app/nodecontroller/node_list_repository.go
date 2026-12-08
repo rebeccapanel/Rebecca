@@ -34,7 +34,7 @@ func (r Repository) ListNodeItems(ctx context.Context, nodeID int64) ([]NodeList
 	proxy_host,
 	proxy_port,
 	proxy_username,
-	proxy_password,
+	CASE WHEN COALESCE(` + r.proxyPasswords.Column() + `, '') <> '' THEN 1 ELSE 0 END,
 	status,
 	COALESCE(agent_status, 'unknown'),
 	COALESCE(xray_status, 'unknown'),
@@ -68,7 +68,7 @@ WHERE LOWER(COALESCE(status, '')) <> 'deleted'`
 	for rows.Next() {
 		var item NodeListItem
 		var dataLimit, proxyPort sql.NullInt64
-		var note, proxyType, proxyHost, proxyUsername, proxyPassword, capabilities, message, xrayVersion, certificate, certificateKey sql.NullString
+		var note, proxyType, proxyHost, proxyUsername, capabilities, message, xrayVersion, certificate, certificateKey sql.NullString
 		var proxyEnabled bool
 		if err := rows.Scan(
 			&item.ID,
@@ -84,7 +84,7 @@ WHERE LOWER(COALESCE(status, '')) <> 'deleted'`
 			&proxyHost,
 			&proxyPort,
 			&proxyUsername,
-			&proxyPassword,
+			&item.ProxyHasPassword,
 			&item.Status,
 			&item.AgentStatus,
 			&item.XrayStatus,
@@ -110,9 +110,6 @@ WHERE LOWER(COALESCE(status, '')) <> 'deleted'`
 		item.ProxyPort = int64PtrFromNull(proxyPort)
 		if proxyUsername.Valid {
 			item.ProxyUsername = &proxyUsername.String
-		}
-		if proxyPassword.Valid {
-			item.ProxyPassword = &proxyPassword.String
 		}
 		item.Message = stringPtrFromNull(message)
 		item.XrayVersion = stringPtrFromNull(xrayVersion)

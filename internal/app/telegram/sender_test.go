@@ -19,6 +19,7 @@ func testTelegramRepo(t *testing.T) (*sql.DB, Repository) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	if _, err := db.Exec(`
 CREATE TABLE telegram_settings (

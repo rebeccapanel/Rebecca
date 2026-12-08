@@ -212,7 +212,7 @@ type NodeListItem struct {
 	ProxyHost              *string          `json:"proxy_host"`
 	ProxyPort              *int64           `json:"proxy_port"`
 	ProxyUsername          *string          `json:"proxy_username"`
-	ProxyPassword          *string          `json:"proxy_password"`
+	ProxyHasPassword       bool             `json:"proxy_has_password"`
 	Status                 string           `json:"status"`
 	AgentStatus            string           `json:"agent_status"`
 	XrayStatus             string           `json:"xray_status"`

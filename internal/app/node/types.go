@@ -75,21 +75,22 @@ type NodeModify struct {
 }
 
 type NodeResponse struct {
-	ID                     int64    `json:"id"`
-	Name                   string   `json:"name"`
-	Note                   *string  `json:"note"`
-	Address                string   `json:"address"`
-	Port                   int64    `json:"port"`
-	ControlPort            int64    `json:"control_port"`
-	APIPort                int64    `json:"api_port"`
-	UsageCoefficient       float64  `json:"usage_coefficient"`
-	DataLimit              *int64   `json:"data_limit"`
-	ProxyEnabled           bool     `json:"proxy_enabled"`
-	ProxyType              *string  `json:"proxy_type"`
-	ProxyHost              *string  `json:"proxy_host"`
-	ProxyPort              *int64   `json:"proxy_port"`
-	ProxyUsername          *string  `json:"proxy_username"`
-	ProxyPassword          *string  `json:"proxy_password"`
+	ID                     int64   `json:"id"`
+	Name                   string  `json:"name"`
+	Note                   *string `json:"note"`
+	Address                string  `json:"address"`
+	Port                   int64   `json:"port"`
+	ControlPort            int64   `json:"control_port"`
+	APIPort                int64   `json:"api_port"`
+	UsageCoefficient       float64 `json:"usage_coefficient"`
+	DataLimit              *int64  `json:"data_limit"`
+	ProxyEnabled           bool    `json:"proxy_enabled"`
+	ProxyType              *string `json:"proxy_type"`
+	ProxyHost              *string `json:"proxy_host"`
+	ProxyPort              *int64  `json:"proxy_port"`
+	ProxyUsername          *string `json:"proxy_username"`
+	ProxyHasPassword       bool    `json:"proxy_has_password"`
+	proxyPassword          *string
 	Status                 string   `json:"status"`
 	Message                *string  `json:"message"`
 	XrayVersion            *string  `json:"xray_version"`

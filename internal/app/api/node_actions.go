@@ -83,14 +83,35 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, nodeID
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	before, _ := s.nodeMutations.GetNode(ctx, nodeID)
-	if payload.Transport != nil {
-		unlock, err := s.nodeController.LockNodeControl(ctx, nodeID)
+	unlock, err := s.nodeController.LockNodeControl(ctx, nodeID)
+	if err != nil {
+		writeTransportError(w, err)
+		return
+	}
+	defer unlock()
+	before, err := s.nodeMutations.GetNode(ctx, nodeID)
+	if err != nil {
+		writeNodeMutationError(w, err)
+		return
+	}
+	requestedStatus := strings.TrimSpace(ptrStringText(payload.Status))
+	if before.Status == nodeapp.StatusConnected && requestedStatus != nodeapp.StatusDisabled &&
+		requestedStatus != nodeapp.StatusLimited && payload.HasForwardProxyUpdate() {
+		proxy, changed, err := before.ForwardProxyChange(payload.NodeModify)
 		if err != nil {
-			writeTransportError(w, err)
+			writeNodeMutationError(w, err)
 			return
 		}
-		defer unlock()
+		if changed {
+			if err := s.nodeController.CheckForwardProxy(ctx, nodeID, payload.NodeModify, proxy); err != nil {
+				if status.Code(err) == codes.FailedPrecondition {
+					writeError(w, http.StatusUnprocessableEntity, status.Convert(err).Message())
+				} else {
+					writeNodeMutationError(w, err)
+				}
+				return
+			}
+		}
 	}
 	mutations := s.withNodeControlSettings(payload.Transport, false)
 	node, err := mutations.UpdateNode(ctx, nodeID, payload.NodeModify)
@@ -116,6 +137,12 @@ func (s *Server) withNodeControlSettings(edit *nodecontroller.TransportUpdate, c
 func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request, nodeID int64) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	unlock, err := s.nodeController.LockNodeControl(ctx, nodeID)
+	if err != nil {
+		writeTransportError(w, err)
+		return
+	}
+	defer unlock()
 	before, _ := s.nodeMutations.GetNode(ctx, nodeID)
 	if err := s.nodeMutations.DeleteNode(ctx, nodeID); err != nil {
 		writeNodeMutationError(w, err)
@@ -128,6 +155,12 @@ func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request, nodeID
 func (s *Server) handleNodeCertificateRegenerate(w http.ResponseWriter, r *http.Request, nodeID int64) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	unlock, err := s.nodeController.LockNodeControl(ctx, nodeID)
+	if err != nil {
+		writeTransportError(w, err)
+		return
+	}
+	defer unlock()
 	node, err := s.nodeMutations.RegenerateNodeCertificate(ctx, nodeID)
 	if err != nil {
 		writeNodeMutationError(w, err)

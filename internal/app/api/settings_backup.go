@@ -76,6 +76,11 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		writeBackupError(w, err)
 		return
 	}
+	if s.nodeProxyPasswords != nil {
+		if err := s.nodeProxyPasswords.Reload(r.Context(), s.db, s.cfg.NodeProxyKeyFile); err != nil {
+			result.Warnings = append(result.Warnings, "Forward-proxy credentials could not be verified after restore. Restore the matching key and restart Rebecca. "+err.Error())
+		}
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 

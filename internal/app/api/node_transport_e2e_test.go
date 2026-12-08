@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -169,12 +171,13 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		return res
 	}
-	change := func(t *testing.T, fields map[string]any, expected int) {
+	change := func(t *testing.T, fields map[string]any, expected int) string {
 		t.Helper()
 		rec := adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, jsonBody(t, fields))
 		if rec.Code != expected {
 			t.Fatalf("update legacy node: %d %s, expected %d", rec.Code, rec.Body, expected)
 		}
+		return rec.Body.String()
 	}
 
 	t.Run("legacy direct path uses existing proxy", func(t *testing.T) {
@@ -193,13 +196,14 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	t.Run("legacy proxy changes validate and reconnect", func(t *testing.T) {
 		rejectCredentials := func(p *controlTestProxy, kind string) {
 			t.Helper()
-			change(t, map[string]any{"proxy_password": "wrong"}, http.StatusOK)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			_, err := server.nodeController.Health(ctx, nodecontroller.Request{NodeID: 1})
-			if err == nil || !strings.Contains(err.Error(), kind+" proxy authentication was rejected") ||
-				strings.Contains(err.Error(), forwardPassword) || p.denied.Load() == 0 {
-				t.Fatalf("expected the proxy authentication failure, got %v", err)
+			body := change(t, map[string]any{"proxy_password": "wrong", "note": "unsaved"}, http.StatusUnprocessableEntity)
+			if !strings.Contains(body, kind+" proxy authentication was rejected") ||
+				strings.Contains(body, forwardPassword) || strings.Contains(body, "wrong") || p.denied.Load() == 0 {
+				t.Fatalf("expected a safe proxy authentication error, got %s", body)
+			}
+			assertDBInt64(t, server.db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND status = 'connected' AND note IS NULL`, 1)
+			if !health(t).Connected {
+				t.Fatal("the rejected profile affected the healthy route")
 			}
 		}
 		rejectCredentials(forward, "HTTP CONNECT")
@@ -214,7 +218,8 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		rejectCredentials(forwardSOCKS, "SOCKS5")
 		change(t, map[string]any{"proxy_enabled": false, "proxy_type": "socks5", "proxy_host": "127.0.0.1", "address": "127.0.0.1"}, http.StatusOK)
 		assertDBInt64(t, server.db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND NOT proxy_enabled
-			AND proxy_type IS NULL AND proxy_host IS NULL AND proxy_port IS NULL AND proxy_username IS NULL AND proxy_password IS NULL`, 1)
+			AND proxy_type IS NULL AND proxy_host IS NULL AND proxy_port IS NULL AND proxy_username IS NULL
+			AND proxy_password IS NULL AND proxy_password_sealed IS NULL`, 1)
 		if !health(t).Connected {
 			t.Fatal("direct connection did not recover after intentionally disabling the proxy")
 		}
@@ -224,7 +229,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 			t.Fatal("HTTP CONNECT did not recover after restoring the legacy profile")
 		}
 	})
-	t.Run("a proxy edit supersedes an in-flight connection", func(t *testing.T) {
+	t.Run("an offline proxy edit supersedes an in-flight connection", func(t *testing.T) {
 		entered, releaseTunnel := make(chan struct{}), make(chan struct{})
 		signal := sync.OnceFunc(func() { close(entered) })
 		release := sync.OnceFunc(func() { close(releaseTunnel) })
@@ -233,6 +238,9 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 			signal()
 			<-releaseTunnel
 		})
+		if _, err := server.db.Exec(`UPDATE nodes SET status='connecting' WHERE id=1`); err != nil {
+			t.Fatal(err)
+		}
 		change(t, map[string]any{"proxy_port": slow.port}, http.StatusOK)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
@@ -263,6 +271,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 	t.Run("concurrent direct probes share a connection", func(t *testing.T) {
 		proxy := newControlTestProxy(t, "http", forwardTarget, nodeEndpoint, forwardPassword, nil)
 		change(t, map[string]any{"proxy_port": proxy.port}, http.StatusOK)
+		before := proxy.accepted.Load()
 		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 		defer cancel()
 		const probes = 12
@@ -286,7 +295,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 				t.Errorf("concurrent health probe failed: %v", result.err)
 			}
 		}
-		if tunnels := proxy.accepted.Load(); tunnels != 1 {
+		if tunnels := proxy.accepted.Load() - before; tunnels != 1 {
 			t.Fatalf("expected %d probes to use one proxy tunnel, got %d tunnels", probes, tunnels)
 		}
 		change(t, map[string]any{"proxy_port": forward.port}, http.StatusOK)
@@ -443,7 +452,7 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		stopWorker()
 		server.nodeController.CloseControlTransport()
-		repository := nodecontroller.NewRepository(server.db, server.dialect)
+		repository := nodecontroller.NewRepository(server.db, server.dialect).WithProxyPasswords(server.nodeProxyPasswords)
 		controller, err := nodecontroller.ConfigureControlTransport(nodecontroller.NewController(repository), serverConfig.ControlTransport)
 		if err != nil {
 			t.Fatal(err)
@@ -488,7 +497,8 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 		_ = agent.cmd.Wait()
 		agent.cmd = nil
-		controller, err := nodecontroller.ConfigureControlTransport(nodecontroller.NewController(nodecontroller.NewRepository(server.db, server.dialect)), serverConfig.ControlTransport)
+		repository := nodecontroller.NewRepository(server.db, server.dialect).WithProxyPasswords(server.nodeProxyPasswords)
+		controller, err := nodecontroller.ConfigureControlTransport(nodecontroller.NewController(repository), serverConfig.ControlTransport)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -532,6 +542,34 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertDBInt64(t, server.db, `SELECT used_traffic FROM users WHERE id=93761`, 8193)
+	})
+	t.Run("SIGTERM checkpoints usage before stopping Xray", func(t *testing.T) {
+		if health(t).XrayMetrics.PID == 0 {
+			t.Fatal("expected running Xray before service stop")
+		}
+		source := filepath.Join(nodeDir, "openvpn", "usage.tsv")
+		if err := os.WriteFile(source, []byte("openvpn:93762\t12345\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := len(read(t, agent.log))
+		if err := agent.stopWithSignal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if data := read(t, filepath.Join(nodeDir, "usage-spool.json")); !strings.Contains(data, "openvpn:93762") {
+			t.Fatal("usage collected at shutdown was not persisted")
+		}
+		if conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(xrayPort)), time.Second); err == nil {
+			_ = conn.Close()
+			t.Fatal("Xray continued running after the agent exited")
+		}
+		if strings.Contains(read(t, agent.log)[before:], "xray exited unexpectedly") {
+			t.Fatal("normal service stop triggered watchdog recovery")
+		}
+		agent.start(t)
+		wait(t, controltransport.Reverse, 6)
+		if health(t).XrayMetrics.PID == 0 {
+			t.Fatal("Xray did not recover its cached configuration after service stop")
+		}
 	})
 	t.Run("authenticated sing-box in both directions", func(t *testing.T) {
 		binary := os.Getenv("REBECCA_E2E_PROXY_BINARY")
@@ -665,20 +703,29 @@ func (p *controlAgentProcess) start(t *testing.T) {
 }
 
 func (p *controlAgentProcess) stop() {
+	_ = p.stopWithSignal(os.Interrupt)
+}
+
+func (p *controlAgentProcess) stopWithSignal(signal os.Signal) error {
 	if p.cmd == nil || p.cmd.Process == nil {
-		return
+		return nil
 	}
-	_ = p.cmd.Process.Signal(os.Interrupt)
-	done := make(chan struct{})
 	cmd := p.cmd
-	go func() { _ = cmd.Wait(); close(done) }()
+	p.cmd = nil
+	if err := cmd.Process.Signal(signal); err != nil {
+		_ = cmd.Wait()
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
 	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
+	case err := <-done:
+		return err
+	case <-time.After(25 * time.Second):
 		_ = cmd.Process.Kill()
 		<-done
+		return fmt.Errorf("process did not stop after %s", signal)
 	}
-	p.cmd = nil
 }
 
 func unusedControlEndpoint(t *testing.T) string {

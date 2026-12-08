@@ -251,7 +251,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 					host: defaults.proxy_host ?? "",
 					port: defaults.proxy_port ?? null,
 					username: defaults.proxy_username ?? "",
-					password: defaults.proxy_password ?? "",
+					password: "",
 					clearPassword: false,
 				},
 				reverseProxy: {
@@ -312,6 +312,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		const certificate = direct ? "" : data.reverseCertificate.trim();
 		if (certificate) update.node_certificate_pem = certificate;
 		const forward = data.directProxy;
+		const forwardPassword = forward.clearPassword ? "" : forward.password || undefined;
 		return {
 			id: nodeId,
 			name: data.name,
@@ -329,7 +330,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 						proxy_port: forward.enabled ? forward.port : null,
 						proxy_username: forward.enabled ? forward.username : null,
 						proxy_password:
-							forward.enabled && forward.username ? forward.password : "",
+							forward.enabled && forward.username ? forwardPassword : undefined,
 					}
 				: {}),
 			...(isAddMode || directionChanged || reverseChanged || certificate
@@ -362,7 +363,8 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	const direct = direction === "master_to_node";
 	const proxyPath = direct ? "directProxy" : "reverseProxy";
 	const proxyEnabled = form.watch(`${proxyPath}.enabled`);
-	const clearProxyPassword = form.watch("reverseProxy.clearPassword");
+	const clearProxyPassword = form.watch(`${proxyPath}.clearPassword`);
+	const hasProxyPassword = direct ? node?.proxy_has_password : initialTransport?.has_password;
 
 	useEffect(() => {
 		setInitialTransport(undefined);
@@ -771,21 +773,22 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 											<FormField
 												htmlFor={`${proxyId}-password`}
 												label={t("nodes.proxyPassword")}
+											description={hasProxyPassword ? t("admins.passwordOptionalHint") : undefined}
 											>
 												<UiInput
 													id={`${proxyId}-password`}
 													dir="ltr"
 													type="password"
 													autoComplete="new-password"
-													disabled={!direct && clearProxyPassword}
+												disabled={clearProxyPassword}
 													{...form.register(`${proxyPath}.password`)}
 												/>
 											</FormField>
-											{!direct && initialTransport?.has_password && (
+										{hasProxyPassword && (
 												<label className="flex items-center gap-2 text-sm sm:col-span-2">
 													<input
 														type="checkbox"
-														{...form.register("reverseProxy.clearPassword")}
+													{...form.register(`${proxyPath}.clearPassword`)}
 													/>
 													{t("nodes.controlClearPassword")}
 												</label>

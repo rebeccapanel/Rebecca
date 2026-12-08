@@ -16,6 +16,7 @@ const defaultSponsorManifestURL = "https://raw.githubusercontent.com/rebeccapane
 type Config struct {
 	ControlTransport             nodecontroller.ControlConfig
 	NodeInstallArtifactDir       string
+	NodeProxyKeyFile             string
 	Database                     string
 	CertificateBase              string
 	CertbotBinary                string
@@ -65,19 +66,21 @@ func LoadConfig() (Config, error) {
 		return ""
 	}
 
+	dataDir := firstNonEmpty(lookup("REBECCA_DATA_DIR"), "/var/lib/rebecca")
 	cfg := Config{
 		ControlTransport: nodecontroller.ControlConfig{
 			Listen: lookup("REBECCA_CONTROL_LISTEN"), Endpoint: lookup("REBECCA_CONTROL_ENDPOINT"),
 			CertificateFile: lookup("REBECCA_CONTROL_TLS_CERT"), KeyFile: lookup("REBECCA_CONTROL_TLS_KEY"),
 			TrustFile: lookup("REBECCA_CONTROL_TLS_CA"), StateKey: lookup("REBECCA_CONTROL_STATE_KEY"),
 		},
-		NodeInstallArtifactDir:       firstNonEmpty(lookup("REBECCA_NODE_INSTALL_ARTIFACT_DIR"), filepath.Join(firstNonEmpty(lookup("REBECCA_DATA_DIR"), "/var/lib/rebecca"), "node-install")),
+		NodeInstallArtifactDir:       firstNonEmpty(lookup("REBECCA_NODE_INSTALL_ARTIFACT_DIR"), filepath.Join(dataDir, "node-install")),
+		NodeProxyKeyFile:             firstNonEmpty(lookup("REBECCA_NODE_PROXY_KEY_FILE"), filepath.Join(dataDir, "node-proxy.key")),
 		Database:                     lookup("SQLALCHEMY_DATABASE_URL", "DATABASE_URL"),
 		CertificateBase:              lookup("REBECCA_CERT_BASE"),
 		CertbotBinary:                lookup("REBECCA_CERTBOT_BIN"),
 		ExternalAppsBase:             lookup("REBECCA_EXTERNAL_APPS_BASE"),
 		SponsorManifestURL:           firstNonEmpty(lookup("REBECCA_SPONSOR_MANIFEST_URL"), defaultSponsorManifestURL),
-		SponsorCacheDir:              firstNonEmpty(lookup("REBECCA_SPONSOR_CACHE_DIR"), filepath.Join(firstNonEmpty(lookup("REBECCA_DATA_DIR"), "/var/lib/rebecca"), "sponsor-cache")),
+		SponsorCacheDir:              firstNonEmpty(lookup("REBECCA_SPONSOR_CACHE_DIR"), filepath.Join(dataDir, "sponsor-cache")),
 		MySQLRootPassword:            lookup("MYSQL_ROOT_PASSWORD"),
 		NodeOperationsPollInterval:   lookup("REBECCA_NODE_OPERATIONS_POLL_INTERVAL"),
 		NodeUsageCollectionInterval:  lookup("REBECCA_NODE_USAGE_COLLECTION_INTERVAL"),

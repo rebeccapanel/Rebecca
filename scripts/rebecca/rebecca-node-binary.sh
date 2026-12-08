@@ -1287,6 +1287,8 @@ Environment=REBECCA_DATA_DIR=$DATA_DIR
 Environment=REBECCA_NODE_INSTALL_MODE=binary
 Environment=REBECCA_NODE_BINARY_METADATA_FILE=$BINARY_METADATA_FILE
 ExecStart=$BINARY_NODE
+KillMode=mixed
+TimeoutStopSec=120
 Restart=always
 RestartSec=5
 

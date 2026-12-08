@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	nodeapp "github.com/rebeccapanel/rebecca/internal/app/node"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
 )
@@ -20,6 +21,7 @@ type Repository struct {
 	db              *sql.DB
 	dialect         string
 	certificateBase string
+	proxyPasswords  *nodeapp.ProxyPasswords
 }
 
 type NodeRow struct {
@@ -79,6 +81,11 @@ func NewRepository(db *sql.DB, dialect string, certificateBase ...string) Reposi
 	return Repository{db: db, dialect: dialect, certificateBase: base}
 }
 
+func (r Repository) WithProxyPasswords(passwords *nodeapp.ProxyPasswords) Repository {
+	r.proxyPasswords = passwords
+	return r
+}
+
 func (r Repository) Node(ctx context.Context, nodeID int64) (NodeRow, error) {
 	var row NodeRow
 	var xrayVersion, message, cert, key, mode sql.NullString
@@ -105,7 +112,7 @@ func (r Repository) Node(ctx context.Context, nodeID int64) (NodeRow, error) {
 	proxy_host,
 	proxy_port,
 	proxy_username,
-	proxy_password
+	`+r.proxyPasswords.Column()+`
 FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> 'deleted' LIMIT 1`, nodeID).Scan(
 		&row.ID,
 		&row.Name,
@@ -140,7 +147,11 @@ FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> 'deleted' LIMIT 1`, n
 	row.XrayConfigMode = mode.String
 	row.ProxyConfigured = proxyEnabled
 	if proxyEnabled {
-		row.Proxy = NodeProxy{Type: strings.ToLower(strings.TrimSpace(proxyType.String)), Host: strings.TrimSpace(proxyHost.String), Port: int(proxyPort.Int64), Username: proxyUser.String, Password: proxyPass.String}
+		password, err := r.proxyPasswords.Open(nodeID, proxyPass.String)
+		if err != nil {
+			return NodeRow{}, err
+		}
+		row.Proxy = NodeProxy{Type: strings.ToLower(strings.TrimSpace(proxyType.String)), Host: strings.TrimSpace(proxyHost.String), Port: int(proxyPort.Int64), Username: proxyUser.String, Password: password}
 	}
 	if rawConfig.Valid && strings.TrimSpace(rawConfig.String) != "" {
 		row.XrayConfig = json.RawMessage(rawConfig.String)

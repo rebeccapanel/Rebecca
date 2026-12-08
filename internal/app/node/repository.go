@@ -25,6 +25,7 @@ type Repository struct {
 	recentActionRecorder RecentActionRecorder
 	writeControlSettings func(context.Context, *sql.Tx, int64) error
 	allowAddressless     bool
+	proxyPasswords       *ProxyPasswords
 }
 
 type RecentActionRecorder func(context.Context, *sql.Tx, string, string, string, string) error
@@ -35,6 +36,11 @@ func NewRepository(db *sql.DB, dialect string) Repository {
 
 func (r Repository) WithNow(now func() time.Time) Repository {
 	r.now = now
+	return r
+}
+
+func (r Repository) WithProxyPasswords(passwords *ProxyPasswords) Repository {
+	r.proxyPasswords = passwords
 	return r
 }
 
@@ -110,8 +116,8 @@ INSERT INTO nodes (
 	name, note, address, port, api_port, status, last_status_change, created_at,
 	uplink, downlink, usage_coefficient, geo_mode, data_limit,
 	proxy_enabled, proxy_type, proxy_host, proxy_port,
-	proxy_username, proxy_password, xray_config_mode, xray_config
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	proxy_username, xray_config_mode, xray_config
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		strings.TrimSpace(payload.Name),
 		nullableStringPtr(payload.Note, true),
 		strings.TrimSpace(payload.Address),
@@ -128,7 +134,6 @@ INSERT INTO nodes (
 		nullableStringPtr(payload.ProxyHost, payload.ProxyEnabled),
 		nullableInt64PtrIf(payload.ProxyPort, payload.ProxyEnabled),
 		nullableProxyCredential(payload.ProxyUsername, payload.ProxyEnabled),
-		nullableProxyCredential(payload.ProxyPassword, payload.ProxyEnabled),
 		configMode,
 		nullableJSON(payload.XrayConfig),
 	)
@@ -142,6 +147,12 @@ INSERT INTO nodes (
 	if err != nil || nodeID == 0 {
 		if scanErr := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE name = ? ORDER BY id DESC LIMIT 1`, payload.Name).Scan(&nodeID); scanErr != nil {
 			return NodeResponse{}, errors.Join(err, scanErr)
+		}
+	}
+	if payload.ProxyEnabled && payload.ProxyPassword != nil && *payload.ProxyPassword != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET `+r.proxyPasswords.Column()+` = ? WHERE id = ?`,
+			r.proxyPasswords.seal(nodeID, *payload.ProxyPassword), nodeID); err != nil {
+			return NodeResponse{}, err
 		}
 	}
 
@@ -331,9 +342,10 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 			add("message", nil)
 		}
 	}
-	if payload.ProxyEnabled != nil || payload.ProxyType != nil || payload.ProxyHost != nil ||
-		payload.ProxyPort != nil || payload.ProxyUsername != nil || payload.ProxyPassword != nil {
-		proxyChanged, err := updateForwardProxy(current, payload, add)
+	if payload.HasForwardProxyUpdate() {
+		_, proxyChanged, err := updateForwardProxy(current, payload, add, func(password string) {
+			add(r.proxyPasswords.Column(), r.proxyPasswords.seal(nodeID, password))
+		})
 		if err != nil {
 			return NodeResponse{}, err
 		}
@@ -645,7 +657,7 @@ func (r Repository) getNode(ctx context.Context, q queryer, nodeID int64, defaul
 	err := q.QueryRowContext(ctx, `SELECT
 	id, COALESCE(name, ''), note, address, port, api_port, usage_coefficient, data_limit,
 	proxy_enabled, proxy_type, proxy_host, proxy_port,
-	proxy_username, proxy_password, status, message, xray_version,
+	proxy_username, `+r.proxyPasswords.Column()+`, status, message, xray_version,
 	COALESCE(geo_mode, 'default'), COALESCE(xray_config_mode, 'default'),
 	COALESCE(uplink, 0), COALESCE(downlink, 0), certificate
 FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> ? LIMIT 1`, nodeID, StatusDeleted).Scan(
@@ -674,7 +686,12 @@ FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> ? LIMIT 1`, nodeID, S
 		row.ProxyUsername = &proxyUsername.String
 	}
 	if proxyPassword.Valid {
-		row.ProxyPassword = &proxyPassword.String
+		password, err := r.proxyPasswords.Open(nodeID, proxyPassword.String)
+		if err != nil {
+			return NodeResponse{}, err
+		}
+		row.proxyPassword = &password
+		row.ProxyHasPassword = password != ""
 	}
 	row.Message = stringPtrFromNull(message)
 	row.XrayVersion = stringPtrFromNull(xrayVersion)

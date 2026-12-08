@@ -130,17 +130,25 @@ func TestNodeMutationHandlersCreateUpdateResetRegenerateDelete(t *testing.T) {
 	assertDBInt64(t, db, `SELECT data_limit FROM nodes WHERE id = 1`, 4096)
 	assertDBInt64(t, db, `SELECT proxy_enabled FROM nodes WHERE id = 1`, 1)
 
-	// The edit form submits the credentials returned by the node list.
+	assertDBInt64(t, db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND proxy_password IS NULL AND proxy_password_sealed IS NOT NULL`, 1)
+	if updated.ProxyHost != "127.0.0.1" || strings.Contains(rec.Body.String(), `"proxy_password"`) {
+		t.Fatal("the update response exposed the password or lost the proxy endpoint")
+	}
+
 	rec = adminJSONRequest(t, server, http.MethodGet, "/api/nodes", token, "")
 	var listed []struct {
-		Username string `json:"proxy_username"`
-		Password string `json:"proxy_password"`
+		Username    string `json:"proxy_username"`
+		HasPassword bool   `json:"proxy_has_password"`
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &listed) != nil || len(listed) != 1 {
-		t.Fatal("could not read node credentials for the edit form")
+		t.Fatal("could not read proxy settings for the edit form")
 	}
-	if listed[0].Username != " u " || listed[0].Password != " p " {
-		t.Fatal("the edit form received altered proxy credentials")
+	if listed[0].Username != " u " || !listed[0].HasPassword || strings.Contains(rec.Body.String(), `"proxy_password"`) {
+		t.Fatal("the node list did not return write-only proxy settings")
+	}
+	row, err := server.nodeControllerNode(t.Context(), 1)
+	if err != nil || row.Proxy.Password != " p " {
+		t.Fatal("the control connection did not receive the exact password")
 	}
 
 	rec = adminJSONRequest(t, server, http.MethodPut, "/api/node/1", token, `{"status":"connected"}`)

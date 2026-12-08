@@ -136,7 +136,7 @@ export const NodeSchema = z
 			.optional()
 			.or(z.string().transform((v) => parseFloat(v))),
 		proxy_username: z.string().nullable().optional(),
-		proxy_password: z.string().nullable().optional(),
+		proxy_has_password: z.boolean().optional(),
 		certificate: z.string().optional(),
 		certificate_key: z.string().optional(),
 		certificate_token: z.string().optional(),
@@ -188,6 +188,7 @@ export const NodeSchema = z
 export type NodeType = z.infer<typeof NodeSchema>;
 export type NodeMutationPayload = Partial<NodeType> & {
 	control_port?: number;
+	proxy_password?: string;
 	transport?: NodeTransportUpdate;
 };
 type NodeServiceUpdateRequest = NodeType & {
@@ -222,7 +223,7 @@ export const getNodeDefaultValues = (): NodeType => ({
 	proxy_host: null,
 	proxy_port: null,
 	proxy_username: null,
-	proxy_password: null,
+	proxy_has_password: false,
 	xray_config: null,
 	sing_config: null,
 	hysteria_config: null,
