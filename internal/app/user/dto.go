@@ -129,6 +129,7 @@ type UsersResponse struct {
 }
 
 type UserDetail struct {
+	subscriptionRevision   int64
 	ID                     int64                     `json:"id"`
 	RuntimeUsername        string                    `json:"-"`
 	Username               string                    `json:"username"`
@@ -360,14 +361,15 @@ type LinkPrerequisites struct {
 }
 
 type SubscriptionLinkRequest struct {
-	UserID        int64  `json:"user_id,omitempty"`
-	Username      string `json:"username"`
-	CredentialKey string `json:"credential_key,omitempty"`
-	Subadress     string `json:"subadress,omitempty"`
-	AdminID       *int64 `json:"admin_id,omitempty"`
-	Preferred     string `json:"preferred,omitempty"`
-	RequestOrigin string `json:"request_origin,omitempty"`
-	Salt          string `json:"salt,omitempty"`
+	subscriptionRevision int64
+	UserID               int64  `json:"user_id,omitempty"`
+	Username             string `json:"username"`
+	CredentialKey        string `json:"credential_key,omitempty"`
+	Subadress            string `json:"subadress,omitempty"`
+	AdminID              *int64 `json:"admin_id,omitempty"`
+	Preferred            string `json:"preferred,omitempty"`
+	RequestOrigin        string `json:"request_origin,omitempty"`
+	Salt                 string `json:"salt,omitempty"`
 }
 
 type SubscriptionLinks struct {

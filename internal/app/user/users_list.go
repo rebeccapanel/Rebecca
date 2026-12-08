@@ -25,6 +25,7 @@ const (
 )
 
 type usersListRow struct {
+	subscriptionRevision int64
 	runtimeUsername      string
 	item                 UserListItem
 	id                   int64
@@ -143,12 +144,13 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 		}
 		subscription, err := BuildSubscriptionLinks(
 			SubscriptionLinkRequest{
-				UserID:        item.ID,
-				Username:      item.Username,
-				CredentialKey: row.credentialKey,
-				Subadress:     row.subadress,
-				AdminID:       item.AdminID,
-				RequestOrigin: req.RequestOrigin,
+				UserID:               item.ID,
+				subscriptionRevision: row.subscriptionRevision,
+				Username:             item.Username,
+				CredentialKey:        row.credentialKey,
+				Subadress:            row.subadress,
+				AdminID:              item.AdminID,
+				RequestOrigin:        req.RequestOrigin,
 			},
 			settings,
 			admin,
@@ -384,6 +386,7 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 	a.username,
 	u.credential_key,
 	u.subscription_token,
+	u.subscription_revision,
 	u.flow,
 	u.on_hold_expire_duration` + usersRowsFromSQL() + filter.whereSQL() + " ORDER BY " + usersOrderSQL(req.Sort)
 	args := append([]any{cutoff, cutoff, cutoff, cutoff, cutoff, cutoff}, filter.args...)
@@ -432,6 +435,7 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 			&adminUsername,
 			&credentialKey,
 			&subadress,
+			&row.subscriptionRevision,
 			&flow,
 			&holdDuration,
 		); err != nil {

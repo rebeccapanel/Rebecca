@@ -5,12 +5,12 @@ import { expect, it, vi } from "vitest"
 import { UserEditDialog } from "@/features/users/user-edit-dialog"
 import { createFetchMock, jsonResponse, renderWithProviders } from "@/test/utils"
 
-it("loads and renames a user by ID even when the list has an older username", async () => {
+it.each([1, null])("renames by ID with service %s even when the list has an older username", async (serviceId) => {
   const account = {
     id: 1042,
     username: "current_name",
     status: "active",
-    service_id: 1,
+    service_id: serviceId,
     data_limit: null,
     expire: null,
   }

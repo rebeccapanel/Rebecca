@@ -48,7 +48,7 @@ func TestStoredHostClientSettingsReachSubscription(t *testing.T) {
 func TestSubscriptionClientOutputsCoverExplicitFormatsAndAutoDetect(t *testing.T) {
 	service, key := newSubscriptionClientTestService(t)
 	ctx := context.Background()
-	if _, err := service.repo.subscriptionUserByKeyOnly(ctx, key); err != nil {
+	if _, err := service.repo.subscriptionUserByKey(ctx, "", key); err != nil {
 		t.Fatalf("subscription user lookup by key failed: %v", err)
 	}
 	rules := `[
@@ -772,6 +772,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			username TEXT,
 			runtime_username TEXT,
 			username_claimed_at BIGINT NOT NULL DEFAULT 0,
+			subscription_revision BIGINT NOT NULL DEFAULT 0,
 			last_status_change DATETIME,
 			credential_key TEXT,
 			status TEXT,
@@ -797,6 +798,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			admin_id INTEGER NULL,
 			sub_revoked_at DATETIME NULL
 		)`,
+		`CREATE TABLE user_retired_subscription_keys (fingerprint BLOB PRIMARY KEY NOT NULL)`,
 		`CREATE TABLE user_username_history (username TEXT NOT NULL, user_id BIGINT NOT NULL, claimed_at BIGINT NOT NULL, released_at BIGINT NOT NULL)`,
 		`CREATE TABLE user_presence (user_id INTEGER PRIMARY KEY, online_at DATETIME NOT NULL)`,
 		`CREATE TABLE user_subscription_access (user_id INTEGER PRIMARY KEY, updated_at DATETIME NOT NULL, user_agent TEXT NULL)`,

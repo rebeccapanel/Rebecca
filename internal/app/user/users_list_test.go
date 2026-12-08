@@ -21,7 +21,7 @@ func TestUsersListIncludesOpenTunnelSessionsInOnlineStatus(t *testing.T) {
 	defer db.Close()
 
 	for _, statement := range []string{
-		`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, status TEXT, used_traffic BIGINT, created_at DATETIME, expire BIGINT, data_limit BIGINT, data_limit_reset_strategy TEXT, service_id BIGINT, admin_id BIGINT, credential_key TEXT, subscription_token TEXT, flow TEXT, on_hold_expire_duration BIGINT)`,
+		`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, status TEXT, used_traffic BIGINT, created_at DATETIME, expire BIGINT, data_limit BIGINT, data_limit_reset_strategy TEXT, service_id BIGINT, admin_id BIGINT, credential_key TEXT, subscription_token TEXT, subscription_revision BIGINT NOT NULL DEFAULT 0, flow TEXT, on_hold_expire_duration BIGINT)`,
 		`CREATE TABLE user_presence (user_id INTEGER PRIMARY KEY, online_at DATETIME NOT NULL)`,
 		`CREATE TABLE admins (id INTEGER PRIMARY KEY, username TEXT)`,
 		`CREATE TABLE services (id INTEGER PRIMARY KEY, name TEXT)`,

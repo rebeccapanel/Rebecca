@@ -18,7 +18,7 @@ func TestSubscriptionLinksAfterUsernameReuse(t *testing.T) {
 	service, key := newSubscriptionClientTestService(t)
 	ctx := context.Background()
 	db := service.repo.db
-	old, err := service.repo.subscriptionUserByKeyOnly(ctx, key)
+	old, err := service.repo.subscriptionUserByKey(ctx, "", key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,15 +73,48 @@ WHERE LOWER(username) = LOWER(?)`, claimed.Add(100*time.Millisecond).UnixNano(),
 		t.Fatal(err)
 	}
 	ambiguous := createSubscriptionToken(old.Username, secret, claimed)
-	if _, err := service.resolveSubscriptionToken(ctx, ambiguous); err == nil {
+	if _, err := service.resolveSubscriptionUser(ctx, SubscriptionRenderRequest{Identifier: ambiguous}); err == nil {
 		t.Fatal("a token issued inside an ambiguous ownership interval was accepted")
 	}
 
-	if _, err := db.ExecContext(ctx, "UPDATE users SET sub_revoked_at = ?, credential_key = ? WHERE id = ?", dbTime(time.Now().Add(time.Second)), "22222222222242228222222222222222", old.ID); err != nil {
+	// Current owners may share custom UUIDs, including case and dash variants.
+	// An unsigned link must never select the newest row by accident.
+	if _, err := db.ExecContext(ctx, "UPDATE users SET credential_key = ? WHERE id != ?", strings.ToUpper(key), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []SubscriptionRenderRequest{
+		{Identifier: key}, {Username: old.Username, Key: key},
+	} {
+		if _, err := service.resolveSubscriptionUser(ctx, req); err == nil {
+			t.Fatal("an ambiguous key was accepted")
+		}
+	}
+	check(SubscriptionRenderRequest{Identifier: newSigned})
+
+	const legacyToken = "imported-secret"
+	at := time.Now().UTC().Truncate(time.Second)
+	beforeRevocation := createIDSubscriptionToken(old.ID, 0, secret, at)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := service.repo.retireSubscriptionKeysTx(ctx, tx, key, legacyToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET sub_revoked_at = ?, credential_key = ?, subscription_revision = 1 WHERE id = ?`,
+		dbTime(at), "22222222222242228222222222222222", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET subscription_token = ? WHERE id != ?", legacyToken, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	for i, req := range []SubscriptionRenderRequest{
-		{Identifier: oldSigned}, {Identifier: newSigned}, {Username: old.Username, Key: key},
+		{Identifier: oldSigned}, {Identifier: newSigned}, {Identifier: beforeRevocation},
+		{Username: old.Username, Key: key}, {Identifier: key}, {Identifier: legacyToken},
 	} {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			if _, err := service.resolveSubscriptionUser(ctx, req); err == nil {
@@ -89,6 +122,8 @@ WHERE LOWER(username) = LOWER(?)`, claimed.Add(100*time.Millisecond).UnixNano(),
 			}
 		})
 	}
+	// A new link issued during the same second is bound to the new revision.
+	check(SubscriptionRenderRequest{Identifier: createIDSubscriptionToken(old.ID, 1, secret, at)})
 }
 
 func TestUsernameClaimIsUniqueUnderConcurrentRenames(t *testing.T) {
@@ -149,7 +184,7 @@ func TestUsernameClaimIsUniqueUnderConcurrentRenames(t *testing.T) {
 				if err != nil {
 					return MutationResult{}, err
 				}
-				if err := repo.rememberUsernameTx(ctx, tx, user, name, time.Now()); err != nil {
+				if err := repo.rememberUsernameTx(ctx, tx, user, name); err != nil {
 					return MutationResult{}, err
 				}
 				return MutationResult{}, tx.Commit()
@@ -170,5 +205,32 @@ func TestUsernameClaimIsUniqueUnderConcurrentRenames(t *testing.T) {
 	owner, err := legacyUserID(ctx, pool.DB, target)
 	if succeeded != 1 || err != nil || (owner != ids[0] && owner != ids[1]) {
 		t.Fatalf("expected one winner and one legacy owner, got %d success(es), owner=%d: %v", succeeded, owner, err)
+	}
+
+	// Run the retirement upsert and lookup on every supported database.
+	key, err := generateCredentialKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := subscriptionKeyFingerprint(key)
+	t.Cleanup(func() {
+		_, _ = pool.DB.Exec("DELETE FROM user_retired_subscription_keys WHERE fingerprint = ?", fingerprint[:])
+	})
+	tx, err := pool.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := repo.retireSubscriptionKeysTx(ctx, tx, key, strings.ToUpper(key)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET credential_key = ? WHERE id = ?", key, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.subscriptionUserByKey(ctx, target, key); err != (MutationError{Status: 404, Detail: "Not Found"}) {
+		t.Fatalf("retired key did not resolve to 404: %v", err)
 	}
 }

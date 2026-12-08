@@ -33,6 +33,8 @@ func testUserReadServer(t *testing.T) (*Server, *sql.DB) {
 		`ALTER TABLE hosts ADD COLUMN host_encryption TEXT`, `ALTER TABLE hosts ADD COLUMN finalmask TEXT`, `ALTER TABLE hosts ADD COLUMN client_settings TEXT`,
 		`ALTER TABLE users ADD COLUMN runtime_username TEXT NULL`,
 		`ALTER TABLE users ADD COLUMN username_claimed_at BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN subscription_revision BIGINT NOT NULL DEFAULT 0`,
+		`CREATE TABLE user_retired_subscription_keys (fingerprint BLOB PRIMARY KEY NOT NULL)`,
 		`CREATE TABLE user_username_locks (username TEXT PRIMARY KEY NOT NULL)`,
 		`CREATE TABLE user_username_history (username TEXT NOT NULL, user_id BIGINT NOT NULL, claimed_at BIGINT NOT NULL, released_at BIGINT NOT NULL, PRIMARY KEY (username, user_id, released_at))`,
 		`ALTER TABLE users ADD COLUMN subscription_token TEXT NULL`,

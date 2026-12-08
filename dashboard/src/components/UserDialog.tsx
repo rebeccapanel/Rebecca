@@ -966,7 +966,17 @@ export const UserDialog: FC<UserDialogProps> = () => {
 			return;
 		}
 
-		if (!selectedServiceId) {
+		if (!editingUser) return;
+		const username = values.username.trim();
+		const nameChanged = username !== editingUser.username;
+		const initialValues = form.formState.defaultValues;
+		const renameOnly = nameChanged
+			&& selectedServiceId === editingUser.service_id
+			&& initialValues
+			&& Object.entries(form.getValues()).every(([field, value]) =>
+				field === "username" || JSON.stringify(value) === JSON.stringify(initialValues[field as keyof typeof initialValues]),
+			);
+		if (!renameOnly && !selectedServiceId) {
 			failSubmit(t("userDialog.selectService"));
 			return;
 		}
@@ -988,14 +998,13 @@ export const UserDialog: FC<UserDialogProps> = () => {
 		} else if (!next_plan_enabled && (editingUser?.next_plans?.length ?? 0) > 0) {
 			body.next_plans = [];
 		}
-		if (selectedServiceId !== editingUser?.service_id && (!requiresServiceScope || !editingUser?.service_id)) {
+		if (selectedServiceId !== editingUser.service_id && (!requiresServiceScope || !editingUser?.service_id)) {
 			body.service_id = selectedServiceId;
 		}
 
-		if (!editingUser) return;
-		if (values.username !== editingUser.username) body.username = values.username.trim();
+		if (nameChanged) body.username = username;
 		else delete body.username;
-		editUser(editingUser.id, body as Partial<UserCreate>)
+		editUser(editingUser.id, renameOnly ? { username } : (body as Partial<UserCreate>))
 			.then(() => {
 				void invalidateLabels();
 				setSubmitStatus("success");

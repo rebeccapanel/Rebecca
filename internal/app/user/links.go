@@ -62,7 +62,7 @@ func BuildSubscriptionLinks(req SubscriptionLinkRequest, base SubscriptionSettin
 	now := time.Now()
 	var token string
 	if req.UserID > 0 {
-		token = createIDSubscriptionToken(req.UserID, secret, now)
+		token = createIDSubscriptionToken(req.UserID, req.subscriptionRevision, secret, now)
 	} else {
 		token = createSubscriptionToken(username, secret, now)
 	}
@@ -250,9 +250,8 @@ func buildSubscriptionBases(settings SubscriptionSettings, salt string, requestO
 	return bases
 }
 
-func createIDSubscriptionToken(id int64, secret string, now time.Time) string {
-	// Use the full HMAC and the ID format already understood by the parser.
-	payload := fmt.Sprintf("v3,%d,%d", id, now.Unix())
+func createIDSubscriptionToken(id, revision int64, secret string, now time.Time) string {
+	payload := fmt.Sprintf("v4,%d,%d,%d", id, now.Unix(), revision)
 	body := base64.RawURLEncoding.EncodeToString([]byte(payload))
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(body))

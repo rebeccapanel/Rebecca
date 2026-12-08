@@ -96,7 +96,7 @@ func (r Repository) lockUsernameTx(ctx context.Context, tx *sql.Tx, username str
 	return err
 }
 
-func (r Repository) rememberUsernameTx(ctx context.Context, tx *sql.Tx, existing existingUserRow, username string, now time.Time) error {
+func (r Repository) rememberUsernameTx(ctx context.Context, tx *sql.Tx, existing existingUserRow, username string) error {
 	if err := r.ensureUsernameAvailableTx(ctx, tx, username, existing.ID); err != nil {
 		return err
 	}
@@ -106,16 +106,17 @@ UPDATE users SET runtime_username = COALESCE(runtime_username, ?), username = ? 
 			existing.Username, username, existing.ID)
 		return err
 	}
+	claimedAt := time.Now().UnixNano()
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO user_username_history (username, user_id, claimed_at, released_at)
 SELECT ?, id, username_claimed_at, ? FROM users WHERE id = ?`,
-		strings.ToLower(existing.Username), now.UnixNano(), existing.ID)
+		strings.ToLower(existing.Username), claimedAt, existing.ID)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
 UPDATE users SET runtime_username = COALESCE(runtime_username, ?), username = ?, username_claimed_at = ? WHERE id = ?`,
-		existing.Username, username, now.UnixNano(), existing.ID)
+		existing.Username, username, claimedAt, existing.ID)
 	return err
 }
 

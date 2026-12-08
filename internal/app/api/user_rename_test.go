@@ -103,10 +103,22 @@ func TestRenameUserByIDAndReuseUsername(t *testing.T) {
 	assertDBString(t, db, fmt.Sprintf("SELECT runtime_username FROM users WHERE id = %d", original.ID), "old_name")
 	assertDBString(t, db, fmt.Sprintf("SELECT runtime_username FROM users WHERE id = %d", other.ID), "other_name")
 
+	if _, err := db.Exec("UPDATE users SET subscription_token = 'old-imported-token' WHERE id = ?", original.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, path+"/revoke_sub", "", http.StatusOK)
+	assertDBInt64(t, db, fmt.Sprintf("SELECT subscription_revision FROM users WHERE id = %d", original.ID), 1)
+	assertDBString(t, db, fmt.Sprintf("SELECT subscription_token FROM users WHERE id = %d", original.ID), "")
+	assertDBInt64(t, db, "SELECT COUNT(*) FROM user_retired_subscription_keys", 2)
+
 	request(http.MethodDelete, otherPath, "", http.StatusOK)
 	third := create("/api/user", "old_name")
 	if third.ID == original.ID || third.ID == other.ID {
 		t.Fatalf("recreated username received an existing ID: %d", third.ID)
 	}
 	request(http.MethodGet, "/api/user/old_name", "", http.StatusConflict)
+	if _, err := db.Exec("UPDATE users SET service_id = NULL WHERE id = ?", third.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPatch, fmt.Sprintf("/api/users/by-id/%d", third.ID), `{"username":"no_service_rename"}`, http.StatusOK)
 }

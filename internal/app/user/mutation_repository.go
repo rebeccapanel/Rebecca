@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -212,6 +213,7 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 		return MutationResult{}, permissionHTTPError(err)
 	}
 
+	renameOnly := target.ID > 0 && payload.Username != nil && len(rawFields) == 1
 	targetServiceID := existing.ServiceID
 	serviceFieldPresent := rawFieldPresent(rawFields, "service_id")
 	if serviceFieldPresent {
@@ -234,7 +236,7 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 			return MutationResult{}, clientError(403, "This admin must manage users inside an assigned service.")
 		}
 	}
-	if targetServiceID == nil || *targetServiceID <= 0 {
+	if (targetServiceID == nil || *targetServiceID <= 0) && !renameOnly {
 		return MutationResult{}, clientError(400, "service_id is required. Users must be assigned to a service.")
 	}
 
@@ -356,11 +358,16 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 		return MutationResult{}, err
 	}
 
-	credentialKey := existing.CredentialKey
 	if payload.CredentialKey != nil && strings.TrimSpace(*payload.CredentialKey) != "" {
-		credentialKey = *payload.CredentialKey
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET credential_key = ? WHERE id = ?`, credentialKey, existing.ID); err != nil {
-			return MutationResult{}, err
+		if subscriptionKeyFingerprint(*payload.CredentialKey) != subscriptionKeyFingerprint(existing.CredentialKey) {
+			if err := r.retireSubscriptionKeysTx(ctx, tx, existing.CredentialKey); err != nil {
+				return MutationResult{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `
+UPDATE users SET credential_key = ?, subscription_revision = subscription_revision + 1, sub_revoked_at = ? WHERE id = ?`,
+				*payload.CredentialKey, dbTime(time.Now()), existing.ID); err != nil {
+				return MutationResult{}, err
+			}
 		}
 		if err := r.deleteProxiesTx(ctx, tx, existing.ID); err != nil {
 			return MutationResult{}, err
@@ -391,12 +398,12 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 	newUsername := existing.Username
 	now := time.Now().UTC()
 	operationType := operationForStatusChange(existing.Status, UserStatus(newStatus))
-	if payload.Username != nil && len(rawFields) == 1 && existing.Status == UserStatus(newStatus) {
+	if renameOnly {
 		operationType = ""
 	}
 	if target.ID > 0 && payload.Username != nil && *payload.Username != existing.Username {
 		newUsername = *payload.Username
-		if err := r.rememberUsernameTx(ctx, tx, existing, newUsername, now); err != nil {
+		if err := r.rememberUsernameTx(ctx, tx, existing, newUsername); err != nil {
 			return MutationResult{}, err
 		}
 		// VPN runtimes with username/password authentication need the new
@@ -539,7 +546,16 @@ func (r Repository) revokeUserMutation(ctx context.Context, admin adminapp.Admin
 		return MutationResult{}, err
 	}
 	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET credential_key = ?, sub_revoked_at = ? WHERE id = ?`, key, dbTime(now), existing.ID); err != nil {
+	var legacyToken sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT subscription_token FROM users WHERE id = ?`, existing.ID).Scan(&legacyToken); err != nil {
+		return MutationResult{}, err
+	}
+	if err := r.retireSubscriptionKeysTx(ctx, tx, existing.CredentialKey, legacyToken.String); err != nil {
+		return MutationResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE users SET credential_key = ?, subscription_token = '', subscription_revision = subscription_revision + 1, sub_revoked_at = ? WHERE id = ?`,
+		key, dbTime(now), existing.ID); err != nil {
 		return MutationResult{}, err
 	}
 	if err := r.deleteProxiesTx(ctx, tx, existing.ID); err != nil {

@@ -636,12 +636,14 @@ function UserEditForm({
     },
   })
 
-  const validate = (): Partial<Record<FieldKey, string>> => {
+  const validate = (editPayload: Record<string, unknown> | null): Partial<Record<FieldKey, string>> => {
     const errors: Partial<Record<FieldKey, string>> = {}
     if ((!isEdit || form.username !== initial.current.username) && !USERNAME_RE.test(form.username.trim())) {
       errors.username = t("userDialog.usernameInvalid")
     }
-    if (!form.serviceId) errors.service = t("userDialog.selectService")
+    if (!form.serviceId && (!editPayload || Object.keys(editPayload).some((key) => key !== "username"))) {
+      errors.service = t("userDialog.selectService")
+    }
     if (form.note.length > NOTE_MAX_LENGTH) {
       errors.note = `Note must be ${NOTE_MAX_LENGTH} characters or fewer.`
     }
@@ -709,7 +711,8 @@ function UserEditForm({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setFormError(null)
-    const errors = validate()
+    const editPayload = isEdit ? buildEditPayload(form, initial.current) : null
+    const errors = validate(editPayload)
     setFieldErrors(errors)
     const firstError = Object.keys(errors)[0] as FieldKey | undefined
     if (firstError) {
@@ -717,13 +720,12 @@ function UserEditForm({
       return
     }
 
-    if (isEdit) {
-      const payload = buildEditPayload(form, initial.current)
-      if (Object.keys(payload).length === 0) {
+    if (editPayload) {
+      if (Object.keys(editPayload).length === 0) {
         onClose()
         return
       }
-      save.mutate(payload)
+      save.mutate(editPayload)
       return
     }
     save.mutate(buildCreatePayload(form))
