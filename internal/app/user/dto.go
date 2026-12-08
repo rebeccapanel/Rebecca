@@ -20,6 +20,7 @@ type SortOption struct {
 }
 
 type UsersListRequest struct {
+	UserIDs         []int64      `json:"user_ids,omitempty"`
 	Offset          *int64       `json:"offset,omitempty"`
 	Limit           *int64       `json:"limit,omitempty"`
 	Usernames       []string     `json:"usernames,omitempty"`
@@ -40,9 +41,11 @@ type UsersListRequest struct {
 }
 
 type UserGetRequest struct {
-	Username      string       `json:"username"`
-	RequestOrigin string       `json:"request_origin,omitempty"`
-	Admin         AdminContext `json:"admin"`
+	UserID                int64        `json:"user_id,omitempty"`
+	ResolveLegacyUsername bool         `json:"-"`
+	Username              string       `json:"username"`
+	RequestOrigin         string       `json:"request_origin,omitempty"`
+	Admin                 AdminContext `json:"admin"`
 }
 
 type LinkPrerequisitesRequest struct {
@@ -70,6 +73,7 @@ type ConfigLinkMetadata struct {
 }
 
 type ConfigLinkUser struct {
+	RuntimeUsername      string                     `json:"-"`
 	ID                   int64                      `json:"id"`
 	Username             string                     `json:"username"`
 	Status               string                     `json:"status"`
@@ -125,7 +129,8 @@ type UsersResponse struct {
 }
 
 type UserDetail struct {
-	ID                     int64                     `json:"-"`
+	ID                     int64                     `json:"id"`
+	RuntimeUsername        string                    `json:"-"`
 	Username               string                    `json:"username"`
 	CredentialKey          string                    `json:"credential_key,omitempty"`
 	KeySubscriptionURL     string                    `json:"key_subscription_url,omitempty"`
@@ -355,6 +360,7 @@ type LinkPrerequisites struct {
 }
 
 type SubscriptionLinkRequest struct {
+	UserID        int64  `json:"user_id,omitempty"`
 	Username      string `json:"username"`
 	CredentialKey string `json:"credential_key,omitempty"`
 	Subadress     string `json:"subadress,omitempty"`

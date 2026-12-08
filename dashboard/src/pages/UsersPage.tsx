@@ -41,10 +41,10 @@ const UserQuickEditModal = lazy(async () => ({
 }));
 
 type OnlineUsersResponse =
-	| string[]
+	| number[]
 	| {
-			users: string[];
-			speeds: Record<string, { upload_speed: number; download_speed: number }>;
+			users: number[];
+			speeds: Record<number, { upload_speed: number; download_speed: number }>;
 	  };
 
 const ResetIcon = withClass(RefreshCw, "w-5 h-5");
@@ -141,7 +141,7 @@ export const UsersPage: FC = () => {
 	const { userData, getUserIsPending } = useGetUser();
 	const isAdminDisabled = userData.status === AdminStatus.Disabled;
 	const [autoRefreshInterval, setAutoRefreshInterval] = useState(5_000);
-	const topSpeedUsernameRef = useRef<string | undefined>(undefined);
+	const topSpeedUserIdRef = useRef<number | null | undefined>(undefined);
 	const onlineRefreshInFlightRef = useRef(false);
 
 	const refreshOnlineUsers = useCallback(async () => {
@@ -158,38 +158,39 @@ export const UsersPage: FC = () => {
 			const needsGlobalSpeeds = dashboard.filters.advancedFilters?.includes(
 				"top_speed",
 			);
-			const visibleUsernames = dashboard.users.users.map(
-				(user) => user.username,
+			const visibleUserIds = dashboard.users.users.map(
+				(user) => user.id,
 			);
-			if (!needsGlobalSpeeds && visibleUsernames.length === 0) return;
+			if (!needsGlobalSpeeds && visibleUserIds.length === 0) return;
 			const response = await fetch<OnlineUsersResponse>("/users/onlines", {
 				query: {
 					details: true,
-					usernames: needsGlobalSpeeds ? undefined : visibleUsernames.join(","),
+					identity: "id",
+					user_id: needsGlobalSpeeds ? undefined : visibleUserIds.join(","),
 				},
 			});
-			const usernames = Array.isArray(response) ? response : response.users;
+			const userIds = Array.isArray(response) ? response : response.users;
 			const speeds = Array.isArray(response) ? {} : response.speeds;
-			const online = new Set(usernames);
-			let topSpeedUsername = "";
+			const online = new Set(userIds);
+			let topSpeedUserId: number | null = null;
 			let topSpeed = 0;
-			for (const [username, speed] of Object.entries(speeds)) {
+			for (const [id, speed] of Object.entries(speeds)) {
 				const total = (speed.upload_speed ?? 0) + (speed.download_speed ?? 0);
 				if (total > topSpeed) {
 					topSpeed = total;
-					topSpeedUsername = username;
+					topSpeedUserId = Number(id);
 				}
 			}
-			const previousTopSpeedUsername = topSpeedUsernameRef.current;
-			topSpeedUsernameRef.current = topSpeedUsername;
+			const previousTopSpeedUserId = topSpeedUserIdRef.current;
+			topSpeedUserIdRef.current = topSpeedUserId;
 			useDashboard.setState((state) => {
 				const liveUserStats = Object.fromEntries(
 					state.users.users.map((user) => {
-						const speed = speeds[user.username];
+						const speed = speeds[user.id];
 						return [
-							user.username,
+							user.id,
 							{
-								is_online: online.has(user.username),
+								is_online: online.has(user.id),
 								upload_speed: speed?.upload_speed ?? 0,
 								download_speed: speed?.download_speed ?? 0,
 							},
@@ -200,8 +201,8 @@ export const UsersPage: FC = () => {
 			});
 			const state = useDashboard.getState();
 			if (
-				previousTopSpeedUsername !== undefined &&
-				previousTopSpeedUsername !== topSpeedUsername &&
+				previousTopSpeedUserId !== undefined &&
+				previousTopSpeedUserId !== topSpeedUserId &&
 				state.filters.advancedFilters?.includes("top_speed")
 			) {
 				state.refetchUsers(true);

@@ -160,7 +160,7 @@ func BuildConfigLinks(
 				perInbound := cloneJSONMap(settings)
 				delete(perInbound, "flow")
 				if protocol == "masque" {
-					perInbound["email"] = RuntimeInboundEmail(item.ID, item.Username, tag)
+					perInbound["email"] = RuntimeInboundEmail(item.ID, jsonvalue.FirstNonEmpty(item.RuntimeUsername, item.Username), tag)
 				}
 				if protocol == "vless" {
 					flow := item.Flow // Compatibility for unmigrated, conflicting legacy services only.

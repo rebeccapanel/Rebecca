@@ -148,11 +148,11 @@ func TestUsersListIncludesOpenTunnelSessionsInOnlineStatus(t *testing.T) {
 	if summary.onlineTotal != 2 {
 		t.Fatalf("expected the connection marker to count without a usable client IP, got %d", summary.onlineTotal)
 	}
-	onlines, err := repo.OnlineUsernames(context.Background(), UsersListRequest{})
+	onlines, err := repo.OnlineUsers(context.Background(), UsersListRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(onlines) != 2 || onlines[0] != "stale-user" || onlines[1] != "tunnel-user" {
+	if len(onlines) != 2 || onlines[0].Username != "stale-user" || onlines[1].Username != "tunnel-user" {
 		t.Fatalf("online usernames = %#v", onlines)
 	}
 }

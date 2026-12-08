@@ -183,6 +183,7 @@ func newLifecycleTestDB(t *testing.T) *sql.DB {
 		`CREATE TABLE users (
 			id INTEGER PRIMARY KEY,
 			username TEXT,
+			runtime_username TEXT,
 			status TEXT,
 			used_traffic BIGINT DEFAULT 0,
 			data_limit BIGINT NULL,

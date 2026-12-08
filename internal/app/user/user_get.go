@@ -10,7 +10,17 @@ import (
 )
 
 func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail, error) {
-	row, err := r.userDetailRow(ctx, strings.TrimSpace(req.Username))
+	if req.UserID == 0 && req.ResolveLegacyUsername {
+		id, err := legacyUserID(ctx, r.db, req.Username)
+		if err != nil {
+			return UserDetail{}, err
+		}
+		if id == 0 {
+			return UserDetail{}, clientError(404, "User not found")
+		}
+		req.UserID = id
+	}
+	row, err := r.userDetailRow(ctx, req.UserID, strings.TrimSpace(req.Username))
 	if err != nil {
 		return UserDetail{}, err
 	}
@@ -73,6 +83,7 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 	}
 	subscription, err := BuildSubscriptionLinks(
 		SubscriptionLinkRequest{
+			UserID:        row.ID,
 			Username:      row.Username,
 			CredentialKey: row.CredentialKey,
 			Subadress:     row.Subadress,
@@ -99,6 +110,7 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 		return UserDetail{}, err
 	}
 	configUser := ConfigLinkUser{
+		RuntimeUsername:      row.RuntimeUsername,
 		ID:                   row.ID,
 		Username:             row.Username,
 		Status:               row.Status,
@@ -134,10 +146,11 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 	return row, nil
 }
 
-func (r Repository) userDetailRow(ctx context.Context, username string) (UserDetail, error) {
+func (r Repository) userDetailRow(ctx context.Context, id int64, username string) (UserDetail, error) {
 	baseQuery := `SELECT
 	u.id,
 	u.username,
+	COALESCE(u.runtime_username, u.username),
 	u.credential_key,
 	u.status,
 	COALESCE(u.used_traffic, 0),
@@ -173,11 +186,12 @@ LIMIT 1`
 	var credentialKey, resetStrategy, flow, note, telegramID, contactNumber, userAgent, subadress sql.NullString
 	var expire, dataLimit, holdDuration, autoDelete, serviceID, adminID sql.NullInt64
 	var serviceName, adminUsername sql.NullString
-	scan := func(where string) error {
+	scan := func(where string, target any) error {
 		query := fmt.Sprintf(baseQuery, where)
-		return r.db.QueryRowContext(ctx, query, username, "deleted").Scan(
+		return r.db.QueryRowContext(ctx, query, target, "deleted").Scan(
 			&row.ID,
 			&row.Username,
+			&row.RuntimeUsername,
 			&credentialKey,
 			&row.Status,
 			&row.UsedTraffic,
@@ -205,9 +219,14 @@ LIMIT 1`
 			&adminUsername,
 		)
 	}
-	err := scan("u.username = ?")
-	if err == sql.ErrNoRows {
-		err = scan("u.username IN (SELECT x.username FROM users x WHERE LOWER(x.username) = LOWER(?))")
+	var err error
+	if id > 0 {
+		err = scan("u.id = ?", id)
+	} else {
+		err = scan("u.username = ?", username)
+		if err == sql.ErrNoRows {
+			err = scan("u.username IN (SELECT x.username FROM users x WHERE LOWER(x.username) = LOWER(?))", username)
+		}
 	}
 	if err != nil {
 		if err == sql.ErrNoRows {

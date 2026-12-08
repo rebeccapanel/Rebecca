@@ -184,14 +184,12 @@ const parseDecimalInput = (value: unknown): number | null => {
 
 const gigabytesToBytes = (gigabytes: number) => Math.round(gigabytes * BYTES_PER_GB);
 
-const buildSchema = (isEditing: boolean) => {
+const buildSchema = (existingUsername: string | undefined) => {
 	const baseSchema = {
-		username: isEditing
-			? z.string().min(1)
-			: z.string().regex(usernameRegex, {
-					message:
-						"Username only can be 3 to 32 characters and contain a-z, A-Z, 0-9, underscores, hyphens, dots, or @.",
-				}),
+		username: z.string().refine(
+			(username) => username === existingUsername || usernameRegex.test(username.trim()),
+			"Username only can be 3 to 32 characters and contain a-z, A-Z, 0-9, underscores, hyphens, dots, or @.",
+		),
 		flow: z
 			.string()
 			.optional()
@@ -390,7 +388,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 	const scrollBodyToEnd = () =>
 		window.requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" }));
 
-	const formSchema = useMemo(() => buildSchema(isEditing), [isEditing]);
+	const formSchema = useMemo(() => buildSchema(editingUser?.username), [editingUser?.username]);
 	const { data: knownUserTags = [] } = useTags("user");
 	const invalidateLabels = useInvalidateLabels();
 	const form = useForm<FormType>({
@@ -682,9 +680,9 @@ export const UserDialog: FC<UserDialogProps> = () => {
 			.catch(() => undefined);
 	};
 
-	const fetchUserForQr = useCallback(async (username: string) => {
+	const fetchUserForQr = useCallback(async (id: number) => {
 		try {
-			return await apiFetch<User>(`/user/${encodeURIComponent(username)}`);
+			return await apiFetch<User>(`/users/by-id/${id}`);
 		} catch (_error) {
 			return null;
 		}
@@ -932,7 +930,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 			}
 
 			const serviceBody: UserCreateWithService = {
-				username: values.username,
+				username: values.username.trim(),
 				service_id: createServiceId,
 				note: values.note,
 				telegram_id: values.telegram_id,
@@ -951,10 +949,10 @@ export const UserDialog: FC<UserDialogProps> = () => {
 			if (nextPlanPayload) serviceBody.next_plans = [nextPlanPayload];
 
 			createUserWithService(serviceBody)
-				.then(() => {
+				.then((createdUser) => {
 					void invalidateLabels();
 					setSubmitStatus("success");
-					const qrUserPromise = fetchUserForQr(values.username);
+					const qrUserPromise = fetchUserForQr(createdUser.id);
 					toast.success(t("userDialog.userCreated", { username: values.username }), { duration: 3000 });
 					successCloseTimerRef.current = window.setTimeout(() => {
 						onClose();
@@ -994,7 +992,10 @@ export const UserDialog: FC<UserDialogProps> = () => {
 			body.service_id = selectedServiceId;
 		}
 
-		editUser(editingUser?.username, body as UserCreate)
+		if (!editingUser) return;
+		if (values.username !== editingUser.username) body.username = values.username.trim();
+		else delete body.username;
+		editUser(editingUser.id, body as Partial<UserCreate>)
 			.then(() => {
 				void invalidateLabels();
 				setSubmitStatus("success");
@@ -1097,7 +1098,7 @@ export const UserDialog: FC<UserDialogProps> = () => {
 					<Input
 						id="user-username"
 						dir={isRTL ? "rtl" : "ltr"}
-						disabled={disabled || isEditing}
+						disabled={disabled}
 						aria-invalid={!!errors.username || undefined}
 						className={cn(!isEditing && "pe-10")}
 						{...form.register("username")}

@@ -114,12 +114,10 @@ func TestSystemStatsRouteIsGoNativeAndCompatible(t *testing.T) {
 	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
 	onlineAt := time.Now().UTC().Format("2006-01-02 15:04:05.000000")
 	if _, err := db.Exec(
-		`INSERT INTO users (id, username, admin_id, status, used_traffic, online_at) VALUES
-			(1, 'owner_active', 1, 'active', 100, ?),
-			(2, 'seller_limited', 2, 'limited', 200, ?),
-			(3, 'seller_disabled', 2, 'disabled', 300, NULL)`,
-		onlineAt,
-		onlineAt,
+		`INSERT INTO users (id, username, admin_id, status, used_traffic) VALUES
+			(1, 'owner_active', 1, 'active', 100),
+			(2, 'seller_limited', 2, 'limited', 200),
+			(3, 'seller_disabled', 2, 'disabled', 300)`,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +137,8 @@ func TestSystemStatsRouteIsGoNativeAndCompatible(t *testing.T) {
 	)
 	ownerID, sellerID := int64(1), int64(2)
 	server.setLiveUserSpeeds([]nodecontroller.UserTrafficSpeed{
-		{Username: "owner_active", AdminID: &ownerID, UploadSpeed: 10, DownloadSpeed: 20},
-		{Username: "seller_limited", AdminID: &sellerID, UploadSpeed: 30, DownloadSpeed: 40},
+		{UserID: 1, AdminID: &ownerID, UploadSpeed: 10, DownloadSpeed: 20},
+		{UserID: 2, AdminID: &sellerID, UploadSpeed: 30, DownloadSpeed: 40},
 	})
 
 	ownerToken := adminBearerToken(t, server, "owner", "pass123")

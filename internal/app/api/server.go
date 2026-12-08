@@ -68,7 +68,7 @@ type Server struct {
 	nodeCoordinator      *nodecontroller.Coordinator
 	nodesBulkMu          sync.Mutex
 	liveUserSpeedsMu     sync.RWMutex
-	liveUserSpeeds       map[string]liveUserSpeed
+	liveUserSpeeds       map[int64]liveUserSpeed
 	liveUserSpeedTotals  map[liveUserSpeedScope]liveUserSpeedTotal
 	liveUserGlobalSpeed  liveUserSpeedTotal
 	sessionAdmissionMu   sync.Mutex
