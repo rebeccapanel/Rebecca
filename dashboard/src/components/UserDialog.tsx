@@ -619,14 +619,10 @@ export const UserDialog: FC<UserDialogProps> = () => {
 	}, [isOpen]);
 
 	useEffect(() => {
-		if (isEditing) {
-			setSelectedServiceId(editingUser?.service_id ?? services[0]?.id ?? null);
-			return;
-		}
-		if (!hasPrivilegedRole && services[0]) {
+		if (!isEditing && !hasPrivilegedRole && services[0]) {
 			setSelectedServiceId((current) => current ?? services[0].id);
 		}
-	}, [isEditing, editingUser, services, hasPrivilegedRole]);
+	}, [isEditing, services, hasPrivilegedRole]);
 
 	// The first auto-renew rule is the one the form sends.
 	useEffect(() => {
