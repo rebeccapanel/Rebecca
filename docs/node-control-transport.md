@@ -21,7 +21,7 @@ Generate the state key with `openssl rand -base64 32`. Keep the same key across 
 
 ## Switch an existing node
 
-Open the node's edit form and expand **Management connection**. Select the direction and save the connection settings. The existing master-to-node proxy is edited in the regular node form. The reverse profile is independent and can be edited in the management section.
+Open the node's edit form and select **Connection direction**. The **Proxy settings** section shows the profile for the selected direction. Rebecca stores each direction's profile separately. Enter the node's address and control port when selecting master-to-node, then save the form.
 
 For a master-to-node proxy, enter the proxy host and TCP port separately in the node form. The proxy must be reachable from the master and must allow TCP connections to the node's control port. With HTTP CONNECT or SOCKS5 enabled, the master sends the node's hostname to the proxy. Proxy usernames and passwords preserve leading and trailing spaces. Re-enter any credential that an older panel version saved with those spaces removed.
 
@@ -29,7 +29,7 @@ The management RPCs use mutual TLS through the proxy. The HTTP CONNECT and SOCKS
 
 An upgraded and reachable node enrolls its public reverse identity automatically. The panel reports the requested and active directions while Rebecca verifies and activates the new path. A proxy failure during preparation leaves the previous route active. While an activation is awaiting confirmation, restore the requested path. Rebecca retries the same generation to resolve an interrupted activation. If the node was configured to listen only in reverse mode, enable its management listener and allow the incoming connection before requesting master-to-node mode.
 
-## Install a fresh reverse node from the dashboard
+## Install a fresh node from the dashboard
 
 On the master, place a trusted build of the matching Rebecca-node agent in
 `/var/lib/rebecca/node-install/rebecca-node-linux-amd64` or
@@ -46,19 +46,21 @@ sudo install -d -m 0755 /var/lib/rebecca/node-install
 sudo install -m 0644 "$build_dir/rebecca-node-linux-amd64" /var/lib/rebecca/node-install/
 ```
 
-Open the dashboard over HTTPS. Create the node, expand **Management connection**,
-choose **Node to master**, enter any reverse proxy settings and save.
-Select **Create install command**, copy it, and run it on a fresh Linux systemd
-server as root or as a sudo user. The node needs HTTPS access to the panel,
-its package repositories and the Xray release. The saved tunnel proxy applies
-once the node has fetched its configuration. The installer uses a dedicated
-service named `rebecca-node-<id>`. Watch the management section for activation.
+Open the dashboard over HTTPS. Choose the connection direction, fill in the
+node's details and any proxy settings, then add the node. Select **Create install
+command**, copy it, and run it as root on a fresh Linux systemd server. The
+node needs HTTPS access to the panel, its package repositories and the Xray
+release. In master-to-node mode the installer listens on the saved control port,
+which must be reachable from the master or its proxy. In node-to-master mode
+the node uses the configured master endpoint and reverse proxy. The installer
+uses a dedicated service named `rebecca-node-<id>`. Check the status in the
+setup dialog or at the top of the node's edit form.
 
 The command contains a 15-minute single-node bearer credential. Treat the
 clipboard and shell history as sensitive until it is consumed or expires.
 Issuing a replacement invalidates the previous command. Enrollment is bound to
-the saved transport generation. The reverse private key stays on the node.
-The installer also generates a separate service TLS pair. Rebecca's inner gRPC
+the saved transport generation. For a reverse installation, the reverse private key stays on the node.
+The installer generates a service TLS pair for either direction. Rebecca's inner gRPC
 connection uses this pair at both ends, so enrollment transfers it to the master
 over HTTPS. The panel stores the enrollment digest and consumes it atomically
 with the new identities.
@@ -66,8 +68,8 @@ with the new identities.
 If the final request is interrupted, check the panel first. If still pending,
 generate a replacement command and run it on the **same server** with the same
 saved settings. The installer reuses the staged identity. For logs, run
-`journalctl -u rebecca-node-<id>`. The new node starts in reverse-only mode
-with no inbound management listener. To enable a later switch to master-to-node,
+`journalctl -u rebecca-node-<id>`. A node installed in node-to-master mode starts with its inbound management
+listener closed. To enable a later switch to master-to-node,
 set `REBECCA_CONTROL_REVERSE_ONLY=false` and a reachable `SERVICE_HOST` in
 its installation's `.env`, restrict inbound access to the master or its proxy,
 and restart the node before switching the direction in the panel.

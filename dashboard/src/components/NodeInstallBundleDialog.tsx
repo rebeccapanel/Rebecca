@@ -1,5 +1,9 @@
-import { useCallback, useState } from "react";
-import { NodeControlTransport } from "./NodeControlTransport";
+import {
+	NodeTransportStatus,
+	useNodeControlTransport,
+} from "./NodeControlTransport";
+import { NodeInstallCommand } from "./NodeInstallCommand";
+import { getAPIErrorMessage } from "service/http";
 import { AppDialog } from "components/dialogs/AppDialog";
 import { Button } from "components/ui/button";
 import { useClipboard } from "hooks/useClipboard";
@@ -31,8 +35,7 @@ export const NodeInstallBundleDialog = ({
 	onClose,
 }: NodeInstallBundleDialogProps) => {
 	const { t } = useTranslation();
-	const [enrolled, setEnrolled] = useState(false);
-	const markEnrolled = useCallback(() => setEnrolled(true), []);
+	const transport = useNodeControlTransport(nodeId);
 	const bundle = buildInstallBundle(certificate, certificateKey);
 	const { onCopy, hasCopied } = useClipboard(bundle);
 
@@ -56,18 +59,26 @@ export const NodeInstallBundleDialog = ({
 			footer={<Button onClick={onClose}>{t("close")}</Button>}
 		>
 			<div className="flex flex-col gap-3">
-				{nodeId && (
+				{nodeId != null && (
 					<>
-						<p className="text-sm text-muted-foreground">
-							{t("nodes.installAfterCreate")}
-						</p>
-						<NodeControlTransport
-							nodeId={nodeId}
-							onReverseEnrolled={markEnrolled}
-						/>
+						{transport.isPending && <output>{t("common.loading")}</output>}
+						{transport.isError && (
+							<p role="alert">{getAPIErrorMessage(transport.error)}</p>
+						)}
+						{transport.data && (
+							<NodeTransportStatus settings={transport.data} />
+						)}
+						{transport.data?.can_install && (
+							<NodeInstallCommand
+								key={transport.data.generation}
+								nodeId={nodeId}
+								generation={transport.data.generation}
+								direction={transport.data.direction}
+							/>
+						)}
 					</>
 				)}
-				{!enrolled && (
+				{(!nodeId || transport.data?.can_install) && (
 					<details open={!nodeId}>
 						<summary className="cursor-pointer text-sm font-semibold">
 							{t("nodes.installBundleLabel")}

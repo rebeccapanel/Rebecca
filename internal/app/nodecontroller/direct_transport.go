@@ -43,6 +43,9 @@ func directKey(node NodeRow, material nodeclient.PEMTLSConfig) directClientKey {
 
 // Candidates are disposable and skip Hello, which requires an active route.
 func (c Controller) dialDirect(ctx context.Context, node NodeRow, candidate bool) (*nodeclient.Client, error) {
+	if strings.TrimSpace(node.Address) == "" {
+		return nil, fmt.Errorf("node has no direct management address")
+	}
 	material, err := transportTLSMaterial(ctx, c.repo, node)
 	if err != nil {
 		return nil, err

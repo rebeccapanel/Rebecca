@@ -2776,10 +2776,10 @@ export const NodesPage: FC = () => {
 				loading={isAdding}
 				isAddMode
 				onSubmitSuccess={(createdNode) => {
-					if (createdNode?.node_certificate) {
+					if (createdNode?.id != null) {
 						setNewNodeCertificate({
 							id: createdNode.id ?? undefined,
-							certificate: createdNode.node_certificate,
+							certificate: createdNode.node_certificate ?? "",
 							certificate_key: createdNode.node_certificate_key,
 							name: createdNode.name,
 						});

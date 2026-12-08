@@ -53,6 +53,8 @@ type TransportSettings struct {
 	ReverseAvailable bool                   `json:"reverse_available"`
 	ReverseConnected bool                   `json:"reverse_connected"`
 	LastError        string                 `json:"last_error"`
+	CanInstall       bool                   `json:"can_install"`
+	Connected        bool                   `json:"connected"`
 }
 
 type TransportUpdate struct {
@@ -149,6 +151,10 @@ func ConfigureControlTransport(controller Controller, cfg ControlConfig) (Contro
 	return controller, nil
 }
 
+func (c Controller) ReverseControlAvailable() bool {
+	return c.control != nil && c.control.hub != nil
+}
+
 func (c Controller) RunControlTransport(ctx context.Context) {
 	if c.control == nil || c.control.hub == nil {
 		return
@@ -164,7 +170,12 @@ func (c Controller) CloseControlTransport() {
 	}
 }
 
-func loadTransport(ctx context.Context, db *sql.DB, nodeID int64) (savedTransport, error) {
+type controlStore interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func loadTransport(ctx context.Context, db controlStore, nodeID int64) (savedTransport, error) {
 	var saved savedTransport
 	var profile string
 	var activating uint64
@@ -196,7 +207,8 @@ func (c Controller) ControlTransport(ctx context.Context, nodeID int64) (Transpo
 	if c.control == nil {
 		return TransportSettings{}, ErrControlNotConfigured
 	}
-	if _, err := c.repo.Node(ctx, nodeID); err != nil {
+	node, err := c.repo.Node(ctx, nodeID)
+	if err != nil {
 		if err.Error() == "node not found" {
 			return TransportSettings{}, ErrTransportNotFound
 		}
@@ -206,9 +218,18 @@ func (c Controller) ControlTransport(ctx context.Context, nodeID int64) (Transpo
 	if err != nil {
 		return TransportSettings{}, err
 	}
-	saved.ReverseAvailable = c.control.hub != nil
+	saved.ReverseAvailable = c.ReverseControlAvailable()
 	if saved.ReverseAvailable && !saved.IdentityRevoked && saved.ActiveDirection == controltransport.Reverse {
 		saved.ReverseConnected = c.control.hub.client(nodeID, saved.ActiveGeneration) != nil
+	}
+	saved.Connected = saved.ReverseConnected || (saved.ActiveDirection == controltransport.Direct && node.Status == "connected")
+	if saved.Direction == controltransport.Direct && node.Status == "error" && saved.LastError == "" {
+		saved.LastError = node.Message
+	}
+	if (saved.Direction == controltransport.Direct || saved.ReverseAvailable) && saved.Generation != 0 {
+		if err := c.repo.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_control_transports WHERE `+installable+`)`, nodeID).Scan(&saved.CanInstall); err != nil {
+			return TransportSettings{}, err
+		}
 	}
 	return saved.TransportSettings, nil
 }
@@ -222,15 +243,39 @@ func (c Controller) SetControlTransport(ctx context.Context, nodeID int64, edit 
 		return err
 	}
 	defer unlock()
-	if _, err := c.repo.Node(ctx, nodeID); err != nil {
+	node, err := c.repo.Node(ctx, nodeID)
+	if err != nil {
 		if err.Error() == "node not found" {
 			return ErrTransportNotFound
 		}
 		return err
 	}
-	saved, err := loadTransport(ctx, c.repo.db, nodeID)
+	if edit.Direction == controltransport.Direct && strings.TrimSpace(node.Address) == "" {
+		return status.Error(codes.InvalidArgument, "address is required for master-to-node")
+	}
+	return c.saveControlTransport(ctx, c.repo.db, nodeID, edit, false)
+}
+
+// LockNodeControl serializes a node form update with transport activation.
+func (c Controller) LockNodeControl(ctx context.Context, nodeID int64) (func(), error) {
+	return c.lockNodeContext(ctx, nodeID)
+}
+
+// SaveNodeControl writes the form's control settings using the node mutation's transaction.
+func (c Controller) SaveNodeControl(ctx context.Context, tx *sql.Tx, nodeID int64, edit TransportUpdate, creating bool) error {
+	return c.saveControlTransport(ctx, tx, nodeID, edit, creating)
+}
+
+func (c Controller) saveControlTransport(ctx context.Context, db controlStore, nodeID int64, edit TransportUpdate, creating bool) error {
+	if c.control == nil || (edit.Direction == controltransport.Reverse && c.control.hub == nil) {
+		return ErrControlNotConfigured
+	}
+	saved, err := loadTransport(ctx, db, nodeID)
 	if err != nil {
 		return err
+	}
+	if !c.ReverseControlAvailable() && (edit.Proxy != nil || edit.Password != nil || edit.NodeCertificatePEM != "" || saved.EncryptedPassword != "") {
+		return ErrControlNotConfigured
 	}
 	if edit.Generation != saved.Generation {
 		return ErrTransportConflict
@@ -241,7 +286,7 @@ func (c Controller) SetControlTransport(ctx context.Context, nodeID int64, edit 
 	if saved.IdentityRevoked && edit.Direction == controltransport.Reverse && strings.TrimSpace(edit.NodeCertificatePEM) == "" {
 		return status.Error(codes.InvalidArgument, "provide a new node certificate after revocation")
 	}
-	profile, fingerprint, err := c.control.validateUpdate(ctx, nodeID, saved, edit)
+	profile, fingerprint, err := c.control.validateUpdate(ctx, db, nodeID, saved, edit)
 	if err != nil {
 		return err
 	}
@@ -251,9 +296,9 @@ func (c Controller) SetControlTransport(ctx context.Context, nodeID int64, edit 
 		if edit.Direction == controltransport.Direct {
 			active = 1
 		}
-		_, err := c.repo.db.ExecContext(ctx, `INSERT INTO node_control_transports
-			(node_id, desired_direction, desired_generation, active_direction, active_generation, profile, certificate_fingerprint)
-			VALUES (?, ?, 1, ?, ?, ?, NULLIF(?, ''))`, nodeID, edit.Direction, controltransport.Direct, active, profile, fingerprint)
+		_, err := db.ExecContext(ctx, `INSERT INTO node_control_transports
+			(node_id, desired_direction, desired_generation, active_direction, active_generation, profile, certificate_fingerprint, direct_install_pending)
+			VALUES (?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?)`, nodeID, edit.Direction, controltransport.Direct, active, profile, fingerprint, creating)
 		if isNodeOperationUniqueConstraint(err) {
 			return ErrTransportConflict
 		}
@@ -264,9 +309,10 @@ func (c Controller) SetControlTransport(ctx context.Context, nodeID int64, edit 
 		saved.Generation == saved.ActiveGeneration && edit.Direction == controltransport.Direct {
 		activeGeneration = saved.Generation + 1
 	}
-	res, err := c.repo.db.ExecContext(ctx, `UPDATE node_control_transports SET
+	res, err := db.ExecContext(ctx, `UPDATE node_control_transports SET
 		desired_direction=?, desired_generation=?, profile=?, certificate_fingerprint=NULLIF(?, ''),
-		active_generation=?, activating_generation=0, identity_revoked=?, last_error='' WHERE node_id=? AND desired_generation=?`,
+		active_generation=?, activating_generation=0, identity_revoked=?, last_error='',
+		install_digest=NULL, install_expiry=0 WHERE node_id=? AND desired_generation=?`,
 		edit.Direction, saved.Generation+1, profile, fingerprint, activeGeneration,
 		saved.IdentityRevoked && fingerprint == "", nodeID, saved.Generation)
 	if isNodeOperationUniqueConstraint(err) {
@@ -323,7 +369,7 @@ func (c Controller) RevokeControlIdentity(ctx context.Context, nodeID int64) err
 	return nil
 }
 
-func (c *ControlManager) validateUpdate(ctx context.Context, nodeID int64, saved savedTransport, edit TransportUpdate) (string, string, error) {
+func (c *ControlManager) validateUpdate(ctx context.Context, db controlStore, nodeID int64, saved savedTransport, edit TransportUpdate) (string, string, error) {
 	if edit.Direction != controltransport.Direct && edit.Direction != controltransport.Reverse {
 		return "", "", status.Error(codes.InvalidArgument, "invalid control direction")
 	}
@@ -363,7 +409,7 @@ func (c *ControlManager) validateUpdate(ctx context.Context, nodeID int64, saved
 		}
 		fingerprint = certificateHash(cert)
 		var revoked string
-		err = c.repo.db.QueryRowContext(ctx, `SELECT certificate_fingerprint FROM node_revoked_control_identities
+		err = db.QueryRowContext(ctx, `SELECT certificate_fingerprint FROM node_revoked_control_identities
 			WHERE certificate_fingerprint=?`, fingerprint).Scan(&revoked)
 		if err == nil {
 			return "", "", status.Error(codes.InvalidArgument, "the submitted identity was revoked")

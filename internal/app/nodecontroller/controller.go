@@ -297,7 +297,7 @@ func (c Controller) Health(ctx context.Context, req Request) (RuntimeResult, err
 	defer release()
 	c.clearHealthFailures(req.NodeID)
 	result := runtimeResult(node, res.GetRuntime(), res.GetMetrics())
-	if err := c.repo.SetConnected(ctx, node.ID, result.XrayVersion, result.Message); err != nil {
+	if err := c.markNodeConnected(ctx, node, result.XrayVersion, result.Message); err != nil {
 		return RuntimeResult{}, err
 	}
 	if err := c.reconcileRuntimeState(ctx, client, node.ID, res.GetRuntime(), &result); err != nil {
@@ -333,7 +333,7 @@ func (c Controller) Metrics(ctx context.Context, req Request) (RuntimeResult, er
 	defer release()
 	c.clearHealthFailures(req.NodeID)
 	result := runtimeResult(node, res.GetRuntime(), res)
-	if err := c.repo.SetConnected(ctx, node.ID, result.XrayVersion, result.Message); err != nil {
+	if err := c.markNodeConnected(ctx, node, result.XrayVersion, result.Message); err != nil {
 		return RuntimeResult{}, err
 	}
 	if err := c.reconcileRuntimeState(ctx, client, node.ID, res.GetRuntime(), &result); err != nil {
@@ -1153,12 +1153,24 @@ func refreshNodeHandshake(ctx context.Context, client *nodeclient.Client) {
 	client.SetHandshake(hello.GetNodeVersion(), hello.GetRuntime().GetCapabilities())
 }
 
+func (c Controller) markNodeConnected(ctx context.Context, node NodeRow, version, message string) error {
+	if node.TransportGeneration != 0 {
+		// Once a new node has served an authenticated management request, its
+		// installation command can no longer replace the working certificate.
+		if _, err := c.repo.db.ExecContext(ctx, `UPDATE node_control_transports SET direct_install_pending=0
+			WHERE node_id=? AND direct_install_pending=1`, node.ID); err != nil {
+			return err
+		}
+	}
+	return c.repo.SetConnected(ctx, node.ID, version, message)
+}
+
 func (c Controller) finishRuntime(ctx context.Context, node NodeRow, state *nodev1.RuntimeState, message string) (RuntimeResult, error) {
 	result := runtimeResult(node, state, nil)
 	if strings.TrimSpace(message) != "" {
 		result.Message = message
 	}
-	if err := c.repo.SetConnected(ctx, node.ID, result.XrayVersion, result.Message); err != nil {
+	if err := c.markNodeConnected(ctx, node, result.XrayVersion, result.Message); err != nil {
 		return RuntimeResult{}, err
 	}
 	if err := c.reconcileRuntimeState(ctx, nil, node.ID, state, &result); err != nil {

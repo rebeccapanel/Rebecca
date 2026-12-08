@@ -1,3 +1,4 @@
+import type { NodeTransportUpdate } from "components/NodeControlTransport";
 import { useEffect } from "react";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { fetch, reportAPIError, useAPIRequestErrors } from "service/http";
@@ -185,6 +186,10 @@ export const NodeSchema = z
 	});
 
 export type NodeType = z.infer<typeof NodeSchema>;
+export type NodeMutationPayload = Partial<NodeType> & {
+	control_port?: number;
+	transport?: NodeTransportUpdate;
+};
 type NodeServiceUpdateRequest = NodeType & {
 	channel?: string;
 	version?: string;
@@ -257,10 +262,10 @@ const liveNodeKeys: Array<keyof NodeType> = [
 
 export type NodeStore = {
 	nodes: NodeType[];
-	addNode: (node: NodeType) => Promise<NodeType>;
+	addNode: (node: NodeMutationPayload) => Promise<NodeType>;
 	fetchNodes: () => Promise<NodeType[]>;
 	fetchNodesUsage: (query: FilterUsageType) => Promise<any>;
-	updateNode: (node: NodeType) => Promise<NodeType>;
+	updateNode: (node: NodeMutationPayload) => Promise<NodeType>;
 	regenerateNodeCertificate: (node: NodeType) => Promise<NodeType>;
 	reconnectNode: (node: NodeType) => Promise<unknown>;
 	restartNodeService: (node: NodeType) => Promise<unknown>;

@@ -1,3 +1,4 @@
+import type { NodeDirection } from "./NodeControlTransport";
 import { installCommand } from "utils/nodeInstallCommand";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Terminal } from "lucide-react";
@@ -13,9 +14,11 @@ type Ticket = { token: string; expires: number };
 export function NodeInstallCommand({
 	nodeId,
 	generation,
+	direction,
 }: {
 	nodeId: number;
 	generation: number;
+	direction: NodeDirection;
 }) {
 	const { t, i18n } = useTranslation();
 	const [ticket, setTicket] = useState<Ticket>();
@@ -78,7 +81,13 @@ export function NodeInstallCommand({
 				{t("nodes.installQuick")}
 			</h3>
 			<p className="text-sm text-muted-foreground">
-				{t(https ? "nodes.installHint" : "nodes.installHTTPS")}
+				{t(
+					https
+						? direction === "master_to_node"
+							? "nodes.installDirectHint"
+							: "nodes.installHint"
+						: "nodes.installHTTPS",
+				)}
 			</p>
 			{command && ticket && (
 				<>
@@ -106,7 +115,7 @@ export function NodeInstallCommand({
 				{command && (
 					<Button type="button" onClick={copy}>
 						{copied ? <Check /> : <Copy />}
-						{t(copied ? "copied" : "copy")}
+						{t(copied ? "copied" : "nodes.installCopyCommand")}
 					</Button>
 				)}
 				<Button

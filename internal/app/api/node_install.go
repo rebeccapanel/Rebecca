@@ -151,5 +151,6 @@ func (s *Server) handleInstallFinish(w http.ResponseWriter, r *http.Request) {
 		installError(w, err)
 		return
 	}
+	s.kickNodeOperationsSoon()
 	w.WriteHeader(http.StatusNoContent)
 }

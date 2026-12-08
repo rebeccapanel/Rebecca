@@ -23,6 +23,8 @@ type Repository struct {
 	dialect              string
 	now                  func() time.Time
 	recentActionRecorder RecentActionRecorder
+	writeControlSettings func(context.Context, *sql.Tx, int64) error
+	allowAddressless     bool
 }
 
 type RecentActionRecorder func(context.Context, *sql.Tx, string, string, string, string) error
@@ -38,6 +40,12 @@ func (r Repository) WithNow(now func() time.Time) Repository {
 
 func (r Repository) WithRecentActionRecorder(recorder RecentActionRecorder) Repository {
 	r.recentActionRecorder = recorder
+	return r
+}
+
+// WithControlSettings saves the management settings in the same transaction as the node.
+func (r Repository) WithControlSettings(allowAddressless bool, write func(context.Context, *sql.Tx, int64) error) Repository {
+	r.allowAddressless, r.writeControlSettings = allowAddressless, write
 	return r
 }
 
@@ -75,7 +83,7 @@ func (r Repository) CreateNode(ctx context.Context, payload NodeCreate) (NodeRes
 	if payload.ControlPort > 0 {
 		payload.Port = payload.ControlPort
 	}
-	if err := validateNodeCreate(payload); err != nil {
+	if err := validateNodeCreate(payload, r.allowAddressless); err != nil {
 		return NodeResponse{}, err
 	}
 	if err := r.DeleteExpiredPendingCertificates(ctx); err != nil {
@@ -137,6 +145,11 @@ INSERT INTO nodes (
 		}
 	}
 
+	if r.writeControlSettings != nil {
+		if err := r.writeControlSettings(ctx, tx, nodeID); err != nil {
+			return NodeResponse{}, err
+		}
+	}
 	cert, key, err := r.certificateForCreateTx(ctx, tx, nodeID, payload)
 	if err != nil {
 		return NodeResponse{}, err
@@ -221,6 +234,9 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 		if address != current.Address {
 			markConnectionChanged()
 		}
+	}
+	if r.writeControlSettings != nil && !r.allowAddressless && payload.Address == nil && strings.TrimSpace(current.Address) == "" {
+		return NodeResponse{}, wrapInvalid("address is required")
 	}
 	if payload.Port != nil {
 		add("port", *payload.Port)
@@ -341,6 +357,12 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 			return NodeResponse{}, err
 		}
 	}
+	if connectionChanged {
+		if _, err := tx.ExecContext(ctx, `UPDATE node_control_transports SET install_digest=NULL, install_expiry=0
+			WHERE node_id=? AND desired_direction='master_to_node' AND install_digest IS NOT NULL`, nodeID); err != nil {
+			return NodeResponse{}, err
+		}
+	}
 	if (connectionChanged || statusReconnectRequested) && finalStatus != StatusDisabled && finalStatus != StatusLimited {
 		if err := r.enqueueNodeOperationTx(ctx, tx, NodeOperationSyncConfig, &nodeID, nil, map[string]any{"node_id": nodeID}, r.now().UTC()); err != nil {
 			return NodeResponse{}, err
@@ -353,6 +375,11 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 		}
 		actionType, summary := nodeUpdateRecentAction(current.Status, finalStatus)
 		if err := r.recordRecentActionTx(ctx, tx, actionType, resourceKey, summary); err != nil {
+			return NodeResponse{}, err
+		}
+	}
+	if r.writeControlSettings != nil {
+		if err := r.writeControlSettings(ctx, tx, nodeID); err != nil {
 			return NodeResponse{}, err
 		}
 	}
@@ -725,7 +752,7 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func validateNodeCreate(payload NodeCreate) error {
+func validateNodeCreate(payload NodeCreate, allowAddressless bool) error {
 	name := strings.TrimSpace(payload.Name)
 	if name == "" {
 		return wrapInvalid("name is required")
@@ -736,7 +763,7 @@ func validateNodeCreate(payload NodeCreate) error {
 	if payload.Note != nil && len([]rune(strings.TrimSpace(*payload.Note))) > MaxNodeNoteLength {
 		return wrapInvalid("note can be a maximum of %d characters", MaxNodeNoteLength)
 	}
-	if strings.TrimSpace(payload.Address) == "" {
+	if !allowAddressless && strings.TrimSpace(payload.Address) == "" {
 		return wrapInvalid("address is required")
 	}
 	if payload.Port <= 0 {

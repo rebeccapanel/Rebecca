@@ -1,21 +1,39 @@
-import { NodeControlTransport } from "./NodeControlTransport";
+import {
+	NodeTransportIdentityActions,
+	NodeTransportStatus,
+	useNodeControlTransport,
+	type NodeTransportSettings,
+	type NodeTransportUpdate,
+} from "./NodeControlTransport";
+import { NodeInstallCommand } from "./NodeInstallCommand";
+import { useQuery } from "@tanstack/react-query";
+import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
 import { TagsSelect } from "components/labels/TagsSelect";
-import { saveLabels, useInvalidateLabels, useLabelItems, useTags } from "service/labels";
+import {
+	saveLabels,
+	useInvalidateLabels,
+	useLabelItems,
+	useTags,
+} from "service/labels";
 import { AppleEmojiText } from "components/common/AppleEmojiText";
 import { Button } from "components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "components/ui/tooltip";
 import { Collapsible, CollapsibleContent } from "components/ui/collapsible";
 import { Textarea } from "components/ui/textarea";
 import { toast } from "components/ui/sonner";
-import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { withClass } from "lib/withClass";
-import { cn } from "lib/cn";
 
 import { useSubmitTimers } from "hooks/useSubmitTimers";
 import { useClipboard } from "hooks/useClipboard";
 
-import { CheckRow } from "components/ui/check-row";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "components/ui/dialog";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "components/ui/dialog";
 import { nodeEntityPage } from "components/entityPage/EntityOverviews";
 import { FormField } from "components/ui/form-field";
 import { Input as UiInput } from "components/ui/input";
@@ -27,10 +45,17 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Server, Download, Copy, Eye, EyeOff } from "lucide-react";
 import {
 	getNodeDefaultValues,
-	NodeSchema,
+	type NodeMutationPayload,
 	type NodeType,
 } from "contexts/NodesContext";
-import { FC, useCallback, useEffect, useMemo, useState } from "react";
+import {
+	type FC,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useState,
+} from "react";
 import { type Resolver, Controller, useForm } from "react-hook-form";
 import { EmojiShortcodeInput } from "components/common/EmojiShortcodeInput";
 import { useTranslation } from "react-i18next";
@@ -65,22 +90,8 @@ const getFirstInputError = (value: unknown): string | undefined => {
 	return undefined;
 };
 
-const optionalPortSchema = z.preprocess(
-	(value) => (value === "" || value === null ? undefined : value),
-	z.coerce.number().int().min(1).max(65535).optional(),
-);
-
-const optionalNullablePortSchema = z.preprocess(
-	(value) => (value === "" ? null : value),
-	z.coerce.number().int().min(1).max(65535).nullable().optional(),
-);
-
-const toValidPort = (value: unknown): number | null => {
-	const numeric = Number(value);
-	return Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535
-		? numeric
-		: null;
-};
+const isValidPort = (port: number | null) =>
+	port != null && Number.isInteger(port) && port > 0 && port <= 65535;
 
 const buildNodeInstallBundle = (
 	certificate?: string | null,
@@ -94,52 +105,71 @@ const buildNodeInstallBundle = (
 	return cert;
 };
 
+const ProxyFormSchema = z.object({
+	enabled: z.boolean(),
+	type: z.enum(["http", "socks5"]),
+	host: z.string(),
+	port: z.number().nullable(),
+	username: z.string(),
+	password: z.string(),
+	clearPassword: z.boolean(),
+});
+
 const EditableNodeSchema = z
 	.object({
+		direction: z.enum(["master_to_node", "node_to_master"]),
 		name: z.string().trim().min(1).max(120),
-		note: z.string().max(500).nullable().optional(),
-		address: z.string().trim().min(1),
-		port: z.coerce.number().int().min(1).max(65535),
-		api_port: optionalPortSchema,
+		note: z.string().max(500),
+		address: z.string().trim(),
+		port: z.number().nullable(),
 		usage_coefficient: z.coerce.number().positive(),
-		data_limit: z.number().finite().nonnegative().nullable().optional(),
-		proxy_enabled: z.boolean().optional(),
-		proxy_type: z.enum(["http", "socks5"]).nullable().optional(),
-		proxy_host: z.string().nullable().optional(),
-		proxy_port: optionalNullablePortSchema,
-		proxy_username: z.string().nullable().optional(),
-		proxy_password: z.string().nullable().optional(),
+		data_limit: z.number().finite().nonnegative().nullable(),
+		directProxy: ProxyFormSchema,
+		reverseProxy: ProxyFormSchema,
+		reverseCertificate: z.string().max(8192),
 	})
 	.superRefine((value, ctx) => {
-		if (!value.proxy_enabled) return;
-		if (!value.proxy_type) {
+		const direct = value.direction === "master_to_node";
+		if (direct && !value.address) {
 			ctx.addIssue({
-				code: z.ZodIssueCode.custom,
-				path: ["proxy_type"],
-				message: "Proxy type is required",
+				code: "custom",
+				path: ["address"],
+				message: "Node address is required",
 			});
 		}
-		if (!value.proxy_host?.trim()) {
+		if (direct && !isValidPort(value.port)) {
 			ctx.addIssue({
-				code: z.ZodIssueCode.custom,
-				path: ["proxy_host"],
+				code: "custom",
+				path: ["port"],
+				message: "Control port is required",
+			});
+		}
+		const path = direct ? "directProxy" : "reverseProxy";
+		const proxy = value[path];
+		if (!proxy.enabled) return;
+		if (!proxy.host.trim()) {
+			ctx.addIssue({
+				code: "custom",
+				path: [path, "host"],
 				message: "Proxy host is required",
 			});
 		}
-		if (value.proxy_port === null || value.proxy_port === undefined) {
+		if (!isValidPort(proxy.port)) {
 			ctx.addIssue({
-				code: z.ZodIssueCode.custom,
-				path: ["proxy_port"],
-				message: "Proxy port must be between 1 and 65535",
+				code: "custom",
+				path: [path, "port"],
+				message: "Proxy port is required",
 			});
 		}
 	});
+type NodeFormValues = z.output<typeof EditableNodeSchema>;
+
 interface NodeFormModalProps {
 	open: boolean;
 	onClose: () => void;
 	node?: NodeType;
 	mutate: (
-		data: any,
+		data: NodeMutationPayload,
 		options?: {
 			onError?: (error: unknown) => void;
 			onSuccess?: (data: NodeType) => void;
@@ -160,14 +190,18 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	onSubmitSuccess,
 }) => {
 	const { t } = useTranslation();
-	
+
 	const [showCertificate, setShowCertificate] = useState(false);
 	const [submitStatus, setSubmitStatus] =
 		useState<AnimatedSubmitStatus>("idle");
-	const { closeTimerRef: successCloseTimerRef, clearSubmitTimers, showSubmitError } = useSubmitTimers(setSubmitStatus);
+	const {
+		closeTimerRef: successCloseTimerRef,
+		clearSubmitTimers,
+		showSubmitError,
+	} = useSubmitTimers(setSubmitStatus);
 
 	const formatDataLimitForInput = useCallback((value?: number | null) => {
-		if (value === null || value === undefined) {
+		if (value == null || value <= 0) {
 			return null;
 		}
 		const gbValue = value / BYTES_IN_GB;
@@ -183,54 +217,140 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 			? null
 			: Math.round(value * BYTES_IN_GB);
 
-	const buildMutationPayload = (data: NodeType) => {
-		const apiPort = toValidPort(data.api_port);
+	const directionId = useId();
+	const proxyId = useId();
+	const certificateId = useId();
+	const nodeId = node?.id ?? undefined;
+	const transport = useNodeControlTransport(nodeId, isOpen && !isAddMode);
+	const nodeSettings = useQuery({
+		queryKey: ["node-creation-settings"],
+		queryFn: () => apiFetch<{ reverse_available: boolean }>("/node/settings"),
+		enabled: isOpen && isAddMode,
+	});
+	const [initialTransport, setInitialTransport] =
+		useState<NodeTransportSettings>();
+	const reverseAvailable = isAddMode
+		? nodeSettings.data?.reverse_available
+		: transport.data?.reverse_available;
+	const ready = isAddMode || !!initialTransport;
+
+	const getDefaults = useCallback(
+		(settings?: NodeTransportSettings): NodeFormValues => {
+			const defaults = { ...getNodeDefaultValues(), ...node };
+			return {
+				direction: settings?.direction ?? "master_to_node",
+				name: defaults.name,
+				note: defaults.note ?? "",
+				address: defaults.address,
+				port: defaults.port ?? null,
+				usage_coefficient: defaults.usage_coefficient,
+				data_limit: formatDataLimitForInput(defaults.data_limit),
+				directProxy: {
+					enabled: !!defaults.proxy_enabled,
+					type: defaults.proxy_type ?? "http",
+					host: defaults.proxy_host ?? "",
+					port: defaults.proxy_port ?? null,
+					username: defaults.proxy_username ?? "",
+					password: defaults.proxy_password ?? "",
+					clearPassword: false,
+				},
+				reverseProxy: {
+					enabled: !!settings?.reverse_proxy.type,
+					type: settings?.reverse_proxy.type || "http",
+					host: settings?.reverse_proxy.host ?? "",
+					port: settings?.reverse_proxy.port || null,
+					username: settings?.reverse_proxy.username ?? "",
+					password: "",
+					clearPassword: false,
+				},
+				reverseCertificate: "",
+			};
+		},
+		[node, formatDataLimitForInput],
+	);
+
+	const form = useForm<NodeFormValues>({
+		resolver: zodResolver(EditableNodeSchema) as Resolver<NodeFormValues>,
+		defaultValues: getDefaults(),
+	});
+
+	const buildMutationPayload = (data: NodeFormValues): NodeMutationPayload => {
+		const direct = data.direction === "master_to_node";
+		const directionChanged =
+			!!initialTransport && data.direction !== initialTransport.direction;
+		const update: NodeTransportUpdate = {
+			direction: data.direction,
+			generation: initialTransport?.generation ?? 0,
+		};
+		const reverse = data.reverseProxy;
+		const savedProxy = getDefaults(initialTransport).reverseProxy;
+		const reverseChanged =
+			!direct &&
+			(reverse.enabled !== savedProxy.enabled ||
+				(reverse.enabled &&
+					(reverse.type !== savedProxy.type ||
+						reverse.host.trim() !== savedProxy.host ||
+						reverse.port !== savedProxy.port ||
+						reverse.username !== savedProxy.username ||
+						reverse.clearPassword ||
+						!!reverse.password)));
+		if (!direct && (isAddMode || reverseChanged)) {
+			update.reverse_proxy = reverse.enabled
+				? {
+						type: reverse.type,
+						host: reverse.host.trim(),
+						port: reverse.port ?? 0,
+						username: reverse.username,
+					}
+				: { type: "", host: "", port: 0, username: "" };
+			if (reverse.enabled && reverse.username) {
+				if (reverse.clearPassword) update.reverse_proxy_password = "";
+				else if (reverse.password)
+					update.reverse_proxy_password = reverse.password;
+			}
+		}
+		const certificate = direct ? "" : data.reverseCertificate.trim();
+		if (certificate) update.node_certificate_pem = certificate;
+		const forward = data.directProxy;
 		return {
-			...(isAddMode ? {} : { id: node?.id ?? data.id }),
+			id: nodeId,
 			name: data.name,
-			note: data.note ?? "",
-			address: data.address,
-			control_port: Number(data.port),
-			...(apiPort ? { api_port: apiPort } : {}),
-			usage_coefficient: Number(data.usage_coefficient),
-			data_limit: convertLimitToBytes(data.data_limit ?? null),
-			proxy_enabled: Boolean(data.proxy_enabled),
-			proxy_type: data.proxy_enabled ? data.proxy_type : null,
-			proxy_host: data.proxy_enabled ? data.proxy_host : null,
-			proxy_port: data.proxy_enabled ? toValidPort(data.proxy_port) : null,
-			proxy_username: data.proxy_enabled ? data.proxy_username : null,
-			proxy_password: data.proxy_enabled ? data.proxy_password : null,
+			note: data.note,
+			usage_coefficient: data.usage_coefficient,
+			data_limit:
+				convertLimitToBytes(data.data_limit) ?? (isAddMode ? null : 0),
+			...(direct
+				? {
+						address: data.address,
+						control_port: data.port ?? undefined,
+						proxy_enabled: forward.enabled,
+						proxy_type: forward.enabled ? forward.type : null,
+						proxy_host: forward.enabled ? forward.host.trim() : null,
+						proxy_port: forward.enabled ? forward.port : null,
+						proxy_username: forward.enabled ? forward.username : null,
+						proxy_password:
+							forward.enabled && forward.username ? forward.password : "",
+					}
+				: {}),
+			...(isAddMode || directionChanged || reverseChanged || certificate
+				? { transport: update }
+				: {}),
 		};
 	};
-
-	const baseDefaults = isAddMode
-		? getNodeDefaultValues()
-		: {
-				...getNodeDefaultValues(),
-				...node,
-			};
-
-	// The submit handler builds a NodeType payload, so that is the form's value type;
-	// zod's input type is unknown and needs the bridge through the resolver cast.
-	type NodeFormValues = Parameters<typeof buildMutationPayload>[0];
-	const form = useForm<NodeFormValues>({
-		resolver: zodResolver((isAddMode ? NodeSchema : EditableNodeSchema) as unknown as Parameters<typeof zodResolver>[0]) as unknown as Resolver<NodeFormValues>,
-		defaultValues: {
-			...baseDefaults,
-			data_limit: formatDataLimitForInput(baseDefaults.data_limit ?? null),
-		},
-	});
 
 	const { data: nodeLabels } = useLabelItems("node", isOpen);
 	const { data: knownNodeTags = [] } = useTags("node", isOpen);
 	const invalidateLabels = useInvalidateLabels();
 	const originalTags = useMemo(
-		() => (!isAddMode && node?.id != null ? (nodeLabels?.items[String(node.id)]?.tags ?? []) : []),
+		() =>
+			!isAddMode && node?.id != null
+				? (nodeLabels?.items[String(node.id)]?.tags ?? [])
+				: [],
 		[isAddMode, node?.id, nodeLabels],
 	);
 	const [tags, setTags] = useState<string[]>([]);
 	useEffect(() => {
-		setTags(originalTags);
+		if (isOpen) setTags(originalTags);
 	}, [originalTags, isOpen]);
 
 	const nodeCertificateValue = !isAddMode
@@ -238,46 +358,32 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		: "";
 	const { onCopy: copyNodeCertificate, hasCopied: nodeCertificateCopied } =
 		useClipboard(nodeCertificateValue);
-	const proxyEnabled = form.watch("proxy_enabled");
+	const direction = form.watch("direction");
+	const direct = direction === "master_to_node";
+	const proxyPath = direct ? "directProxy" : "reverseProxy";
+	const proxyEnabled = form.watch(`${proxyPath}.enabled`);
+	const clearProxyPassword = form.watch("reverseProxy.clearPassword");
 
 	useEffect(() => {
-		if (!proxyEnabled) {
-			return;
-		}
-		const currentType = form.getValues("proxy_type");
-		if (!currentType) {
-			form.setValue("proxy_type", "http");
-		}
-	}, [proxyEnabled, form]);
-
-	useEffect(() => {
+		setInitialTransport(undefined);
 		if (isOpen) {
 			clearSubmitTimers();
 			setSubmitStatus("idle");
-			const defaults = isAddMode
-				? getNodeDefaultValues()
-				: {
-						...getNodeDefaultValues(),
-						...node,
-					};
-			form.reset({
-				...defaults,
-				data_limit: formatDataLimitForInput(defaults.data_limit ?? null),
-			});
+			form.reset(getDefaults());
 			setShowCertificate(false);
 		}
-	}, [
-		isOpen,
-		isAddMode,
-		node,
-		form,
-		formatDataLimitForInput,
-		clearSubmitTimers,
-	]);
+	}, [isOpen, getDefaults, form, clearSubmitTimers]);
+
+	useEffect(() => {
+		if (isOpen && !isAddMode && transport.data && !initialTransport) {
+			form.reset(getDefaults(transport.data));
+			setInitialTransport(transport.data);
+		}
+	}, [isOpen, isAddMode, transport.data, initialTransport, form, getDefaults]);
 
 	const handleSubmit = form.handleSubmit(
 		(data) => {
-			if (submitStatus !== "idle" || isLoading) return;
+			if (submitStatus !== "idle" || isLoading || !ready) return;
 			clearSubmitTimers();
 			setSubmitStatus("loading");
 			const payload = buildMutationPayload(data);
@@ -286,7 +392,10 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 					showSubmitError();
 				},
 				onSuccess: async (createdOrUpdatedNode) => {
-					if (tags.join("\n") !== originalTags.join("\n") && createdOrUpdatedNode?.id != null) {
+					if (
+						tags.join("\n") !== originalTags.join("\n") &&
+						createdOrUpdatedNode?.id != null
+					) {
 						try {
 							await saveLabels("node", createdOrUpdatedNode.id, { tags });
 							await invalidateLabels();
@@ -338,9 +447,10 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		onClose();
 	}
 
-	const errors = form.formState?.errors;
-	const proxyTypeOptions = [
-		{ value: "http", label: "HTTP" },
+	const { errors, isDirty } = form.formState;
+	const proxyErrors = errors[proxyPath];
+	const proxyTypeOptions: Array<{ value: "http" | "socks5"; label: string }> = [
+		{ value: "http", label: "HTTP CONNECT" },
 		{ value: "socks5", label: "SOCKS5" },
 	];
 
@@ -353,9 +463,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 				if (!open && !isLoading) handleClose();
 			}}
 		>
-			<DialogContent
-				className="flex max-h-[min(680px,calc(100dvh-10rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl max-md:inset-x-3 max-md:w-auto max-md:top-[4.5rem] max-md:bottom-24 max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0"
-			>
+			<DialogContent className="flex max-h-[min(820px,calc(100dvh-8rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl max-md:inset-x-3 max-md:w-auto max-md:top-[4.5rem] max-md:bottom-24 max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0">
 				<form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
 					<DialogHeader className="flex-row items-center gap-3 border-b px-5 py-3.5 pe-12 text-start sm:text-start">
 						<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -366,206 +474,460 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 								{isAddMode ? t("nodes.addNewRebeccaNode") : t("nodes.editNode")}
 							</DialogTitle>
 							{!isAddMode && node?.name ? (
-								<DialogDescription className="truncate"><AppleEmojiText>{node.name}</AppleEmojiText></DialogDescription>
+								<DialogDescription className="truncate">
+									<AppleEmojiText>{node.name}</AppleEmojiText>
+								</DialogDescription>
 							) : null}
 						</div>
 					</DialogHeader>
 
 					<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-						<div className="flex flex-col gap-6">
-							{!isAddMode && nodeCertificateValue ? (
-								<section className="rounded-lg border bg-card/40 p-3.5">
-									<div className="flex flex-wrap items-center justify-between gap-2">
-										<p className="text-sm font-semibold">{t("nodes.certificate")}</p>
-										<div className="flex flex-wrap items-center gap-1.5">
-											<Button onClick={handleCopyNodeCertificate} variant="outline" size="xs">{<CopyIconStyled />}
-												{nodeCertificateCopied ? t("copied") : t("copy")}
-											</Button>
-											<Button onClick={handleDownloadNodeCertificate} variant="outline" size="xs">{<DownloadIconStyled />}
-												{t("nodes.download-certificate")}
-											</Button>
-											<Tooltip>
-<TooltipTrigger asChild>
-												<Button aria-label={t(showCertificate ? "nodes.hide-certificate" : "nodes.show-certificate")} onClick={() => setShowCertificate((prev) => !prev)} variant="ghost" size="xs" className="size-7 p-0">
-													{showCertificate ? <EyeSlashIconStyled /> : <EyeIconStyled />}
-												</Button>
-											</TooltipTrigger>
-<TooltipContent>{t(showCertificate ? "nodes.hide-certificate" : "nodes.show-certificate")}</TooltipContent>
-</Tooltip>
-										</div>
-									</div>
-									<Collapsible open={showCertificate}><CollapsibleContent forceMount className="data-[state=closed]:hidden">
-										<div className="mt-3 max-h-[220px] overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-[0.75rem] break-all">
-											{nodeCertificateValue}
-										</div>
-									</CollapsibleContent></Collapsible>
-								</section>
-							) : null}
-
-							<section className="flex flex-col gap-4">
-								<p className="text-sm font-semibold">{t("nodes.connectionSettings")}</p>
-								{isAddMode ? (
-									<CheckRow checked disabled onChange={() => undefined}>
-										{t("nodes.certInfoOption")}
-									</CheckRow>
-								) : null}
-								<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-									<FormField label={t("nodes.nodeName")} error={getInputError(errors?.name)}>
-										<Controller
-											control={form.control}
-											name="name"
-											render={({ field }) => (
-												<EmojiShortcodeInput
-													ref={field.ref}
-													value={field.value ?? ""}
-													onChange={field.onChange}
-													onBlur={field.onBlur}
-													placeholder="Rebecca-S2"
-													maxLength={120}
-													aria-invalid={Boolean(errors?.name) || undefined}
-												/>
-											)}
-										/>
+						{!ready ? (
+							<p
+								role={transport.isError ? "alert" : "status"}
+								className="text-sm text-muted-foreground"
+							>
+								{transport.isError
+									? getAPIErrorMessage(transport.error)
+									: t("common.loading")}
+							</p>
+						) : (
+							<div className="flex flex-col gap-5">
+								<section className="space-y-2 rounded-lg border p-4">
+									<FormField
+										label={t("nodes.controlDirection")}
+										htmlFor={directionId}
+									>
+										<select
+											id={directionId}
+											{...form.register("direction")}
+											className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+										>
+											<option value="master_to_node">
+												{t("nodes.controlMasterToNode")}
+											</option>
+											<option
+												value="node_to_master"
+												disabled={reverseAvailable === false && direct}
+											>
+												{t("nodes.controlNodeToMaster")}
+											</option>
+										</select>
 									</FormField>
-									<FormField label={t("nodes.nodeAddress")} error={getInputError(errors?.address)}>
-										<UiInput placeholder="192.168.1.1 or 2001:db8::1" aria-invalid={Boolean(errors?.address) || undefined} {...form.register("address")} />
-									</FormField>
-									<FormField label={t("nodes.controlPort")} error={getInputError(errors?.port)}>
-										<Controller
-											control={form.control}
-											name="port"
-											render={({ field }) => (
-												<NumberField
-													inputMode="numeric"
-													min={1}
-													max={65535}
-													placeholder="62050"
-													doneLabel={t("common.done")}
-													value={field.value === undefined || field.value === null ? "" : String(field.value)}
-													onChange={(raw) => field.onChange(raw)}
-													invalid={Boolean(errors?.port)}
-												/>
-											)}
-										/>
-									</FormField>
-									<FormField label={t("nodes.usageCoefficient")} error={getInputError(errors?.usage_coefficient)}>
-										<Controller
-											control={form.control}
-											name="usage_coefficient"
-											render={({ field }) => (
-												<NumberField
-													inputMode="decimal"
-													step={0.01}
-													min={0}
-													placeholder="1"
-													doneLabel={t("common.done")}
-													value={field.value === undefined || field.value === null ? "" : String(field.value)}
-													onChange={(raw) => field.onChange(raw)}
-													invalid={Boolean(errors?.usage_coefficient)}
-												/>
-											)}
-										/>
-									</FormField>
-									<FormField label={t("nodes.dataLimitField")} description={t("nodes.dataLimitHint")} error={getInputError(errors?.data_limit)}>
-										<Controller
-											control={form.control}
-											name="data_limit"
-											render={({ field }) => (
-												<DataSizeField
-													placeholder={t("nodes.dataLimitPlaceholder")}
-													valueGb={field.value === undefined || field.value === null ? "" : String(field.value)}
-													onChangeGb={(next) => field.onChange(next.trim() === "" ? null : Number(next))}
-													invalid={Boolean(errors?.data_limit)}
-												/>
-											)}
-										/>
-									</FormField>
-								</div>
-								<FormField label={t("tags.title")}>
-									<TagsSelect value={tags} onChange={setTags} options={knownNodeTags.map((item) => item.tag)} />
-								</FormField>
-								<FormField label={t("fields.note")} error={getInputError(errors?.note)}>
-									<Textarea rows={3} maxLength={500} {...form.register("note")} />
-								</FormField>
-
-								<label htmlFor="node-use-proxy" className="flex items-center justify-between gap-4 rounded-lg border bg-card/40 px-3 py-2.5 text-sm font-medium">
-									{t("nodes.useProxy")}
-									<Controller
-										control={form.control}
-										name="proxy_enabled"
-										render={({ field }) => (
-											<UiSwitch id="node-use-proxy" checked={Boolean(field.value)} onCheckedChange={(next) => field.onChange(next)} />
+									<p className="text-xs text-muted-foreground">
+										{t(
+											direct
+												? "nodes.directionDirectHint"
+												: "nodes.directionReverseHint",
 										)}
-									/>
-								</label>
-							</section>
-
-							{!isAddMode && isOpen && typeof node?.id === "number" && <NodeControlTransport key={node.id} nodeId={node.id} />}
-							{proxyEnabled ? (
-								<section className="flex flex-col gap-4 rounded-lg border p-4">
-									<p className="text-sm font-semibold">{t("nodes.proxySettings")}</p>
-									<FormField label={t("nodes.proxyType")} error={getInputError(errors?.proxy_type)}>
-										<Controller
-											control={form.control}
-											name="proxy_type"
-											render={({ field }) => (
-												<SegmentedControl<string>
-													label={t("nodes.proxyType")}
-													value={field.value ?? ""}
-													options={proxyTypeOptions}
-													onChange={(next) => field.onChange(next)}
-												/>
-											)}
-										/>
-									</FormField>
+									</p>
+									{reverseAvailable === false && (
+										<p className="text-xs text-muted-foreground">
+											{t("nodes.controlUnavailable")}
+										</p>
+									)}
+									{transport.data && (
+										<NodeTransportStatus settings={transport.data} />
+									)}
+								</section>
+								<section className="flex flex-col gap-4">
 									<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-										<FormField label={t("nodes.proxyHost")} error={getInputError(errors?.proxy_host)}>
-											<UiInput placeholder="proxy.example.com" aria-invalid={Boolean(errors?.proxy_host) || undefined} {...form.register("proxy_host")} />
-										</FormField>
-										<FormField label={t("nodes.proxyPort")} error={getInputError(errors?.proxy_port)}>
+										<FormField
+											label={t("nodes.nodeName")}
+											error={getInputError(errors?.name)}
+										>
 											<Controller
 												control={form.control}
-												name="proxy_port"
+												name="name"
+												render={({ field }) => (
+													<EmojiShortcodeInput
+														ref={field.ref}
+														value={field.value ?? ""}
+														onChange={field.onChange}
+														onBlur={field.onBlur}
+														placeholder="Rebecca-S2"
+														maxLength={120}
+														aria-invalid={Boolean(errors?.name) || undefined}
+													/>
+												)}
+											/>
+										</FormField>
+										{direct && (
+											<>
+												<FormField
+													label={t("nodes.nodeAddress")}
+													error={getInputError(errors?.address)}
+												>
+													<UiInput
+														dir="ltr"
+														placeholder="192.168.1.1 or 2001:db8::1"
+														aria-invalid={Boolean(errors?.address) || undefined}
+														{...form.register("address")}
+													/>
+												</FormField>
+												<FormField
+													label={t("nodes.controlPort")}
+													error={getInputError(errors?.port)}
+												>
+													<Controller
+														control={form.control}
+														name="port"
+														render={({ field }) => (
+															<NumberField
+																inputMode="numeric"
+																min={1}
+																max={65535}
+																placeholder="62050"
+																doneLabel={t("common.done")}
+																value={
+																	field.value === undefined ||
+																	field.value === null
+																		? ""
+																		: String(field.value)
+																}
+																onChange={(raw) =>
+																	field.onChange(
+																		raw.trim() === "" ? null : Number(raw),
+																	)
+																}
+																invalid={Boolean(errors?.port)}
+															/>
+														)}
+													/>
+												</FormField>
+											</>
+										)}
+										<FormField
+											label={t("nodes.usageCoefficient")}
+											error={getInputError(errors?.usage_coefficient)}
+										>
+											<Controller
+												control={form.control}
+												name="usage_coefficient"
 												render={({ field }) => (
 													<NumberField
-														inputMode="numeric"
-														min={1}
-														max={65535}
-														placeholder="8080"
+														inputMode="decimal"
+														step={0.01}
+														min={0}
+														placeholder="1"
 														doneLabel={t("common.done")}
-														value={field.value === undefined || field.value === null ? "" : String(field.value)}
-														onChange={(raw) => field.onChange(raw.trim() === "" ? null : raw)}
-														invalid={Boolean(errors?.proxy_port)}
+														value={
+															field.value === undefined || field.value === null
+																? ""
+																: String(field.value)
+														}
+														onChange={(raw) => field.onChange(raw)}
+														invalid={Boolean(errors?.usage_coefficient)}
+													/>
+												)}
+											/>
+										</FormField>
+										<FormField
+											label={t("nodes.dataLimitField")}
+											description={t("nodes.dataLimitHint")}
+											error={getInputError(errors?.data_limit)}
+										>
+											<Controller
+												control={form.control}
+												name="data_limit"
+												render={({ field }) => (
+													<DataSizeField
+														placeholder={t("nodes.dataLimitPlaceholder")}
+														valueGb={
+															field.value === undefined || field.value === null
+																? ""
+																: String(field.value)
+														}
+														onChangeGb={(next) =>
+															field.onChange(
+																next.trim() === "" ? null : Number(next),
+															)
+														}
+														invalid={Boolean(errors?.data_limit)}
 													/>
 												)}
 											/>
 										</FormField>
 									</div>
-									<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-										<FormField label={t("nodes.proxyUsername")} error={getInputError(errors?.proxy_username)}>
-											<UiInput placeholder="user" {...form.register("proxy_username")} />
-										</FormField>
-										<FormField label={t("nodes.proxyPassword")} error={getInputError(errors?.proxy_password)}>
-											<UiInput type="password" placeholder="••••••••" {...form.register("proxy_password")} />
-										</FormField>
-									</div>
-									<p className="text-xs text-muted-foreground">{t("nodes.proxyHint")}</p>
+									<FormField label={t("tags.title")}>
+										<TagsSelect
+											value={tags}
+											onChange={setTags}
+											options={knownNodeTags.map((item) => item.tag)}
+										/>
+									</FormField>
+									<FormField
+										label={t("fields.note")}
+										error={getInputError(errors?.note)}
+									>
+										<Textarea
+											rows={2}
+											maxLength={500}
+											{...form.register("note")}
+										/>
+									</FormField>
 								</section>
-							) : null}
-						</div>
+
+								<section
+									aria-labelledby={`${proxyId}-title`}
+									className="flex flex-col gap-3 rounded-lg border p-4"
+								>
+									<div className="flex items-start justify-between gap-4">
+										<div>
+											<h3
+												id={`${proxyId}-title`}
+												className="text-sm font-semibold"
+											>
+												{t("nodes.proxySettings")}
+											</h3>
+											<p className="mt-1 text-xs text-muted-foreground">
+												{t(
+													direct ? "nodes.proxyHint" : "nodes.proxyReverseHint",
+												)}
+											</p>
+										</div>
+										<Controller
+											key={proxyPath}
+											control={form.control}
+											name={`${proxyPath}.enabled`}
+											render={({ field }) => (
+												<UiSwitch
+													aria-label={t("nodes.useProxy")}
+													checked={field.value}
+													onCheckedChange={field.onChange}
+												/>
+											)}
+										/>
+									</div>
+									{proxyEnabled && (
+										<div key={proxyPath} className="grid gap-3 sm:grid-cols-2">
+											<FormField
+												className="sm:col-span-2"
+												label={t("nodes.proxyType")}
+											>
+												<Controller
+													control={form.control}
+													name={`${proxyPath}.type`}
+													render={({ field }) => (
+														<SegmentedControl<"http" | "socks5">
+															label={t("nodes.proxyType")}
+															value={field.value}
+															options={proxyTypeOptions}
+															onChange={field.onChange}
+														/>
+													)}
+												/>
+											</FormField>
+											<FormField
+												htmlFor={`${proxyId}-host`}
+												label={t("nodes.proxyHost")}
+												error={getInputError(proxyErrors?.host)}
+											>
+												<UiInput
+													id={`${proxyId}-host`}
+													dir="ltr"
+													placeholder="proxy.example.com"
+													{...form.register(`${proxyPath}.host`)}
+												/>
+											</FormField>
+											<FormField
+												label={t("nodes.proxyPort")}
+												error={getInputError(proxyErrors?.port)}
+											>
+												<Controller
+													control={form.control}
+													name={`${proxyPath}.port`}
+													render={({ field }) => (
+														<NumberField
+															inputMode="numeric"
+															min={1}
+															max={65535}
+															placeholder="8080"
+															doneLabel={t("common.done")}
+															value={
+																field.value == null ? "" : String(field.value)
+															}
+															onChange={(raw) =>
+																field.onChange(
+																	raw.trim() === "" ? null : Number(raw),
+																)
+															}
+															invalid={Boolean(proxyErrors?.port)}
+														/>
+													)}
+												/>
+											</FormField>
+											<FormField
+												htmlFor={`${proxyId}-username`}
+												label={t("nodes.proxyUsername")}
+											>
+												<UiInput
+													id={`${proxyId}-username`}
+													dir="ltr"
+													autoComplete="off"
+													{...form.register(`${proxyPath}.username`)}
+												/>
+											</FormField>
+											<FormField
+												htmlFor={`${proxyId}-password`}
+												label={t("nodes.proxyPassword")}
+											>
+												<UiInput
+													id={`${proxyId}-password`}
+													dir="ltr"
+													type="password"
+													autoComplete="new-password"
+													disabled={!direct && clearProxyPassword}
+													{...form.register(`${proxyPath}.password`)}
+												/>
+											</FormField>
+											{!direct && initialTransport?.has_password && (
+												<label className="flex items-center gap-2 text-sm sm:col-span-2">
+													<input
+														type="checkbox"
+														{...form.register("reverseProxy.clearPassword")}
+													/>
+													{t("nodes.controlClearPassword")}
+												</label>
+											)}
+										</div>
+									)}
+								</section>
+
+								{nodeId != null && transport.data?.can_install && !isDirty && (
+									<NodeInstallCommand
+										key={transport.data.generation}
+										nodeId={nodeId}
+										generation={transport.data.generation}
+										direction={transport.data.direction}
+									/>
+								)}
+
+								{!isAddMode &&
+									nodeId != null &&
+									transport.data &&
+									(nodeCertificateValue ||
+										!direct ||
+										transport.data.has_certificate) && (
+										<details className="rounded-lg border p-4">
+											<summary className="cursor-pointer text-sm font-medium">
+												{t("nodes.controlAdvanced")}
+											</summary>
+											<div className="mt-4 flex flex-col gap-4">
+												{nodeCertificateValue && (
+													<section className="rounded-lg border bg-card/40 p-3.5">
+														<div className="flex flex-wrap items-center justify-between gap-2">
+															<p className="text-sm font-semibold">
+																{t("nodes.certificate")}
+															</p>
+															<div className="flex flex-wrap items-center gap-1.5">
+																<Button
+																	type="button"
+																	onClick={handleCopyNodeCertificate}
+																	variant="outline"
+																	size="xs"
+																>
+																	{<CopyIconStyled />}
+																	{nodeCertificateCopied
+																		? t("copied")
+																		: t("copy")}
+																</Button>
+																<Button
+																	type="button"
+																	onClick={handleDownloadNodeCertificate}
+																	variant="outline"
+																	size="xs"
+																>
+																	{<DownloadIconStyled />}
+																	{t("nodes.download-certificate")}
+																</Button>
+																<Tooltip>
+																	<TooltipTrigger asChild>
+																		<Button
+																			type="button"
+																			aria-label={t(
+																				showCertificate
+																					? "nodes.hide-certificate"
+																					: "nodes.show-certificate",
+																			)}
+																			onClick={() =>
+																				setShowCertificate((prev) => !prev)
+																			}
+																			variant="ghost"
+																			size="xs"
+																			className="size-7 p-0"
+																		>
+																			{showCertificate ? (
+																				<EyeSlashIconStyled />
+																			) : (
+																				<EyeIconStyled />
+																			)}
+																		</Button>
+																	</TooltipTrigger>
+																	<TooltipContent>
+																		{t(
+																			showCertificate
+																				? "nodes.hide-certificate"
+																				: "nodes.show-certificate",
+																		)}
+																	</TooltipContent>
+																</Tooltip>
+															</div>
+														</div>
+														<Collapsible open={showCertificate}>
+															<CollapsibleContent
+																forceMount
+																className="data-[state=closed]:hidden"
+															>
+																<div className="mt-3 max-h-[220px] overflow-auto rounded-md border bg-muted/40 p-3 font-mono text-[0.75rem] break-all">
+																	{nodeCertificateValue}
+																</div>
+															</CollapsibleContent>
+														</Collapsible>
+													</section>
+												)}
+												{!direct && (
+													<FormField
+														htmlFor={certificateId}
+														label={t("nodes.controlIdentity")}
+													>
+														<Textarea
+															id={certificateId}
+															dir="ltr"
+															rows={3}
+															{...form.register("reverseCertificate")}
+														/>
+														<p className="text-xs text-muted-foreground">
+															{t("nodes.controlIdentityHint")}
+														</p>
+													</FormField>
+												)}
+												<NodeTransportIdentityActions
+													nodeId={nodeId}
+													settings={transport.data}
+												/>
+											</div>
+										</details>
+									)}
+							</div>
+						)}
 					</div>
 
 					<DialogFooter className="flex-row flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
 						<Button onClick={handleClose} variant="outline" size="sm">
 							{t("cancel")}
 						</Button>
-						<div className="w-full sm:w-[180px]"><AnimatedSubmitButton
-							status={submitStatus}
-							idleContent={isAddMode ? t("nodes.addNode") : t("nodes.editNode")}
-							successLabel={t("userDialog.submitSuccess")}
-							disabled={isLoading}
-							type="submit"
-						/></div>
+						<div className="w-full sm:w-[180px]">
+							<AnimatedSubmitButton
+								status={submitStatus}
+								idleContent={
+									isAddMode ? t("nodes.addNode") : t("nodes.editNode")
+								}
+								successLabel={t("userDialog.submitSuccess")}
+								disabled={isLoading || !ready}
+								type="submit"
+							/>
+						</div>
 					</DialogFooter>
 				</form>
 			</DialogContent>

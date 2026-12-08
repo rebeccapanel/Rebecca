@@ -117,6 +117,7 @@ type NodeResponse struct {
 }
 
 type NodeSettings struct {
+	ReverseAvailable   bool    `json:"reverse_available"`
 	MinNodeVersion     string  `json:"min_node_version"`
 	Certificate        string  `json:"certificate"`
 	NodeCertificate    *string `json:"node_certificate"`

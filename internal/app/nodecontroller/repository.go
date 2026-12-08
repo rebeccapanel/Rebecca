@@ -1416,7 +1416,7 @@ func (r Repository) QueueSyncConfig(ctx context.Context, nodeID *int64, payload 
 			return err
 		}
 	}
-	return r.enqueueSyncConfig(ctx, nodeID, payloadJSON, now)
+	return r.enqueueSyncConfig(ctx, r.db, nodeID, payloadJSON, now)
 }
 
 func (r Repository) QueueLaggingNodeSyncs(ctx context.Context) error {
@@ -1457,14 +1457,14 @@ ORDER BY n.id`)
 	return nil
 }
 
-func (r Repository) enqueueSyncConfig(ctx context.Context, nodeID *int64, payloadJSON []byte, now time.Time) error {
+func (r Repository) enqueueSyncConfig(ctx context.Context, db controlStore, nodeID *int64, payloadJSON []byte, now time.Time) error {
 	idempotencySource := fmt.Sprintf("sync_config:%s:%d", string(payloadJSON), now.UnixNano())
 	if nodeID != nil {
 		idempotencySource = fmt.Sprintf("sync_config:%d:%s:%d", *nodeID, string(payloadJSON), now.UnixNano())
 	}
 	sum := sha256.Sum256([]byte(idempotencySource))
 	key := hex.EncodeToString(sum[:])
-	_, err := r.db.ExecContext(
+	_, err := db.ExecContext(
 		ctx,
 		`INSERT INTO node_operations (operation_type, node_id, user_id, payload, status, attempts, idempotency_key, created_at, updated_at)
 VALUES ('sync_config', ?, NULL, ?, 'pending', 0, ?, ?, ?)`,

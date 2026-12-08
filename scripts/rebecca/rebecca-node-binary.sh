@@ -1856,7 +1856,7 @@ is_rebecca_node_up() {
 quick_install_command() (
     set -eo pipefail
     umask 077
-    local token tmp target pending endpoint load_state
+    local token tmp target pending endpoint load_state direction service_host reverse_only
     local own_app=0 own_data=0 own_unit=0 own_cli=0 staged=0
     IFS= read -r token
     [[ "$token" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "Invalid installation token." >&2; exit 1; }
@@ -1864,6 +1864,7 @@ quick_install_command() (
     target="/usr/local/bin/$APP_NAME"
     pending="$APP_DIR/.pending-enrollment"
     [[ "$APP_DIR" == "/opt/$APP_NAME" ]] || { echo "Existing node directory detected." >&2; exit 1; }
+    check_running_as_root
     command -v systemctl >/dev/null
     exec 9>"/run/lock/$APP_NAME.install"
     flock -n 9 || { echo "Another install is running." >&2; exit 1; }
@@ -1884,7 +1885,14 @@ quick_install_command() (
     "${fetch[@]}" -X POST "$endpoint/prepare" -o "$tmp/plan"
     detect_os
     if ! command -v jq >/dev/null; then install_package jq; fi
-    jq -e '(.profile.direction == "node_to_master") and ([.port,.api_port] | all(type=="number" and floor==. and .>0 and .<=65535))' "$tmp/plan" >/dev/null
+    jq -e '(.profile.direction | IN("master_to_node","node_to_master")) and ([.port,.api_port] | all(type=="number" and floor==. and .>0 and .<=65535))' "$tmp/plan" >/dev/null
+    direction=$(jq -r '.profile.direction' "$tmp/plan")
+    service_host=0.0.0.0
+    reverse_only=false
+    if [[ "$direction" == node_to_master ]]; then
+        service_host=127.0.0.1
+        reverse_only=true
+    fi
     SERVICE_PORT=$(jq -r '.port' "$tmp/plan")
     XRAY_API_PORT=$(jq -r '.api_port' "$tmp/plan")
     if [[ -f "$pending" && ! -L "$pending" && "$(cat "$pending")" == "$endpoint" ]]; then
@@ -1903,6 +1911,10 @@ quick_install_command() (
         done
         "${fetch[@]}" "$endpoint/binary/$(detect_node_binary_arch)" -o "$tmp/node"
         get_occupied_ports
+        if [[ "$reverse_only" == false ]] && { [[ "$SERVICE_PORT" == "$XRAY_API_PORT" ]] || is_port_occupied "$SERVICE_PORT"; }; then
+            echo "Management port is occupied or shared with the Xray API." >&2
+            exit 1
+        fi
         if is_port_occupied "$XRAY_API_PORT"; then echo "Xray API port is occupied." >&2; exit 1; fi
         mkdir -m 700 -- "$APP_DIR"
         own_app=1
@@ -1920,21 +1932,27 @@ quick_install_command() (
             -addext 'basicConstraints=critical,CA:FALSE' -addext "subjectAltName=DNS:$APP_NAME" -addext 'keyUsage=digitalSignature,keyEncipherment' \
             -addext 'extendedKeyUsage=serverAuth,clientAuth' -keyout "$CERT_KEY_FILE" -out "$CERT_FILE"
         jq -S '.profile' "$tmp/plan" >"$DATA_DIR/control-bootstrap.json"
-        set_env_value SERVICE_HOST 127.0.0.1
+        set_env_value SERVICE_HOST "$service_host"
         set_env_value SERVICE_PORT "$SERVICE_PORT"
         set_env_value XRAY_API_HOST 127.0.0.1
         set_env_value XRAY_API_PORT "$XRAY_API_PORT"
         set_env_value SSL_CERT_FILE "$CERT_FILE"
         set_env_value SSL_CLIENT_CERT_FILE "$CERT_FILE"
         set_env_value SSL_KEY_FILE "$CERT_KEY_FILE"
-        set_env_value REBECCA_CONTROL_REVERSE_ONLY true
-        set_env_value REBECCA_CONTROL_BOOTSTRAP "$DATA_DIR/control-bootstrap.json"
+        set_env_value REBECCA_CONTROL_REVERSE_ONLY "$reverse_only"
+        if [[ "$reverse_only" == true ]]; then
+            set_env_value REBECCA_CONTROL_BOOTSTRAP "$DATA_DIR/control-bootstrap.json"
+        fi
         own_cli=1
         install -m 755 "$SCRIPT_PATH" "$target"
         echo "$endpoint" >"$pending"
     fi
-    (cd "$APP_DIR" && REBECCA_DATA_DIR="$DATA_DIR" timeout 10 "$BINARY_NODE" --control-certificate) >"$tmp/public"
-    openssl x509 -in "$tmp/public" -noout
+    if [[ "$reverse_only" == true ]]; then
+        (cd "$APP_DIR" && REBECCA_DATA_DIR="$DATA_DIR" timeout 10 "$BINARY_NODE" --control-certificate) >"$tmp/public"
+        openssl x509 -in "$tmp/public" -noout
+    else
+        : >"$tmp/public"
+    fi
     jq -n --rawfile reverse "$tmp/public" --rawfile certificate "$CERT_FILE" --rawfile key "$CERT_KEY_FILE" \
         --argjson port "$SERVICE_PORT" --argjson api_port "$XRAY_API_PORT" \
         '{ $reverse, $certificate, $key, $port, $api_port }' >"$tmp/identity"

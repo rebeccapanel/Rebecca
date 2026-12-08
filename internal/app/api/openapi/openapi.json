@@ -1400,7 +1400,7 @@
           "Nodes"
         ],
         "summary": "Create node",
-        "description": "Create a node using generated or pending certificate material and enqueue initial sync.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Create payload may include certificate material directly or a `certificate_token` returned by `/api/node/certificate/new`. The response includes `node_certificate` and one-time `node_certificate_key`; the dashboard combines them into a single node install bundle for the installer. `add_as_new_host` is removed and ignored by the Go flow.",
+        "description": "Create a node using generated or pending certificate material and enqueue initial sync.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Create payload may include certificate material directly or a `certificate_token` returned by `/api/node/certificate/new`. The optional `transport` object accepts the same direction and proxy fields as the transport endpoint, with generation 0 for creation. A node-to-master creation can omit the address and control port. The response includes `node_certificate` and one-time `node_certificate_key`; the dashboard combines them into a single node install bundle for the installer. `add_as_new_host` is removed and ignored by the Go flow.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JSON"
         },
@@ -1421,7 +1421,7 @@
           "Nodes"
         ],
         "summary": "Get node control transport",
-        "description": "Returns the requested and active management directions and their generations, the reverse connection state, and the saved reverse proxy configuration. Use the requested generation when submitting another change. The proxy password is omitted.",
+        "description": "Returns the requested and active management directions and their generations, connection and install availability, and the saved reverse proxy configuration. Use the requested generation when submitting another change. The proxy password is omitted.",
         "operationId": "getNodeControlTransport",
         "parameters": [
           {
@@ -1534,8 +1534,8 @@
         "tags": [
           "Nodes"
         ],
-        "summary": "Create a 15-minute installation command for a new reverse node",
-        "description": "A node administrator can issue a ticket for the current saved reverse generation of an unused node. Issuing another ticket immediately supersedes the earlier one. Deliver it privately to the intended node.",
+        "summary": "Create a 15-minute installation command for a new node",
+        "description": "A node administrator can issue a ticket for the current saved generation of an unused node. Issuing another ticket immediately supersedes the earlier one. Deliver it privately to the intended node.",
         "operationId": "issueNodeInstallTicket",
         "parameters": [
           {
@@ -1703,8 +1703,8 @@
         "tags": [
           "Nodes"
         ],
-        "summary": "Consume a ticket and register both node identities atomically",
-        "description": "The installer submits its public reverse certificate, dedicated service TLS pair and prepared ports over HTTPS. The server verifies the saved generation and consumes the ticket in the same transaction that registers the identities.",
+        "summary": "Consume a ticket and register the node identity atomically",
+        "description": "The installer submits its dedicated service TLS pair and prepared ports over HTTPS. A node-to-master installation also submits its public reverse certificate. The server verifies the saved generation and consumes the ticket in the same transaction that registers the identities.",
         "operationId": "finishNodeInstall",
         "parameters": [
           {
@@ -1755,7 +1755,6 @@
                   }
                 },
                 "required": [
-                  "reverse",
                   "certificate",
                   "key",
                   "port",
@@ -1846,7 +1845,7 @@
           "Nodes"
         ],
         "summary": "Update node",
-        "description": "Update editable node settings and enqueue sync when runtime state changes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Update editable node settings and enqueue sync when runtime state changes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route. The optional `transport` object saves direction and reverse proxy changes atomically with the node. Send the current transport generation.",
         "parameters": [
           {
             "$ref": "#/components/parameters/NodeID"

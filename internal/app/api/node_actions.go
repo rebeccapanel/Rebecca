@@ -2,12 +2,18 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	nodeapp "github.com/rebeccapanel/rebecca/internal/app/node"
+	"github.com/rebeccapanel/rebecca/internal/app/nodecontroller"
 	telegramapp "github.com/rebeccapanel/rebecca/internal/app/telegram"
+	"github.com/rebeccapanel/rebecca/internal/controltransport"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (s *Server) handleNodeRoot(w http.ResponseWriter, r *http.Request) {
@@ -19,14 +25,18 @@ func (s *Server) handleNodeRoot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var payload nodeapp.NodeCreate
+	var payload struct {
+		nodeapp.NodeCreate
+		Transport *nodecontroller.TransportUpdate `json:"transport"`
+	}
 	if err := decodeOptionalJSON(r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	node, err := s.nodeMutations.CreateNode(ctx, payload)
+	mutations := s.withNodeControlSettings(payload.Transport, true)
+	node, err := mutations.CreateNode(ctx, payload.NodeCreate)
 	if err != nil {
 		writeNodeMutationError(w, err)
 		return
@@ -43,6 +53,7 @@ func (s *Server) handleNodeSettings(w http.ResponseWriter, r *http.Request) {
 		writeNodeMutationError(w, err)
 		return
 	}
+	settings.ReverseAvailable = s.nodeController.ReverseControlAvailable()
 	writeJSON(w, http.StatusOK, settings)
 }
 
@@ -62,7 +73,10 @@ func (s *Server) handleNodeCertificateNew(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, nodeID int64) {
-	var payload nodeapp.NodeModify
+	var payload struct {
+		nodeapp.NodeModify
+		Transport *nodecontroller.TransportUpdate `json:"transport"`
+	}
 	if err := decodeOptionalJSON(r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -70,7 +84,16 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, nodeID
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	before, _ := s.nodeMutations.GetNode(ctx, nodeID)
-	node, err := s.nodeMutations.UpdateNode(ctx, nodeID, payload)
+	if payload.Transport != nil {
+		unlock, err := s.nodeController.LockNodeControl(ctx, nodeID)
+		if err != nil {
+			writeTransportError(w, err)
+			return
+		}
+		defer unlock()
+	}
+	mutations := s.withNodeControlSettings(payload.Transport, false)
+	node, err := mutations.UpdateNode(ctx, nodeID, payload.NodeModify)
 	if err != nil {
 		writeNodeMutationError(w, err)
 		return
@@ -79,6 +102,15 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, nodeID
 		s.telegramReports.NodeStatusChanged(r.Context(), telegramNodeReport(node, before.Status, telegramActor(r)))
 	}
 	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) withNodeControlSettings(edit *nodecontroller.TransportUpdate, creating bool) nodeapp.Repository {
+	if edit == nil {
+		return s.nodeMutations
+	}
+	return s.nodeMutations.WithControlSettings(edit.Direction == controltransport.Reverse, func(ctx context.Context, tx *sql.Tx, id int64) error {
+		return s.nodeController.SaveNodeControl(ctx, tx, id, *edit, creating)
+	})
 }
 
 func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request, nodeID int64) {
@@ -132,6 +164,9 @@ func telegramNodeReport(node nodeapp.NodeResponse, previousStatus string, actor 
 
 func writeNodeMutationError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, nodecontroller.ErrControlNotConfigured), errors.Is(err, nodecontroller.ErrTransportConflict),
+		errors.Is(err, nodecontroller.ErrTransportActivating), status.Code(err) == codes.InvalidArgument:
+		writeTransportError(w, err)
 	case nodeapp.IsKind(err, nodeapp.ErrorNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case nodeapp.IsKind(err, nodeapp.ErrorConflict):
