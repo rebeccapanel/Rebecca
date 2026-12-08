@@ -1535,7 +1535,7 @@
           "Nodes"
         ],
         "summary": "Diagnose the saved active node connection",
-        "description": "Requires sudo/full_access. Uses the active saved route and a read-only management health RPC. A failed or unavailable node connection is reported in the diagnostic result. The check does not change settings, the live client, or saved node status. No request body is required.",
+        "description": "Requires sudo/full_access. Send an empty request body. The diagnostic uses the active saved route and a read-only management health RPC. A failed or unavailable node connection is reported in the diagnostic result.",
         "operationId": "diagnoseNodeControlTransport",
         "parameters": [
           {

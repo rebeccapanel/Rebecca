@@ -35,11 +35,11 @@ An upgraded and reachable node enrolls its public reverse identity automatically
 
 ## Diagnose the management connection
 
-Select **Test saved connection** in the node's edit form or installation dialog. The test checks the saved active direction, including while a requested direction awaits activation. It leaves the running connection, configuration, node status and sync queue alone.
+Select **Test saved connection** in the node's edit form or installation dialog. The read-only test checks the saved active direction, including while a requested direction awaits activation.
 
 For master-to-node, the panel opens a temporary authenticated connection through the saved route, then sends a management health request. For node-to-master, the panel sends the health request through the active reverse session. If the node has yet to open a session, check its service logs and its outgoing path to the panel. The panel can report an absent session, a revoked identity or an unavailable listener from its side. A reachable management service can report that its runtime is stopped.
 
-API clients with full access can call `POST /api/node/{node_id}/transport/diagnostics` without a request body. HTTP 200 contains the diagnostic `status`, `stage`, `code`, active direction and generation, and duration in milliseconds. `runtime_running` is present when the node returned runtime state. Results use stable codes for connection failures and omit raw errors and credentials. A missing node returns HTTP 404.
+API clients with full access can call `POST /api/node/{node_id}/transport/diagnostics` with an empty body. HTTP 200 contains the diagnostic `status`, `stage`, `code`, active direction and generation, and duration in milliseconds. `runtime_running` is present when the node returned runtime state. Use `code` to look up the cause or the next check. A missing node returns HTTP 404.
 
 ## Install a fresh node from the dashboard
 
