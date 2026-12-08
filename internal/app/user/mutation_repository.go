@@ -22,6 +22,7 @@ const (
 type MutationResult struct {
 	UserID            int64
 	Username          string
+	PreviousUsername  string
 	Status            string
 	SpeedLimitChanged bool
 }
@@ -396,6 +397,7 @@ UPDATE users SET credential_key = ?, subscription_revision = subscription_revisi
 	}
 
 	newUsername := existing.Username
+	var previousUsername string
 	now := time.Now().UTC()
 	operationType := operationForStatusChange(existing.Status, UserStatus(newStatus))
 	if renameOnly {
@@ -403,6 +405,7 @@ UPDATE users SET credential_key = ?, subscription_revision = subscription_revisi
 	}
 	if target.ID > 0 && payload.Username != nil && *payload.Username != existing.Username {
 		newUsername = *payload.Username
+		previousUsername = existing.Username
 		if err := r.rememberUsernameTx(ctx, tx, existing, newUsername); err != nil {
 			return MutationResult{}, err
 		}
@@ -427,7 +430,14 @@ UPDATE users SET credential_key = ?, subscription_revision = subscription_revisi
 	if err := tx.Commit(); err != nil {
 		return MutationResult{}, err
 	}
-	return MutationResult{UserID: existing.ID, Username: newUsername, Status: newStatus, SpeedLimitChanged: rawFieldPresent(rawFields, "speed_limit_kbps") && int64OrZero(payload.SpeedLimitKbps) != existing.SpeedLimitKbps}, nil
+	return MutationResult{
+		UserID:           existing.ID,
+		Username:         newUsername,
+		PreviousUsername: previousUsername,
+		Status:           newStatus,
+		SpeedLimitChanged: rawFieldPresent(rawFields, "speed_limit_kbps") &&
+			int64OrZero(payload.SpeedLimitKbps) != existing.SpeedLimitKbps,
+	}, nil
 }
 
 func (r Repository) deleteUserMutation(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {

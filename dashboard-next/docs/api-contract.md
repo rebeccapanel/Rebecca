@@ -226,6 +226,8 @@ Store the numeric `id` from the create response or users list. Use `GET /api/use
 
 The old name remains available for a different account to claim. Before reassignment, legacy management routes can resolve it to the original account. Once different accounts have held that name, legacy management requests targeting it return **409**. Existing subscriptions still validate the key or signed token against the original account. If a username-only token falls within an ambiguous ownership interval, use the account's current subscription link. Accounts that share a custom key should use their signed subscription links. Revoked keys cannot be used as subscription links, including if the key is later assigned to another account. New signed subscription links survive username changes and can be reissued immediately after revocation.
 
+Webhook requests contain a JSON array of events. Each event has an `event_id` UUID that stays stable across delivery attempts. Newly queued user events include numeric `user_id`, which matches the management API account ID. On a rename, including a change in letter case, `user_updated` contains the new `username` and adds `previous_username`. Other updates omit `previous_username`. Previously queued events also receive an `event_id` on delivery and may lack `user_id`.
+
 ### 2.6 `GET /api/user/{username}` — user detail
 
 `users.go:199-223` → `user/user_get.go:12-135`, struct `user/dto.go:118-157`.

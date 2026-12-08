@@ -432,7 +432,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	createdReport := userReportForTelegram(result, principal.Context.Admin.Username, principal.Context.Admin.Username, raw)
 	s.telegramReports.UserCreated(r.Context(), createdReport)
-	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserCreated, createdReport))
+	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserCreated, result.UserID, createdReport))
 	s.writeUserMutationDetail(w, r, principal, result, http.StatusCreated)
 }
 
@@ -472,10 +472,12 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, target
 	}
 	report := userReportForTelegram(result, principal.Context.Admin.Username, principal.Context.Admin.Username, raw)
 	s.telegramReports.UserUpdated(r.Context(), report)
-	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserUpdated, report))
+	updateEvent := webhookUserEvent(webhookapp.ActionUserUpdated, result.UserID, report)
+	updateEvent.PreviousUsername = result.PreviousUsername
+	s.enqueueWebhook(r.Context(), updateEvent)
 	if rawJSONHasField(raw, "status") && strings.TrimSpace(result.Status) != "" {
 		s.telegramReports.UserStatusChanged(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookUserStatusAction(result.Status), report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookUserStatusAction(result.Status), result.UserID, report))
 	}
 	s.writeUserMutationDetail(w, r, principal, result, http.StatusOK)
 }
@@ -502,7 +504,7 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, target
 		Status:   result.Status,
 	}
 	s.telegramReports.UserDeleted(r.Context(), deletedReport)
-	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserDeleted, deletedReport))
+	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserDeleted, result.UserID, deletedReport))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username": result.Username,
 		"status":   result.Status,
@@ -548,14 +550,14 @@ func (s *Server) handleUserMutationAction(w http.ResponseWriter, r *http.Request
 	switch suffix {
 	case "reset":
 		s.telegramReports.UserUsageReset(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionDataUsageReset, report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionDataUsageReset, result.UserID, report))
 	case "revoke_sub":
 		_ = s.notificationService().ClearUserPushSubscriptions(r.Context(), result.UserID)
 		s.telegramReports.UserSubscriptionRevoked(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionSubscriptionRevoked, report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionSubscriptionRevoked, result.UserID, report))
 	case "active-next":
 		s.telegramReports.UserNextPlanApplied(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionAutoRenewApplied, report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionAutoRenewApplied, result.UserID, report))
 	}
 	s.writeUserMutationDetail(w, r, principal, result, http.StatusOK)
 }

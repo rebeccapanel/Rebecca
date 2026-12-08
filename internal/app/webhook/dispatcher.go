@@ -71,7 +71,7 @@ func (d Dispatcher) Dispatch(ctx context.Context) error {
 
 	bodies := make([]json.RawMessage, 0, len(events))
 	for _, event := range events {
-		bodies = append(bodies, json.RawMessage(updateBodyTries(event.Body, event.Attempts+1)))
+		bodies = append(bodies, deliveryBody(event))
 	}
 	payload, err := json.Marshal(bodies)
 	if err != nil {
