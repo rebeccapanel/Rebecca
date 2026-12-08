@@ -65,6 +65,27 @@ func (s *Server) handleNodeTransportBootstrap(w http.ResponseWriter, r *http.Req
 	_, _ = w.Write(content)
 }
 
+func (s *Server) handleNodeConnectionDiagnostics(w http.ResponseWriter, r *http.Request, nodeID int64) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	result, err := s.nodeController.DiagnoseConnection(ctx, nodeID)
+	if errors.Is(err, nodecontroller.ErrTransportNotFound) {
+		writeError(w, http.StatusNotFound, "node not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not check node connection")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) handleRevokeNodeTransportIdentity(w http.ResponseWriter, r *http.Request, nodeID int64) {
 	if r.Method != http.MethodDelete {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")

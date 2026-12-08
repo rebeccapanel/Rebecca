@@ -66,7 +66,7 @@ export const NodeInstallBundleDialog = ({
 							<p role="alert">{getAPIErrorMessage(transport.error)}</p>
 						)}
 						{transport.data && (
-							<NodeTransportStatus settings={transport.data} />
+							<NodeTransportStatus nodeId={nodeId} settings={transport.data} />
 						)}
 						{transport.data?.can_install && (
 							<NodeInstallCommand

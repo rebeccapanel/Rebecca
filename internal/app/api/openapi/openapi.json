@@ -1529,6 +1529,49 @@
         }
       }
     },
+    "/api/node/{node_id}/transport/diagnostics": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Diagnose the saved active node connection",
+        "description": "Requires sudo/full_access. Uses the active saved route and a read-only management health RPC. A failed or unavailable node connection is reported in the diagnostic result. The check does not change settings, the live client, or saved node status. No request body is required.",
+        "operationId": "diagnoseNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection diagnostic completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["active_direction", "active_generation", "status", "stage", "code", "duration_ms"],
+                  "properties": {
+                    "active_direction": {"type": "string", "enum": ["master_to_node", "node_to_master"]},
+                    "active_generation": {"type": "integer", "minimum": 0},
+                    "status": {"type": "string", "enum": ["ok", "failed", "waiting", "skipped"]},
+                    "stage": {"type": "string", "enum": ["configuration", "proxy", "tls", "transport", "handshake", "reverse_session", "health"]},
+                    "code": {"type": "string", "description": "A stable outcome code. Examples include ok, proxy_authentication, waiting_for_node, and health_timeout."},
+                    "duration_ms": {"type": "integer", "minimum": 0},
+                    "runtime_running": {"type": "boolean", "description": "Present when the node reported runtime state."}
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/node/{node_id}/transport/install-token": {
       "post": {
         "tags": [

@@ -20,6 +20,15 @@ import (
 
 var errDirectConnectionChanged = status.Error(codes.Unavailable, "node connection settings changed during dial")
 
+type directConnectionError struct {
+	stage string
+	code  string
+	err   error
+}
+
+func (e *directConnectionError) Error() string { return e.err.Error() }
+func (e *directConnectionError) Unwrap() error { return e.err }
+
 // CheckForwardProxy uses a disposable authenticated connection without touching the live client.
 func (c Controller) CheckForwardProxy(ctx context.Context, nodeID int64, edit nodeapp.NodeModify, proxy controltransport.Proxy) error {
 	active, err := loadTransport(ctx, c.repo.db, nodeID)
@@ -178,14 +187,14 @@ func (c Controller) verifyDirectSettings(ctx context.Context, nodeID int64, key 
 
 func openDirectConnection(ctx context.Context, node NodeRow, material nodeclient.PEMTLSConfig, candidate bool) (*nodeclient.Client, error) {
 	if node.ProxyConfigured && !node.Proxy.enabled() {
-		return nil, fmt.Errorf("node proxy is enabled but its type is missing")
+		return nil, &directConnectionError{"proxy", "proxy_configuration", errors.New("node proxy is enabled but its type is missing")}
 	}
 	if err := controltransport.Proxy(node.Proxy).Validate(); err != nil {
-		return nil, err
+		return nil, &directConnectionError{"proxy", "proxy_configuration", err}
 	}
 	tlsConfig, err := nodeclient.LoadClientTLSFromPEM(material)
 	if err != nil {
-		return nil, err
+		return nil, &directConnectionError{"tls", "tls_configuration", err}
 	}
 	addresses := NodeGRPCAddressCandidates(node.Address, node.Port, node.APIPort)
 	dialOptions := []grpc.DialOption{grpc.WithBlock(), grpc.WithNoProxy(), grpc.WithReturnConnectionError()}
@@ -193,6 +202,7 @@ func openDirectConnection(ctx context.Context, node NodeRow, material nodeclient
 		dialOptions = append(dialOptions, grpc.WithContextDialer(node.Proxy.dialer()), grpc.FailOnNonTempDialError(true))
 	}
 	dialErrors := make([]string, 0, len(addresses))
+	stage, code := "transport", "connect_failed"
 	for _, address := range addresses {
 		attemptCtx, cancel := withNodeDialAttemptTimeout(ctx)
 		// Pass the original hostname to CONNECT or SOCKS5 so the proxy can resolve it.
@@ -210,6 +220,7 @@ func openDirectConnection(ctx context.Context, node NodeRow, material nodeclient
 			if helloErr != nil {
 				_ = client.Close()
 				err = helloErr
+				stage, code = "handshake", "hello_failed"
 			} else {
 				client.SetHandshake(hello.GetNodeVersion(), hello.GetRuntime().GetCapabilities())
 			}
@@ -219,5 +230,5 @@ func openDirectConnection(ctx context.Context, node NodeRow, material nodeclient
 		}
 		dialErrors = append(dialErrors, address+": "+err.Error())
 	}
-	return nil, fmt.Errorf("node gRPC dial failed: %s", strings.Join(dialErrors, "; "))
+	return nil, &directConnectionError{stage, code, fmt.Errorf("node gRPC dial failed: %s", strings.Join(dialErrors, "; "))}
 }
