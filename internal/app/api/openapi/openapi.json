@@ -1529,6 +1529,244 @@
         }
       }
     },
+    "/api/node/{node_id}/transport/install-token": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Create a 15-minute installation command for a new reverse node",
+        "description": "A node administrator can issue a ticket for the current saved reverse generation of an unused node. Issuing another ticket immediately supersedes the earlier one. Deliver it privately to the intended node.",
+        "operationId": "issueNodeInstallTicket",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replaces any unconsumed ticket for this node.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "expires": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Unix seconds"
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expires"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "generation": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "generation"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/node-install/{node_id}/prepare": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Read ports and the private bootstrap for this ticket",
+        "description": "The installer authenticates with its node-specific bearer ticket and reads the ports and transport profile. Keep the profile in a private file because it may contain a reverse proxy password.",
+        "operationId": "prepareNodeInstall",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Install configuration may include the saved reverse proxy password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "port": {
+                      "type": "integer"
+                    },
+                    "api_port": {
+                      "type": "integer"
+                    },
+                    "profile": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "port",
+                    "api_port",
+                    "profile"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "nodeInstallTicket": []
+          }
+        ]
+      }
+    },
+    "/api/node-install/{node_id}/binary/{arch}": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Download the panel-provided Linux agent",
+        "description": "Streams the artifact selected by the panel administrator for the requested Linux architecture. The installer uses the same scoped authorization header as preparation and checks for a successful response before installation.",
+        "operationId": "downloadNodeInstallAgent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          },
+          {
+            "in": "path",
+            "name": "arch",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "amd64",
+                "arm64",
+                "386",
+                "armv5",
+                "armv6",
+                "armv7",
+                "s390x"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compatible Rebecca-node executable.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "nodeInstallTicket": []
+          }
+        ]
+      }
+    },
+    "/api/node-install/{node_id}/finish": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Consume a ticket and register both node identities atomically",
+        "description": "The installer submits its public reverse certificate, dedicated service TLS pair and prepared ports over HTTPS. The server verifies the saved generation and consumes the ticket in the same transaction that registers the identities.",
+        "operationId": "finishNodeInstall",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Enrollment accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "nodeInstallTicket": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reverse": {
+                    "type": "string"
+                  },
+                  "certificate": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "port": {
+                    "type": "integer"
+                  },
+                  "api_port": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "reverse",
+                  "certificate",
+                  "key",
+                  "port",
+                  "api_port"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/node/{node_id}/transport/bootstrap": {
       "get": {
         "tags": [
@@ -4606,6 +4844,11 @@
   },
   "components": {
     "securitySchemes": {
+      "nodeInstallTicket": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Short-lived node-scoped installation credential issued by a node administrator."
+      },
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",

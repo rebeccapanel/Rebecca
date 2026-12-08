@@ -110,13 +110,6 @@ func TestControlDirectionEndToEnd(t *testing.T) {
 		}
 	})
 
-	jsonBody := func(t *testing.T, value any) string {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(encoded)
-	}
 	response := adminJSONRequest(t, server, http.MethodPost, "/api/node", token, jsonBody(t, map[string]any{
 		"name": "control-e2e", "address": forwardHost, "control_port": nodePort, "api_port": xrayPort,
 		"proxy_enabled": true, "proxy_type": "http", "proxy_host": "127.0.0.1",
@@ -881,4 +874,12 @@ func startControlInteropProxy(t *testing.T, binary, forwardHost, reverseHost, pa
 	})
 	proxy.start(t)
 	return proxy, fieldHost, port
+}
+
+func jsonBody(t *testing.T, value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
 }

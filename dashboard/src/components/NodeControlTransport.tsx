@@ -1,5 +1,6 @@
+import { NodeInstallCommand } from "./NodeInstallCommand";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "components/ui/button";
 import { FormField } from "components/ui/form-field";
@@ -27,7 +28,10 @@ type Settings = {
 
 const selectClass = "h-9 w-full rounded-md border bg-background px-3 text-sm";
 
-export function NodeControlTransport({ nodeId }: { nodeId: number }) {
+export function NodeControlTransport({ nodeId, onReverseEnrolled }: {
+	nodeId: number;
+	onReverseEnrolled?: () => void;
+}) {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const [savedGeneration, setSavedGeneration] = useState<number>();
@@ -39,6 +43,9 @@ export function NodeControlTransport({ nodeId }: { nodeId: number }) {
 		enabled: expanded,
 		refetchInterval: expanded ? 2500 : false,
 	});
+	useEffect(() => {
+		if (result.data?.has_certificate) onReverseEnrolled?.();
+	}, [result.data?.has_certificate, onReverseEnrolled]);
 	return (
 		<details className="rounded-lg border p-4" onToggle={(event) => {
 			setExpanded(event.currentTarget.open);
@@ -72,6 +79,8 @@ function TransportFields({ settings, path, nodeId, saved, onSaved }: TransportFi
 	const [password, setPassword] = useState("");
 	const [clearPassword, setClearPassword] = useState(false);
 	const [certificate, setCertificate] = useState("");
+	const hasUnsavedProfile = direction !== settings.direction || JSON.stringify(profile) !== JSON.stringify(settings.reverse_proxy) ||
+		Boolean(password || clearPassword || certificate.trim());
 	const switching = settings.generation !== settings.active_generation;
 	const labels = {
 		master_to_node: t("nodes.controlMasterToNode"),
@@ -124,6 +133,7 @@ function TransportFields({ settings, path, nodeId, saved, onSaved }: TransportFi
 			<p className="text-sm" role="status">
 				{t("nodes.controlActive", { direction: labels[settings.active_direction] })}
 				{switching && ` · ${t("nodes.controlPending", { direction: labels[settings.direction] })}`}
+				{settings.reverse_connected && ` · ${t("nodes.installConnected")}`}
 				{settings.active_direction === "node_to_master" && !settings.reverse_connected && ` · ${t("nodes.controlWaiting")}`}
 			</p>
 			{settings.activating && <p className="text-sm text-muted-foreground" role="status">{t("nodes.controlActivating")}</p>}
@@ -166,10 +176,13 @@ function TransportFields({ settings, path, nodeId, saved, onSaved }: TransportFi
 					</div>
 				)}
 				{direction === "node_to_master" && (
-					<FormField htmlFor={`${prefix}-identity`} label={t("nodes.controlIdentity")}>
-						<Textarea id={`${prefix}-identity`} rows={3} value={certificate} onChange={(event) => setCertificate(event.target.value)} maxLength={8192} />
+					<details open={settings.identity_revoked || undefined} className="rounded-md border p-3">
+						<summary className="cursor-pointer text-sm">{t("nodes.installManualIdentity")}</summary>
+						<FormField htmlFor={`${prefix}-identity`} label={t("nodes.controlIdentity")}>
+						<Textarea dir="ltr" id={`${prefix}-identity`} rows={3} value={certificate} onChange={(event) => setCertificate(event.target.value)} maxLength={8192} />
 						<p className="text-xs text-muted-foreground">{t("nodes.controlIdentityHint")}</p>
 					</FormField>
+					</details>
 				)}
 				<div className="flex flex-wrap gap-2">
 					<Button type="button" disabled={settings.activating} onClick={() => save.mutate()}>{t("nodes.controlSave")}</Button>
@@ -187,6 +200,9 @@ function TransportFields({ settings, path, nodeId, saved, onSaved }: TransportFi
 					)}
 				</div>
 			</fieldset>
+			{settings.reverse_available && !hasUnsavedProfile && direction === "node_to_master" && settings.direction === direction &&
+				!settings.has_certificate && !settings.identity_revoked && settings.active_generation === 0 &&
+				<NodeInstallCommand nodeId={nodeId} generation={settings.generation} />}
 			{saved && <p className="text-sm" role="status">{t("nodes.controlSaved")}</p>}
 			{(save.isError || bootstrap.isError || revoke.isError) && (
 				<p className="text-sm text-destructive" role="alert">{getAPIErrorMessage(save.error ?? bootstrap.error ?? revoke.error)}</p>

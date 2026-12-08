@@ -29,6 +29,49 @@ The management RPCs use mutual TLS through the proxy. The HTTP CONNECT and SOCKS
 
 An upgraded and reachable node enrolls its public reverse identity automatically. The panel reports the requested and active directions while Rebecca verifies and activates the new path. A proxy failure during preparation leaves the previous route active. While an activation is awaiting confirmation, restore the requested path. Rebecca retries the same generation to resolve an interrupted activation. If the node was configured to listen only in reverse mode, enable its management listener and allow the incoming connection before requesting master-to-node mode.
 
+## Install a fresh reverse node from the dashboard
+
+On the master, place a trusted build of the matching Rebecca-node agent in
+`/var/lib/rebecca/node-install/rebecca-node-linux-amd64` or
+`rebecca-node-linux-arm64` for the node CPU. The gateway must have read
+access. Supply additional architectures using the same filename convention.
+Use `REBECCA_NODE_INSTALL_ARTIFACT_DIR` to select another directory. Set this
+up once per panel release. For example, from the matching Rebecca-node checkout,
+an administrator can stage the Linux amd64 executable with the following commands.
+
+```sh
+build_dir=$(mktemp -d)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$build_dir/rebecca-node-linux-amd64" ./cmd/rebecca-node
+sudo install -d -m 0755 /var/lib/rebecca/node-install
+sudo install -m 0644 "$build_dir/rebecca-node-linux-amd64" /var/lib/rebecca/node-install/
+```
+
+Open the dashboard over HTTPS. Create the node, expand **Management connection**,
+choose **Node to master**, enter any reverse proxy settings and save.
+Select **Create install command**, copy it, and run it on a fresh Linux systemd
+server as root or as a sudo user. The node needs HTTPS access to the panel,
+its package repositories and the Xray release. The saved tunnel proxy applies
+once the node has fetched its configuration. The installer uses a dedicated
+service named `rebecca-node-<id>`. Watch the management section for activation.
+
+The command contains a 15-minute single-node bearer credential. Treat the
+clipboard and shell history as sensitive until it is consumed or expires.
+Issuing a replacement invalidates the previous command. Enrollment is bound to
+the saved transport generation. The reverse private key stays on the node.
+The installer also generates a separate service TLS pair. Rebecca's inner gRPC
+connection uses this pair at both ends, so enrollment transfers it to the master
+over HTTPS. The panel stores the enrollment digest and consumes it atomically
+with the new identities.
+
+If the final request is interrupted, check the panel first. If still pending,
+generate a replacement command and run it on the **same server** with the same
+saved settings. The installer reuses the staged identity. For logs, run
+`journalctl -u rebecca-node-<id>`. The new node starts in reverse-only mode
+with no inbound management listener. To enable a later switch to master-to-node,
+set `REBECCA_CONTROL_REVERSE_ONLY=false` and a reachable `SERVICE_HOST` in
+its installation's `.env`, restrict inbound access to the master or its proxy,
+and restart the node before switching the direction in the panel.
+
 ## Bootstrap with no incoming access to the node
 
 1. Create the node record and install its regular gRPC certificate and key as usual.
@@ -63,3 +106,11 @@ The test uses temporary key material and loopback ports. It exercises the manage
 Set `REBECCA_E2E_PROXY_BINARY` to a sing-box executable to also run authenticated HTTP CONNECT and SOCKS5 against an independent proxy implementation. This test routes the master and node hostnames exclusively inside sing-box and stops and restarts the proxy in both directions while Xray runs.
 
 To reproduce the node's disk-full recovery test on Linux, provide an empty, dedicated tmpfs of at most 4 MiB. From the Rebecca-node checkout run `REBECCA_TEST_USAGE_TMPFS=/path/to/test-mount go test ./internal/node -run '^TestUsageFullVolume$' -v -count=1`. The test fills this mount, checks accounting and health responses, releases its reservation, then checks delivery and acknowledgment.
+
+Run `TestNodeQuickInstall` with the same node and Xray binaries to verify enrollment
+and replay protection. For a first-install system test, set
+`REBECCA_E2E_INSTALL_SSH_CONFIG` to an SSH config that defines
+`rebecca-install-test` as root on a **disposable amd64 Linux VM with systemd**,
+then run `go test ./internal/app/api -run '^TestNodeQuickInstallSystemdVM$' -v -timeout 25m`.
+It installs real packages and a system service, interrupts the final enrollment
+request and checks the recovered connection through an authenticated proxy.

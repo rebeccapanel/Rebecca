@@ -602,6 +602,7 @@ export const NodesPage: FC = () => {
 		string | null
 	>(null);
 	const [newNodeCertificate, setNewNodeCertificate] = useState<{
+		id?: number;
 		certificate: string;
 		certificate_key?: string | null;
 		name?: string | null;
@@ -2777,6 +2778,7 @@ export const NodesPage: FC = () => {
 				onSubmitSuccess={(createdNode) => {
 					if (createdNode?.node_certificate) {
 						setNewNodeCertificate({
+							id: createdNode.id ?? undefined,
 							certificate: createdNode.node_certificate,
 							certificate_key: createdNode.node_certificate_key,
 							name: createdNode.name,
@@ -2793,6 +2795,7 @@ export const NodesPage: FC = () => {
 			/>
 			{newNodeCertificate && (
 				<NodeInstallBundleDialog
+					nodeId={newNodeCertificate.id}
 					name={newNodeCertificate.name}
 					certificate={newNodeCertificate.certificate}
 					certificateKey={newNodeCertificate.certificate_key}

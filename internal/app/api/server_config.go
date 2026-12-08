@@ -15,6 +15,7 @@ const defaultSponsorManifestURL = "https://raw.githubusercontent.com/rebeccapane
 
 type Config struct {
 	ControlTransport             nodecontroller.ControlConfig
+	NodeInstallArtifactDir       string
 	Database                     string
 	CertificateBase              string
 	CertbotBinary                string
@@ -70,6 +71,7 @@ func LoadConfig() (Config, error) {
 			CertificateFile: lookup("REBECCA_CONTROL_TLS_CERT"), KeyFile: lookup("REBECCA_CONTROL_TLS_KEY"),
 			TrustFile: lookup("REBECCA_CONTROL_TLS_CA"), StateKey: lookup("REBECCA_CONTROL_STATE_KEY"),
 		},
+		NodeInstallArtifactDir:       firstNonEmpty(lookup("REBECCA_NODE_INSTALL_ARTIFACT_DIR"), filepath.Join(firstNonEmpty(lookup("REBECCA_DATA_DIR"), "/var/lib/rebecca"), "node-install")),
 		Database:                     lookup("SQLALCHEMY_DATABASE_URL", "DATABASE_URL"),
 		CertificateBase:              lookup("REBECCA_CERT_BASE"),
 		CertbotBinary:                lookup("REBECCA_CERTBOT_BIN"),
