@@ -230,6 +230,7 @@ func (s *Server) registerUserRoutes(r chi.Router) {
 	r.HandleFunc("/users/usage", s.requireAdmin(s.handleUsersUsage))
 	r.HandleFunc("/users/onlines", s.requireAdmin(s.handleOnlineUsers))
 	r.HandleFunc("/users", s.requireAdmin(s.handleUsers))
+	r.HandleFunc("/users/by-id/*", s.requireAdmin(s.handleUserByIDPath))
 	r.HandleFunc("/user/*", s.requireAdmin(s.handleUserPath))
 	r.HandleFunc("/user", s.requireAdmin(s.handleUserRoot))
 }

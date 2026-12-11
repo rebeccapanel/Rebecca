@@ -8,10 +8,10 @@ import (
 )
 
 func init() {
-	goose.AddNamedMigrationContext("000072_node_control_transport.go", up000072NodeControlTransport, emptyDown)
+	goose.AddNamedMigrationContext("000074_node_control_transport.go", up000074NodeControlTransport, emptyDown)
 }
 
-func up000072NodeControlTransport(ctx context.Context, tx *sql.Tx) error {
+func up000074NodeControlTransport(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS node_control_transports (
 		node_id BIGINT NOT NULL PRIMARY KEY,
 		desired_direction VARCHAR(20) NOT NULL,

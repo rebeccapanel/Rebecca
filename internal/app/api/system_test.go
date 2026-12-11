@@ -137,8 +137,8 @@ func TestSystemStatsRouteIsGoNativeAndCompatible(t *testing.T) {
 	)
 	ownerID, sellerID := int64(1), int64(2)
 	server.setLiveUserSpeeds([]nodecontroller.UserTrafficSpeed{
-		{Username: "owner_active", AdminID: &ownerID, UploadSpeed: 10, DownloadSpeed: 20},
-		{Username: "seller_limited", AdminID: &sellerID, UploadSpeed: 30, DownloadSpeed: 40},
+		{UserID: 1, AdminID: &ownerID, UploadSpeed: 10, DownloadSpeed: 20},
+		{UserID: 2, AdminID: &sellerID, UploadSpeed: 30, DownloadSpeed: 40},
 	})
 
 	ownerToken := adminBearerToken(t, server, "owner", "pass123")

@@ -281,7 +281,7 @@ func (r Repository) ServiceFlows(ctx context.Context) (map[int64]string, error) 
 
 func (r Repository) RuntimeUserIdentity(ctx context.Context, userID int64) (runtimeUserIdentity, error) {
 	var row runtimeUserIdentity
-	err := r.db.QueryRowContext(ctx, `SELECT id, username FROM users WHERE id = ? LIMIT 1`, userID).Scan(&row.ID, &row.Username)
+	err := r.db.QueryRowContext(ctx, `SELECT id, COALESCE(runtime_username, username) FROM users WHERE id = ? LIMIT 1`, userID).Scan(&row.ID, &row.Username)
 	if err == sql.ErrNoRows {
 		return runtimeUserIdentity{}, fmt.Errorf("user not found")
 	}
@@ -345,7 +345,7 @@ func (r Repository) runtimeUsers(ctx context.Context, userID int64, protocols []
 	query := `
 SELECT
 	u.id,
-	u.username,
+	COALESCE(u.runtime_username, u.username),
 	COALESCE(u.credential_key, ''),
 	COALESCE(u.flow, ''),
 	u.service_id,

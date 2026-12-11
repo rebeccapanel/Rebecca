@@ -50,6 +50,10 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := s.usersListContext(r.Context())
 	defer cancel()
+	if err := s.resolveUserListNames(ctx, &req); err != nil {
+		writeUserReadError(w, err)
+		return
+	}
 	if hasAdvancedUserFilter(req.AdvancedFilters, "top_speed") {
 		req, err = s.applyTopSpeedUserFilter(ctx, principal, req)
 		if err != nil {
@@ -84,42 +88,77 @@ func (s *Server) handleOnlineUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := userapp.UsersListRequest{Admin: s.userAdminContext(principal, nil)}
-	if raw := strings.TrimSpace(r.URL.Query().Get("usernames")); raw != "" {
-		seen := make(map[string]struct{})
-		for _, value := range strings.Split(raw, ",") {
-			username := strings.TrimSpace(value)
-			if username == "" {
-				continue
-			}
-			if _, exists := seen[username]; exists {
-				continue
-			}
-			seen[username] = struct{}{}
-			req.Usernames = append(req.Usernames, username)
-			if len(req.Usernames) == 500 {
-				break
-			}
+	q := r.URL.Query()
+	seen := make(map[string]struct{})
+	for _, name := range cleanValues(q["usernames"]) {
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		req.Usernames = append(req.Usernames, name)
+		if len(req.Usernames) == 500 {
+			break
 		}
 	}
-	users, err := s.userService.OnlineUsernames(r.Context(), req)
+	var err error
+	req.UserIDs, err = userIDsFromQuery(q)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.resolveUserListNames(r.Context(), &req); err != nil {
+		writeUserReadError(w, err)
+		return
+	}
+	onlineUsers, err := s.userService.OnlineUsers(r.Context(), req)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	if !strings.EqualFold(r.URL.Query().Get("details"), "true") {
-		writeJSON(w, http.StatusOK, users)
+	details := strings.EqualFold(q.Get("details"), "true")
+	var speedsByID map[int64]liveUserSpeed
+	if details {
+		speedsByID = s.liveUserSpeedsFor(onlineUsers)
+		for id, speed := range speedsByID {
+			if !canViewUserTraffic(principal.Context.Admin, speed.ServiceID) {
+				delete(speedsByID, id)
+			}
+		}
+	}
+	if strings.EqualFold(q.Get("identity"), "id") {
+		ids := make([]int64, 0, len(onlineUsers))
+		for _, user := range onlineUsers {
+			ids = append(ids, user.ID)
+		}
+		if !details {
+			writeJSON(w, http.StatusOK, ids)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Users  []int64                 `json:"users"`
+			Speeds map[int64]liveUserSpeed `json:"speeds"`
+		}{Users: ids, Speeds: speedsByID})
 		return
 	}
-	speeds := s.liveUserSpeedsFor(users)
-	for username, speed := range speeds {
-		if !canViewUserTraffic(principal.Context.Admin, speed.ServiceID) {
-			delete(speeds, username)
+
+	usernames := make([]string, 0, len(onlineUsers))
+	for _, user := range onlineUsers {
+		usernames = append(usernames, user.Username)
+	}
+	if !details {
+		writeJSON(w, http.StatusOK, usernames)
+		return
+	}
+	speeds := make(map[string]liveUserSpeed, len(speedsByID))
+	for _, user := range onlineUsers {
+		if speed, ok := speedsByID[user.ID]; ok {
+			speeds[user.Username] = speed
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Users  []string                 `json:"users"`
 		Speeds map[string]liveUserSpeed `json:"speeds"`
-	}{Users: users, Speeds: speeds})
+	}{Users: usernames, Speeds: speeds})
 }
 
 func (s *Server) handleUserPath(w http.ResponseWriter, r *http.Request) {
@@ -128,13 +167,31 @@ func (s *Server) handleUserPath(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
+	s.handleUserTargetPath(w, r, userapp.UserTarget{Username: username}, suffix)
+}
+
+func (s *Server) handleUserByIDPath(w http.ResponseWriter, r *http.Request) {
+	identifier, suffix, ok := parseUserActionPath(r.URL.Path, "/api/users/by-id/")
+	if !ok {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	id, err := strconv.ParseInt(identifier, 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid user ID")
+		return
+	}
+	s.handleUserTargetPath(w, r, userapp.UserTarget{ID: id}, suffix)
+}
+
+func (s *Server) handleUserTargetPath(w http.ResponseWriter, r *http.Request, target userapp.UserTarget, suffix string) {
 	if suffix != "" {
 		if suffix == "usage" {
 			if r.Method != http.MethodGet {
 				writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 				return
 			}
-			s.handleUserUsage(w, r, username)
+			s.handleUserUsage(w, r, target)
 			return
 		}
 		if suffix == "ips" {
@@ -142,19 +199,25 @@ func (s *Server) handleUserPath(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 				return
 			}
-			s.handleUserIPs(w, r, username)
+			s.handleUserIPs(w, r, target)
 			return
 		}
-		s.handleUserMutationAction(w, r, username, suffix)
+		s.handleUserMutationAction(w, r, target, suffix)
 		return
 	}
 	switch r.Method {
 	case http.MethodGet:
-		s.handleUserGet(w, r, username)
+		s.handleUserGet(w, r, target)
 	case http.MethodPut:
-		s.handleUserUpdate(w, r, username)
+		s.handleUserUpdate(w, r, target)
+	case http.MethodPatch:
+		if target.ID <= 0 {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		s.handleUserUpdate(w, r, target)
 	case http.MethodDelete:
-		s.handleUserDelete(w, r, username)
+		s.handleUserDelete(w, r, target)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
@@ -194,10 +257,10 @@ func (s *Server) handleUserV2Path(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	s.handleUserUpdate(w, r, username)
+	s.handleUserUpdate(w, r, userapp.UserTarget{Username: username})
 }
 
-func (s *Server) handleUserGet(w http.ResponseWriter, r *http.Request, username string) {
+func (s *Server) handleUserGet(w http.ResponseWriter, r *http.Request, target userapp.UserTarget) {
 
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
@@ -208,9 +271,11 @@ func (s *Server) handleUserGet(w http.ResponseWriter, r *http.Request, username 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	result, err := s.userService.UserGet(ctx, userapp.UserGetRequest{
-		Username:      username,
-		RequestOrigin: requestOrigin(r),
-		Admin:         s.userAdminContext(principal, nil),
+		Username:              target.Username,
+		UserID:                target.ID,
+		ResolveLegacyUsername: target.ID == 0,
+		RequestOrigin:         requestOrigin(r),
+		Admin:                 s.userAdminContext(principal, nil),
 	})
 	if err != nil {
 		writeUserReadError(w, err)
@@ -224,7 +289,7 @@ func (s *Server) handleUserGet(w http.ResponseWriter, r *http.Request, username 
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request, username string) {
+func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request, target userapp.UserTarget) {
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "missing admin context")
@@ -234,9 +299,11 @@ func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request, usernam
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	result, err := s.userService.UserGet(ctx, userapp.UserGetRequest{
-		Username:      username,
-		RequestOrigin: requestOrigin(r),
-		Admin:         s.userAdminContext(principal, nil),
+		Username:              target.Username,
+		UserID:                target.ID,
+		ResolveLegacyUsername: target.ID == 0,
+		RequestOrigin:         requestOrigin(r),
+		Admin:                 s.userAdminContext(principal, nil),
 	})
 	if err != nil {
 		writeUserReadError(w, err)
@@ -266,7 +333,7 @@ func (s *Server) handleUserUsage(w http.ResponseWriter, r *http.Request, usernam
 	})
 }
 
-func (s *Server) handleUserIPs(w http.ResponseWriter, r *http.Request, username string) {
+func (s *Server) handleUserIPs(w http.ResponseWriter, r *http.Request, target userapp.UserTarget) {
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "missing admin context")
@@ -276,9 +343,11 @@ func (s *Server) handleUserIPs(w http.ResponseWriter, r *http.Request, username 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	result, err := s.userService.UserGet(ctx, userapp.UserGetRequest{
-		Username:      username,
-		RequestOrigin: requestOrigin(r),
-		Admin:         s.userAdminContext(principal, nil),
+		Username:              target.Username,
+		UserID:                target.ID,
+		ResolveLegacyUsername: target.ID == 0,
+		RequestOrigin:         requestOrigin(r),
+		Admin:                 s.userAdminContext(principal, nil),
 	})
 	if err != nil {
 		writeUserReadError(w, err)
@@ -363,7 +432,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	createdReport := userReportForTelegram(result, principal.Context.Admin.Username, principal.Context.Admin.Username, raw)
 	s.telegramReports.UserCreated(r.Context(), createdReport)
-	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserCreated, createdReport))
+	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserCreated, result.UserID, createdReport))
 	s.writeUserMutationDetail(w, r, principal, result, http.StatusCreated)
 }
 
@@ -375,7 +444,7 @@ func (s *Server) queueUserSpeedLimitSync(ctx context.Context) {
 	s.kickNodeOperationsSoon()
 }
 
-func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, username string) {
+func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, target userapp.UserTarget) {
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "missing admin context")
@@ -391,7 +460,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, userna
 		writeLabelError(w, err)
 		return
 	}
-	result, err := s.userService.UpdateUser(r.Context(), principal.Context.Admin, username, raw)
+	result, err := s.userService.UpdateUserTarget(r.Context(), principal.Context.Admin, target, raw)
 	if err != nil {
 		writeUserMutationError(w, err)
 		return
@@ -403,21 +472,23 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, userna
 	}
 	report := userReportForTelegram(result, principal.Context.Admin.Username, principal.Context.Admin.Username, raw)
 	s.telegramReports.UserUpdated(r.Context(), report)
-	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserUpdated, report))
+	updateEvent := webhookUserEvent(webhookapp.ActionUserUpdated, result.UserID, report)
+	updateEvent.PreviousUsername = result.PreviousUsername
+	s.enqueueWebhook(r.Context(), updateEvent)
 	if rawJSONHasField(raw, "status") && strings.TrimSpace(result.Status) != "" {
 		s.telegramReports.UserStatusChanged(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookUserStatusAction(result.Status), report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookUserStatusAction(result.Status), result.UserID, report))
 	}
 	s.writeUserMutationDetail(w, r, principal, result, http.StatusOK)
 }
 
-func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, username string) {
+func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, target userapp.UserTarget) {
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "missing admin context")
 		return
 	}
-	result, err := s.userService.DeleteUser(r.Context(), principal.Context.Admin, username)
+	result, err := s.userService.DeleteUserTarget(r.Context(), principal.Context.Admin, target)
 	if err != nil {
 		writeUserMutationError(w, err)
 		return
@@ -433,14 +504,14 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, userna
 		Status:   result.Status,
 	}
 	s.telegramReports.UserDeleted(r.Context(), deletedReport)
-	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserDeleted, deletedReport))
+	s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionUserDeleted, result.UserID, deletedReport))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username": result.Username,
 		"status":   result.Status,
 	})
 }
 
-func (s *Server) handleUserMutationAction(w http.ResponseWriter, r *http.Request, username string, suffix string) {
+func (s *Server) handleUserMutationAction(w http.ResponseWriter, r *http.Request, target userapp.UserTarget, suffix string) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -456,11 +527,11 @@ func (s *Server) handleUserMutationAction(w http.ResponseWriter, r *http.Request
 	)
 	switch suffix {
 	case "reset":
-		result, err = s.userService.ResetUser(r.Context(), principal.Context.Admin, username)
+		result, err = s.userService.ResetUserTarget(r.Context(), principal.Context.Admin, target)
 	case "revoke_sub":
-		result, err = s.userService.RevokeUserSubscription(r.Context(), principal.Context.Admin, username)
+		result, err = s.userService.RevokeUserSubscriptionTarget(r.Context(), principal.Context.Admin, target)
 	case "active-next":
-		result, err = s.userService.ActiveNextPlan(r.Context(), principal.Context.Admin, username)
+		result, err = s.userService.ActiveNextPlanTarget(r.Context(), principal.Context.Admin, target)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -479,14 +550,14 @@ func (s *Server) handleUserMutationAction(w http.ResponseWriter, r *http.Request
 	switch suffix {
 	case "reset":
 		s.telegramReports.UserUsageReset(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionDataUsageReset, report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionDataUsageReset, result.UserID, report))
 	case "revoke_sub":
 		_ = s.notificationService().ClearUserPushSubscriptions(r.Context(), result.UserID)
 		s.telegramReports.UserSubscriptionRevoked(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionSubscriptionRevoked, report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionSubscriptionRevoked, result.UserID, report))
 	case "active-next":
 		s.telegramReports.UserNextPlanApplied(r.Context(), report)
-		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionAutoRenewApplied, report))
+		s.enqueueWebhook(r.Context(), webhookUserEvent(webhookapp.ActionAutoRenewApplied, result.UserID, report))
 	}
 	s.writeUserMutationDetail(w, r, principal, result, http.StatusOK)
 }
@@ -581,7 +652,7 @@ func (s *Server) writeUserMutationDetail(w http.ResponseWriter, r *http.Request,
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	result, err := s.userService.UserGet(ctx, userapp.UserGetRequest{
-		Username:      mutation.Username,
+		UserID:        mutation.UserID,
 		RequestOrigin: requestOrigin(r),
 		Admin:         s.userAdminContext(principal, nil),
 	})
@@ -643,10 +714,16 @@ func (s *Server) usersListRequest(r *http.Request, principal adminPrincipal) (us
 		owners = nil
 	}
 
+	ids, err := userIDsFromQuery(q)
+	if err != nil {
+		return userapp.UsersListRequest{}, err
+	}
+
 	return userapp.UsersListRequest{
 		Offset:          offset,
 		Limit:           limit,
 		Usernames:       cleanValues(q["username"]),
+		UserIDs:         ids,
 		Search:          strings.TrimSpace(q.Get("search")),
 		MatchCase:       matchCase,
 		MatchWholeWord:  matchWholeWord,
@@ -662,6 +739,38 @@ func (s *Server) usersListRequest(r *http.Request, principal adminPrincipal) (us
 		RequestOrigin:   requestOrigin(r),
 		Admin:           adminCtx,
 	}, nil
+}
+
+func userIDsFromQuery(q url.Values) ([]int64, error) {
+	raw := cleanValues(q["user_id"])
+	if len(raw) > 500 {
+		return nil, fmt.Errorf("at most 500 user IDs can be queried")
+	}
+	ids := make([]int64, 0, len(raw))
+	for _, item := range raw {
+		id, err := strconv.ParseInt(item, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("invalid user ID")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (s *Server) resolveUserListNames(ctx context.Context, req *userapp.UsersListRequest) error {
+	if len(req.Usernames) == 0 {
+		return nil
+	}
+	if len(req.UserIDs) > 0 {
+		return userapp.MutationError{Status: http.StatusBadRequest, Detail: "provide either usernames or user_id"}
+	}
+	ids, err := s.userService.ResolveLegacyUserIDs(ctx, req.Usernames)
+	if err != nil {
+		return err
+	}
+	req.UserIDs = ids
+	req.Usernames = nil
+	return nil
 }
 
 func (s *Server) userAdminContext(principal adminPrincipal, serviceID *int64) userapp.AdminContext {
@@ -928,6 +1037,11 @@ func adminServiceLimit(admin adminapp.Admin, serviceID *int64) *adminapp.AdminSe
 }
 
 func writeUserReadError(w http.ResponseWriter, err error) {
+	var mutationErr userapp.MutationError
+	if errors.As(err, &mutationErr) {
+		writeError(w, mutationErr.Status, mutationErr.Detail)
+		return
+	}
 	detail := err.Error()
 	lowered := strings.ToLower(detail)
 	switch {

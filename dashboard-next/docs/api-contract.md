@@ -220,6 +220,14 @@ All params are optional and read from `r.URL.Query()` (`users.go:589-642`). Repe
 
 Evidence: `user/users_list.go:354-355,386-423,841-854`; column types `internal/app/migrations/000002_users_proxies_hosts_schema.go:32`; drivers `internal/platform/db/db.go:14,134-151`. The SQLite branch was verified empirically (same query against modernc.org/sqlite v1.54.0: `CASE` → `string`, subquery → `time.Time`). **Parse `online_at` defensively** (accept both formats); use `is_online` for logic and the timestamp only for display.
 
+### User identity and renaming
+
+Store the numeric `id` from the create response or users list. Use `GET /api/users/by-id/{id}` for details and `PATCH /api/users/by-id/{id}` with `{"username":"new_name"}` to rename an account. `PUT` also accepts partial updates by ID. Delete, usage, IPs, reset, subscription revocation, and next-plan activation use the same ID route with their existing methods and suffixes. Bulk operations accept `user_ids`. List and online filters accept `user_id`. Pass `identity=id` to the online endpoint for IDs and speeds keyed by ID.
+
+The old name remains available for a different account to claim. Before reassignment, legacy management routes can resolve it to the original account. Once different accounts have held that name, legacy management requests targeting it return **409**. Existing subscriptions still validate the key or signed token against the original account. If a username-only token falls within an ambiguous ownership interval, use the account's current subscription link. Accounts that share a custom key should use their signed subscription links. Revoked keys cannot be used as subscription links, including if the key is later assigned to another account. New signed subscription links survive username changes and can be reissued immediately after revocation.
+
+Webhook requests contain a JSON array of events. Each event has an `event_id` UUID that stays stable across delivery attempts. Newly queued user events include numeric `user_id`, which matches the management API account ID. On a rename, including a change in letter case, `user_updated` contains the new `username` and adds `previous_username`. Other updates omit `previous_username`. Previously queued events also receive an `event_id` on delivery and may lack `user_id`.
+
 ### 2.6 `GET /api/user/{username}` — user detail
 
 `users.go:199-223` → `user/user_get.go:12-135`, struct `user/dto.go:118-157`.
@@ -704,7 +712,7 @@ Sibling `GET /api/nodes/metrics` (`live_metrics.go:33-58,87-172`, sudo): frames 
 7. **Timestamp parsing:** `created_at`/`sub_updated_at`/`on_hold_timeout` are RFC3339Nano; **`online_at` is sometimes `"YYYY-MM-DD HH:MM:SS"`** (SQLite, when online) and sometimes RFC3339. Use a parser that accepts both; trust `is_online` for state.
 8. **Live stats:** prefer the `/api/system/metrics` websocket (default interval 3 s, `?interval=`) and merge its `stats` over the `GET /api/system` snapshot; its history arrays are `null`.
 9. **Traffic visibility is a server-side policy**, not a UI toggle: traffic fields silently become `0`, `usage_total`/`speeds` entries disappear, and traffic sorts/usage endpoints 403. Render "hidden" rather than "0 bytes" when `usage_total` is absent.
-10. **User detail has no `id`.** Keep the username as the route key; only list items and the mutation fallback expose `id`.
+10. **User detail and creation responses include `id`.** Store it for subsequent operations and renames.
 11. **Create requires a service**: `service_id` (or inbounds the server can map to one). Manual inbound selection and the singular `next_plan` are rejected — send `next_plans`.
 12. **Bulk actions**: send `days`/`gigabytes`/`target_service_id` as required per action; the response is `{detail, count}` (no per-user results), and `dry_run` is only valid for `delete_users`.
 13. **Optional header** `X-Rebecca-Action-Batch` (≤64 chars, `[A-Za-z0-9_-]`) is accepted and attached to the request context for recent-action batching; harmless if omitted (`middleware.go:39-58`).

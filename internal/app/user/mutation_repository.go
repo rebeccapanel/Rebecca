@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -21,6 +22,7 @@ const (
 type MutationResult struct {
 	UserID            int64
 	Username          string
+	PreviousUsername  string
 	Status            string
 	SpeedLimitChanged bool
 }
@@ -43,7 +45,7 @@ type existingUserRow struct {
 }
 
 func (r Repository) createUserMutation(ctx context.Context, admin adminapp.Admin, payload UserCreate, serviceID *int64) (MutationResult, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginUsernameMutation(ctx)
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -96,7 +98,7 @@ func (r Repository) createUserMutation(ctx context.Context, admin adminapp.Admin
 	if payload.Status != "" {
 		status = string(payload.Status)
 	}
-	if err := r.ensureUsernameAvailableTx(ctx, tx, payload.Username); err != nil {
+	if err := r.ensureUsernameAvailableTx(ctx, tx, payload.Username, 0); err != nil {
 		return MutationResult{}, err
 	}
 	credentialKey := ""
@@ -116,8 +118,8 @@ INSERT INTO users (
 	username, credential_key, subscription_token, flow, status, used_traffic, data_limit,
 	data_limit_reset_strategy, expire, admin_id, created_at, note, telegram_id,
 	contact_number, on_hold_expire_duration, on_hold_timeout, ip_limit, speed_limit_kbps,
-	auto_delete_in_days, last_status_change, service_id
-) VALUES (?, ?, '', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	auto_delete_in_days, last_status_change, service_id, username_claimed_at
+) VALUES (?, ?, '', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		payload.Username,
 		nullableStringValue(credentialKey),
 		nullableStringPtr(payload.Flow),
@@ -137,6 +139,7 @@ INSERT INTO users (
 		nilIfZero(payload.AutoDeleteInDays),
 		dbTime(now),
 		nullableInt64Ptr(serviceID),
+		now.UnixNano(),
 	)
 	if err != nil {
 		if isDuplicateUserInsertError(err) {
@@ -172,14 +175,14 @@ INSERT INTO users (
 	return MutationResult{UserID: userID, Username: payload.Username, Status: status, SpeedLimitChanged: int64OrZero(payload.SpeedLimitKbps) > 0}, nil
 }
 
-func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin, username string, payload UserModify, rawFields map[string]json.RawMessage) (MutationResult, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin, target UserTarget, payload UserModify, rawFields map[string]json.RawMessage) (MutationResult, error) {
+	tx, err := r.beginUsernameMutation(ctx)
 	if err != nil {
 		return MutationResult{}, err
 	}
 	defer rollbackQuiet(tx)
 
-	existing, err := r.existingUserTx(ctx, tx, username)
+	existing, err := r.existingUserTx(ctx, tx, target)
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -211,6 +214,7 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 		return MutationResult{}, permissionHTTPError(err)
 	}
 
+	renameOnly := target.ID > 0 && payload.Username != nil && len(rawFields) == 1
 	targetServiceID := existing.ServiceID
 	serviceFieldPresent := rawFieldPresent(rawFields, "service_id")
 	if serviceFieldPresent {
@@ -233,7 +237,7 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 			return MutationResult{}, clientError(403, "This admin must manage users inside an assigned service.")
 		}
 	}
-	if targetServiceID == nil || *targetServiceID <= 0 {
+	if (targetServiceID == nil || *targetServiceID <= 0) && !renameOnly {
 		return MutationResult{}, clientError(400, "service_id is required. Users must be assigned to a service.")
 	}
 
@@ -355,11 +359,16 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 		return MutationResult{}, err
 	}
 
-	credentialKey := existing.CredentialKey
 	if payload.CredentialKey != nil && strings.TrimSpace(*payload.CredentialKey) != "" {
-		credentialKey = *payload.CredentialKey
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET credential_key = ? WHERE id = ?`, credentialKey, existing.ID); err != nil {
-			return MutationResult{}, err
+		if subscriptionKeyFingerprint(*payload.CredentialKey) != subscriptionKeyFingerprint(existing.CredentialKey) {
+			if err := r.retireSubscriptionKeysTx(ctx, tx, existing.CredentialKey); err != nil {
+				return MutationResult{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `
+UPDATE users SET credential_key = ?, subscription_revision = subscription_revision + 1, sub_revoked_at = ? WHERE id = ?`,
+				*payload.CredentialKey, dbTime(time.Now()), existing.ID); err != nil {
+				return MutationResult{}, err
+			}
 		}
 		if err := r.deleteProxiesTx(ctx, tx, existing.ID); err != nil {
 			return MutationResult{}, err
@@ -387,25 +396,57 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 		}
 	}
 
+	newUsername := existing.Username
+	var previousUsername string
+	now := time.Now().UTC()
 	operationType := operationForStatusChange(existing.Status, UserStatus(newStatus))
+	if renameOnly {
+		operationType = ""
+	}
+	if target.ID > 0 && payload.Username != nil && *payload.Username != existing.Username {
+		newUsername = *payload.Username
+		previousUsername = existing.Username
+		if err := r.rememberUsernameTx(ctx, tx, existing, newUsername); err != nil {
+			return MutationResult{}, err
+		}
+		// VPN runtimes with username/password authentication need the new
+		// login. Xray retains its existing per-user runtime identity.
+		for _, serviceID := range []*int64{existing.ServiceID, targetServiceID} {
+			if serviceID == nil {
+				continue
+			}
+			inbounds := catalog.Services[*serviceID].AllowedInbounds
+			if len(inbounds["ssh"])+len(inbounds["openvpn"])+len(inbounds["l2tp"])+len(inbounds["pptp"])+len(inbounds["sstp"])+len(inbounds["anyconnect"])+len(inbounds["ikev2"]) > 0 {
+				operationType = NodeOperationSyncConfig
+				break
+			}
+		}
+	}
 	if operationType != "" {
-		if err := r.enqueueUserOperationForNodesTx(ctx, tx, operationType, existing.ID, time.Now().UTC(), existing.ServiceID, targetServiceID); err != nil {
+		if err := r.enqueueUserOperationForNodesTx(ctx, tx, operationType, existing.ID, now, existing.ServiceID, targetServiceID); err != nil {
 			return MutationResult{}, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return MutationResult{}, err
 	}
-	return MutationResult{UserID: existing.ID, Username: existing.Username, Status: newStatus, SpeedLimitChanged: rawFieldPresent(rawFields, "speed_limit_kbps") && int64OrZero(payload.SpeedLimitKbps) != existing.SpeedLimitKbps}, nil
+	return MutationResult{
+		UserID:           existing.ID,
+		Username:         newUsername,
+		PreviousUsername: previousUsername,
+		Status:           newStatus,
+		SpeedLimitChanged: rawFieldPresent(rawFields, "speed_limit_kbps") &&
+			int64OrZero(payload.SpeedLimitKbps) != existing.SpeedLimitKbps,
+	}, nil
 }
 
-func (r Repository) deleteUserMutation(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+func (r Repository) deleteUserMutation(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MutationResult{}, err
 	}
 	defer rollbackQuiet(tx)
-	existing, err := r.existingUserTx(ctx, tx, username)
+	existing, err := r.existingUserTx(ctx, tx, target)
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -437,13 +478,13 @@ func (r Repository) deleteUserMutation(ctx context.Context, admin adminapp.Admin
 	return MutationResult{UserID: existing.ID, Username: existing.Username, Status: string(UserStatusDeleted), SpeedLimitChanged: existing.SpeedLimitKbps > 0}, nil
 }
 
-func (r Repository) resetUserMutation(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+func (r Repository) resetUserMutation(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MutationResult{}, err
 	}
 	defer rollbackQuiet(tx)
-	existing, err := r.existingUserTx(ctx, tx, username)
+	existing, err := r.existingUserTx(ctx, tx, target)
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -488,13 +529,13 @@ func (r Repository) resetUserMutation(ctx context.Context, admin adminapp.Admin,
 	return MutationResult{UserID: existing.ID, Username: existing.Username, Status: newStatus}, nil
 }
 
-func (r Repository) revokeUserMutation(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+func (r Repository) revokeUserMutation(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MutationResult{}, err
 	}
 	defer rollbackQuiet(tx)
-	existing, err := r.existingUserTx(ctx, tx, username)
+	existing, err := r.existingUserTx(ctx, tx, target)
 	if err != nil {
 		return MutationResult{}, err
 	}
@@ -515,7 +556,16 @@ func (r Repository) revokeUserMutation(ctx context.Context, admin adminapp.Admin
 		return MutationResult{}, err
 	}
 	now := time.Now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET credential_key = ?, sub_revoked_at = ? WHERE id = ?`, key, dbTime(now), existing.ID); err != nil {
+	var legacyToken sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT subscription_token FROM users WHERE id = ?`, existing.ID).Scan(&legacyToken); err != nil {
+		return MutationResult{}, err
+	}
+	if err := r.retireSubscriptionKeysTx(ctx, tx, existing.CredentialKey, legacyToken.String); err != nil {
+		return MutationResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE users SET credential_key = ?, subscription_token = '', subscription_revision = subscription_revision + 1, sub_revoked_at = ? WHERE id = ?`,
+		key, dbTime(now), existing.ID); err != nil {
 		return MutationResult{}, err
 	}
 	if err := r.deleteProxiesTx(ctx, tx, existing.ID); err != nil {
@@ -532,13 +582,13 @@ func (r Repository) revokeUserMutation(ctx context.Context, admin adminapp.Admin
 	return MutationResult{UserID: existing.ID, Username: existing.Username, Status: string(existing.Status)}, nil
 }
 
-func (r Repository) activeNextMutation(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+func (r Repository) activeNextMutation(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MutationResult{}, err
 	}
 	defer rollbackQuiet(tx)
-	existing, err := r.existingUserTx(ctx, tx, username)
+	existing, err := r.existingUserTx(ctx, tx, target)
 	if err != nil {
 		return MutationResult{}, err
 	}

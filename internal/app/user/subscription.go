@@ -66,6 +66,7 @@ type SubscriptionHTTPResponse struct {
 type subscriptionTokenPayload struct {
 	UserID    int64
 	Username  string
+	Revision  *int64
 	CreatedAt time.Time
 }
 
@@ -416,65 +417,60 @@ func (s Service) ResolveSubscriptionUser(ctx context.Context, req SubscriptionRe
 
 func (s Service) resolveSubscriptionUser(ctx context.Context, req SubscriptionRenderRequest) (UserDetail, error) {
 	if req.Username != "" || req.Key != "" {
-		return s.repo.subscriptionUserByUsernameKey(ctx, req.Username, req.Key)
+		if strings.TrimSpace(req.Username) == "" {
+			return UserDetail{}, clientError(404, "Not Found")
+		}
+		return s.repo.subscriptionUserByKey(ctx, req.Username, req.Key)
+	}
+	secret, err := s.repo.subscriptionSecretKey(ctx)
+	if err != nil {
+		return UserDetail{}, err
 	}
 	for _, candidate := range candidateIdentifiers(req.Identifier) {
-		if user, err := s.resolveSubscriptionToken(ctx, candidate); err == nil {
-			return user, nil
+		if payload, ok := parseSubscriptionToken(candidate, secret); ok {
+			return s.subscriptionTokenUser(ctx, payload)
 		}
-		if isCredentialKey(candidate) {
-			if user, err := s.repo.subscriptionUserByKeyOnly(ctx, candidate); err == nil {
-				return user, nil
-			}
-		}
-		if user, err := s.repo.subscriptionUserBySubadress(ctx, candidate); err == nil {
+		if user, err := s.repo.subscriptionUserByKey(ctx, "", candidate); err == nil {
 			return user, nil
 		}
 	}
 	return UserDetail{}, clientError(404, "Not Found")
 }
 
-func (s Service) resolveSubscriptionToken(ctx context.Context, token string) (UserDetail, error) {
-	secret, err := s.repo.subscriptionSecretKey(ctx)
-	if err != nil {
-		return UserDetail{}, err
-	}
-	payload, ok := parseSubscriptionToken(token, secret)
-	if !ok {
-		return UserDetail{}, clientError(404, "Not Found")
-	}
-	username := payload.Username
-	if payload.UserID > 0 {
-		err := s.repo.db.QueryRowContext(ctx, "SELECT username FROM users WHERE id = ? AND status != 'deleted'", payload.UserID).Scan(&username)
-		if err == sql.ErrNoRows {
-			return UserDetail{}, clientError(404, "Not Found")
-		}
+func (s Service) subscriptionTokenUser(ctx context.Context, payload subscriptionTokenPayload) (UserDetail, error) {
+	var err error
+	id := payload.UserID
+	if id == 0 {
+		username, err := s.repo.legacyTokenUsername(ctx, payload.Username)
 		if err != nil {
 			return UserDetail{}, err
 		}
-	} else {
-		resolved, err := s.repo.legacyTokenUsername(ctx, payload.Username)
+		id, err = s.repo.subscriptionUserIDAt(ctx, username, payload.CreatedAt)
 		if err != nil {
 			return UserDetail{}, err
 		}
-		username = resolved
 	}
-	user, err := s.repo.subscriptionUserByUsername(ctx, username)
+	user, err := s.repo.subscriptionUserByID(ctx, id)
 	if err != nil {
 		return UserDetail{}, err
-	}
-	if payload.UserID > 0 && user.ID != payload.UserID {
-		return UserDetail{}, clientError(404, "Not Found")
 	}
 	created, ok := parseDBTime(user.CreatedAt)
 	if !ok || created.After(payload.CreatedAt) {
 		return UserDetail{}, clientError(404, "Not Found")
 	}
+	if payload.Revision != nil {
+		if *payload.Revision != user.subscriptionRevision {
+			return UserDetail{}, clientError(404, "Not Found")
+		}
+		return user, nil
+	}
+	// Legacy issuers used second precision and could round up. Reject links
+	// near a recorded revocation rather than extend their authority.
 	revoked, hasRevoked, err := s.repo.subscriptionRevokedAt(ctx, user.ID)
 	if err != nil {
 		return UserDetail{}, err
 	}
-	if hasRevoked && revoked.After(payload.CreatedAt) {
+	if hasRevoked && !payload.CreatedAt.After(revoked.Add(time.Second)) {
 		return UserDetail{}, clientError(404, "Not Found")
 	}
 	return user, nil
@@ -772,145 +768,47 @@ func (s Service) subscriptionTemplateContent(ctx context.Context, templateKey st
 	return templateContent.Content
 }
 
-func (r Repository) subscriptionUserByUsername(ctx context.Context, username string) (UserDetail, error) {
+func (r Repository) subscriptionUserByID(ctx context.Context, id int64) (UserDetail, error) {
 	return r.UserGet(ctx, UserGetRequest{
-		Username: strings.TrimSpace(username),
-		Admin:    AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
+		UserID: id,
+		Admin:  AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
 	})
 }
 
-func (r Repository) subscriptionUserByUsernameKey(ctx context.Context, username string, key string) (UserDetail, error) {
-	user, err := r.subscriptionUserByUsername(ctx, username)
-	if err != nil {
-		return UserDetail{}, clientError(404, "Not Found")
-	}
-	normalizedKey, keyOK := normalizeSubscriptionKey(key)
-	if keyOK && user.CredentialKey != "" {
-		stored, storedOK := normalizeSubscriptionKey(user.CredentialKey)
-		if storedOK && stored == normalizedKey {
-			return user, nil
-		}
-		return UserDetail{}, clientError(404, "Not Found")
-	}
-	if strings.TrimSpace(key) != "" && strings.EqualFold(strings.TrimSpace(user.Subadress), strings.TrimSpace(key)) {
-		return user, nil
-	}
-	return UserDetail{}, clientError(404, "Not Found")
-}
-
-func (r Repository) subscriptionUserByKeyOnly(ctx context.Context, key string) (UserDetail, error) {
-	normalized, ok := normalizeSubscriptionKey(key)
-	if !ok {
-		return UserDetail{}, clientError(400, "Invalid credential key")
-	}
-	var username string
-	err := r.db.QueryRowContext(
-		ctx,
-		`SELECT username FROM users WHERE credential_key = ? AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT 1`,
-		normalized,
-	).Scan(&username)
+func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
+	var exact string
+	err := r.db.QueryRowContext(ctx, `SELECT username FROM users WHERE username = ? AND status != 'deleted' LIMIT 1`, tokenUsername).Scan(&exact)
 	if err == nil {
-		return r.subscriptionUserByUsername(ctx, username)
+		return exact, nil
 	}
 	if err != sql.ErrNoRows {
-		return UserDetail{}, err
-	}
-	err = r.db.QueryRowContext(
-		ctx,
-		`SELECT username FROM users WHERE credential_key IS NOT NULL AND REPLACE(LOWER(credential_key), '-', '') = ? AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT 1`,
-		normalized,
-	).Scan(&username)
-	if err != nil {
-		return UserDetail{}, clientError(404, "Not Found")
-	}
-	return r.subscriptionUserByUsername(ctx, username)
-}
-
-func (r Repository) subscriptionUserBySubadress(ctx context.Context, subadress string) (UserDetail, error) {
-	subadress = strings.TrimSpace(subadress)
-	if subadress == "" {
-		return UserDetail{}, clientError(404, "Not Found")
-	}
-	rows, err := r.db.QueryContext(
-		ctx,
-		`SELECT username FROM users WHERE subscription_token = ? AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT 2`,
-		subadress,
-	)
-	if err != nil {
-		return UserDetail{}, err
-	}
-	usernames, err := scanSubscriptionUsernames(rows)
-	if err != nil {
-		return UserDetail{}, err
-	}
-	if len(usernames) != 1 {
-		rows, err = r.db.QueryContext(
-			ctx,
-			`SELECT username FROM users WHERE subscription_token != '' AND LOWER(subscription_token) = LOWER(?) AND status != 'deleted' ORDER BY created_at DESC, id DESC LIMIT 2`,
-			subadress,
-		)
-		if err != nil {
-			return UserDetail{}, err
-		}
-		usernames, err = scanSubscriptionUsernames(rows)
-		if err != nil {
-			return UserDetail{}, err
-		}
-		if len(usernames) != 1 {
-			return UserDetail{}, clientError(404, "Not Found")
-		}
-	}
-	return r.subscriptionUserByUsername(ctx, usernames[0])
-}
-
-func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT username FROM users WHERE username = ? AND status != 'deleted' LIMIT 10`, tokenUsername)
-	if err != nil {
 		return "", err
 	}
-	usernames, err := scanSubscriptionUsernames(rows)
-	if err != nil {
-		return "", err
+	var aliased string
+	err = r.db.QueryRowContext(ctx, `SELECT username FROM users WHERE subscription_token = ? AND status != 'deleted' ORDER BY id LIMIT 1`, tokenUsername).Scan(&aliased)
+	if err == nil {
+		return aliased, nil
 	}
-	for _, username := range usernames {
-		if username == tokenUsername {
-			return tokenUsername, nil
-		}
-	}
-	rows, err = r.db.QueryContext(ctx, `SELECT username, subscription_token FROM users WHERE subscription_token = ? AND status != 'deleted' ORDER BY id LIMIT 10`, tokenUsername)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var username, alias string
-		if err := rows.Scan(&username, &alias); err != nil {
-			return "", err
-		}
-		if alias == tokenUsername {
-			return username, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
+	if err != sql.ErrNoRows {
 		return "", err
 	}
 	return tokenUsername, nil
 }
 
-func scanSubscriptionUsernames(rows *sql.Rows) ([]string, error) {
+func scanSubscriptionUserIDs(rows *sql.Rows) ([]int64, error) {
 	defer rows.Close()
-	usernames := []string{}
+	ids := []int64{}
 	for rows.Next() {
-		var username string
-		if err := rows.Scan(&username); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		usernames = append(usernames, username)
+		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return usernames, nil
+	return ids, nil
 }
 
 func (r Repository) subscriptionRevokedAt(ctx context.Context, userID int64) (time.Time, bool, error) {
@@ -996,6 +894,15 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 		return subscriptionTokenPayload{}, false
 	}
 	parts := strings.Split(string(decoded), ",")
+	if signed && len(parts) == 4 && parts[0] == "v4" {
+		userID, idErr := strconv.ParseInt(parts[1], 10, 64)
+		issuedAt, timeErr := strconv.ParseInt(parts[2], 10, 64)
+		revision, revisionErr := strconv.ParseInt(parts[3], 10, 64)
+		if idErr != nil || userID <= 0 || timeErr != nil || issuedAt <= 0 || revisionErr != nil || revision < 0 {
+			return subscriptionTokenPayload{}, false
+		}
+		return subscriptionTokenPayload{UserID: userID, CreatedAt: time.Unix(issuedAt, 0).UTC(), Revision: &revision}, true
+	}
 	if signed && len(parts) == 3 && (parts[0] == "v3" || parts[0] == "v2") {
 		userID, idErr := strconv.ParseInt(parts[1], 10, 64)
 		issuedAt, timeErr := strconv.ParseInt(parts[2], 10, 64)

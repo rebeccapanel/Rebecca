@@ -27,29 +27,33 @@ const (
 )
 
 // Event is a single queued webhook notification destined for the configured
-// WEBHOOK_ADDRESS endpoints. Username/By/User/Extra are optional and only set
-// when the originating mutation has the data.
+// WEBHOOK_ADDRESS endpoints. UserID identifies an account across renames.
+// PreviousUsername is set on the update event that actually changed the name.
 type Event struct {
-	Action   Action         `json:"action"`
-	Username string         `json:"username,omitempty"`
-	By       string         `json:"by,omitempty"`
-	User     map[string]any `json:"user,omitempty"`
-	Admin    map[string]any `json:"admin,omitempty"`
-	Extra    map[string]any `json:"-"`
+	UserID           int64          `json:"user_id,omitempty"`
+	PreviousUsername string         `json:"previous_username,omitempty"`
+	Action           Action         `json:"action"`
+	Username         string         `json:"username,omitempty"`
+	By               string         `json:"by,omitempty"`
+	User             map[string]any `json:"user,omitempty"`
+	Admin            map[string]any `json:"admin,omitempty"`
+	Extra            map[string]any `json:"-"`
 }
 
 // storedEvent is the JSON body persisted in the outbox and POSTed to consumers.
-// It preserves the legacy payload shape: action, username, enqueued_at, send_at,
-// tries plus optional snapshots and extra fields.
+// EventID stays the same on every delivery attempt for one outbox event.
 type storedEvent struct {
-	Action     Action         `json:"action"`
-	Username   string         `json:"username,omitempty"`
-	By         string         `json:"by,omitempty"`
-	User       map[string]any `json:"user,omitempty"`
-	Admin      map[string]any `json:"admin,omitempty"`
-	EnqueuedAt float64        `json:"enqueued_at"`
-	SendAt     float64        `json:"send_at"`
-	Tries      int            `json:"tries"`
+	EventID          string         `json:"event_id"`
+	UserID           int64          `json:"user_id,omitempty"`
+	PreviousUsername string         `json:"previous_username,omitempty"`
+	Action           Action         `json:"action"`
+	Username         string         `json:"username,omitempty"`
+	By               string         `json:"by,omitempty"`
+	User             map[string]any `json:"user,omitempty"`
+	Admin            map[string]any `json:"admin,omitempty"`
+	EnqueuedAt       float64        `json:"enqueued_at"`
+	SendAt           float64        `json:"send_at"`
+	Tries            int            `json:"tries"`
 }
 
 // QueuedEvent is a row claimed from the outbox for delivery.

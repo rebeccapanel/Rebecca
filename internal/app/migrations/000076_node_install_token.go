@@ -8,7 +8,7 @@ import (
 )
 
 func init() {
-	goose.AddNamedMigrationContext("000074_node_install_token.go", func(ctx context.Context, tx *sql.Tx) error {
+	goose.AddNamedMigrationContext("000076_node_install_token.go", func(ctx context.Context, tx *sql.Tx) error {
 		for _, col := range []struct{ name, definition string }{
 			{"install_digest", "CHAR(64) NULL"},
 			{"install_expiry", "BIGINT NOT NULL DEFAULT 0"},

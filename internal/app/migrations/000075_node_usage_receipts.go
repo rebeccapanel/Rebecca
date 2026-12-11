@@ -8,10 +8,10 @@ import (
 )
 
 func init() {
-	goose.AddNamedMigrationContext("000073_node_usage_receipts.go", up000073NodeUsageReceipts, emptyDown)
+	goose.AddNamedMigrationContext("000075_node_usage_receipts.go", up000075NodeUsageReceipts, emptyDown)
 }
 
-func up000073NodeUsageReceipts(ctx context.Context, tx *sql.Tx) error {
+func up000075NodeUsageReceipts(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS node_usage_receipts (
 		node_id BIGINT NOT NULL,
 		kind VARCHAR(8) NOT NULL,

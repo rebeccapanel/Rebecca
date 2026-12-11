@@ -19,7 +19,7 @@ func TestNodeControlMigrationsUpgradeFromSchema71(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := Version(ctx, db, "sqlite")
-	if err != nil || version.GooseVersion < 73 {
+	if err != nil || version.GooseVersion < 75 {
 		t.Fatalf("expected the control transport migrations, got %#v: %v", version, err)
 	}
 	assertDBStringMigration(t, db, `SELECT content FROM mcp_memories WHERE id = 9`, "preserve me")

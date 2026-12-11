@@ -119,17 +119,21 @@ func (s Service) ConfigLinks(ctx context.Context, req ConfigLinksRequest) (Confi
 	return BuildConfigLinks(item, item.XrayInboundsByTag, inboundOrder, item.Hosts, masks, req.Reverse)
 }
 
+func (s Service) ResolveLegacyUserIDs(ctx context.Context, usernames []string) ([]int64, error) {
+	return legacyUserIDs(ctx, s.repo.db, usernames)
+}
+
 func (s Service) UsersList(ctx context.Context, req UsersListRequest) (UsersResponse, error) {
 	return s.repo.UsersList(ctx, req)
 }
 
-func (s Service) OnlineUsernames(ctx context.Context, req UsersListRequest) ([]string, error) {
-	return s.repo.OnlineUsernames(ctx, req)
+func (s Service) OnlineUsers(ctx context.Context, req UsersListRequest) ([]UserTarget, error) {
+	return s.repo.OnlineUsers(ctx, req)
 }
 
 func (s Service) UserGet(ctx context.Context, req UserGetRequest) (UserDetail, error) {
-	if strings.TrimSpace(req.Username) == "" {
-		return UserDetail{}, fmt.Errorf("username is required")
+	if req.UserID <= 0 && strings.TrimSpace(req.Username) == "" {
+		return UserDetail{}, fmt.Errorf("username or user ID is required")
 	}
 	return s.repo.UserGet(ctx, req)
 }
@@ -183,6 +187,10 @@ func (s Service) CreateUser(ctx context.Context, admin adminapp.Admin, raw []byt
 }
 
 func (s Service) UpdateUser(ctx context.Context, admin adminapp.Admin, username string, raw []byte) (MutationResult, error) {
+	return s.UpdateUserTarget(ctx, admin, UserTarget{Username: username}, raw)
+}
+
+func (s Service) UpdateUserTarget(ctx context.Context, admin adminapp.Admin, target UserTarget, raw []byte) (MutationResult, error) {
 	fields, err := decodeRawFields(raw)
 	if err != nil {
 		return MutationResult{}, clientError(400, "invalid request body")
@@ -194,6 +202,16 @@ func (s Service) UpdateUser(ctx context.Context, admin adminapp.Admin, username 
 	var payload UserModify
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return MutationResult{}, clientError(400, "invalid request body")
+	}
+	if target.ID > 0 && rawFieldPresent(fields, "username") {
+		if err := json.Unmarshal(fields["username"], &payload.Username); err != nil || payload.Username == nil {
+			return MutationResult{}, clientError(400, UsernameValidationMessage)
+		}
+		name := strings.TrimSpace(*payload.Username)
+		if err := validateUsername(name); err != nil {
+			return MutationResult{}, clientError(400, err.Error())
+		}
+		payload.Username = &name
 	}
 	// Ignore legacy per-user flow writes while accepting the field for old clients.
 	payload.Flow = nil
@@ -220,31 +238,47 @@ func (s Service) UpdateUser(ctx context.Context, admin adminapp.Admin, username 
 		return MutationResult{}, clientError(400, ManualInboundSelectionRemovedMessage)
 	}
 	return retryMutationResult(ctx, func() (MutationResult, error) {
-		return s.repo.updateUserMutation(ctx, admin, username, payload, fields)
+		return s.repo.updateUserMutation(ctx, admin, target, payload, fields)
 	})
 }
 
 func (s Service) DeleteUser(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+	return s.DeleteUserTarget(ctx, admin, UserTarget{Username: username})
+}
+
+func (s Service) DeleteUserTarget(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	return retryMutationResult(ctx, func() (MutationResult, error) {
-		return s.repo.deleteUserMutation(ctx, admin, username)
+		return s.repo.deleteUserMutation(ctx, admin, target)
 	})
 }
 
 func (s Service) ResetUser(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+	return s.ResetUserTarget(ctx, admin, UserTarget{Username: username})
+}
+
+func (s Service) ResetUserTarget(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	return retryMutationResult(ctx, func() (MutationResult, error) {
-		return s.repo.resetUserMutation(ctx, admin, username)
+		return s.repo.resetUserMutation(ctx, admin, target)
 	})
 }
 
 func (s Service) RevokeUserSubscription(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+	return s.RevokeUserSubscriptionTarget(ctx, admin, UserTarget{Username: username})
+}
+
+func (s Service) RevokeUserSubscriptionTarget(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	return retryMutationResult(ctx, func() (MutationResult, error) {
-		return s.repo.revokeUserMutation(ctx, admin, username)
+		return s.repo.revokeUserMutation(ctx, admin, target)
 	})
 }
 
 func (s Service) ActiveNextPlan(ctx context.Context, admin adminapp.Admin, username string) (MutationResult, error) {
+	return s.ActiveNextPlanTarget(ctx, admin, UserTarget{Username: username})
+}
+
+func (s Service) ActiveNextPlanTarget(ctx context.Context, admin adminapp.Admin, target UserTarget) (MutationResult, error) {
 	return retryMutationResult(ctx, func() (MutationResult, error) {
-		return s.repo.activeNextMutation(ctx, admin, username)
+		return s.repo.activeNextMutation(ctx, admin, target)
 	})
 }
 
@@ -303,7 +337,9 @@ func isTransientTransactionError(err error) bool {
 		strings.Contains(message, "deadlock found") ||
 		strings.Contains(message, "try restarting transaction") ||
 		strings.Contains(message, "error 1205") ||
-		strings.Contains(message, "lock wait timeout")
+		strings.Contains(message, "lock wait timeout") ||
+		strings.Contains(message, "database is locked") ||
+		strings.Contains(message, "sqlite_busy")
 }
 
 func sleepBeforeRetry(ctx context.Context, attempt int) bool {

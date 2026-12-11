@@ -62,7 +62,7 @@ export const UserQuickEditModal: FC = () => {
 
 		setLoading(true);
 		try {
-			await fetch(`/v2/users/${encodeURIComponent(user.username)}`, {
+			await fetch(`/users/by-id/${user.id}`, {
 				method: "PUT",
 				body,
 			});

@@ -121,6 +121,7 @@ type UserServiceCreate struct {
 
 type UserModify struct {
 	UserPayloadBase
+	Username  *string          `json:"-"`
 	Status    UserStatusModify `json:"status,omitempty"`
 	ServiceID *int64           `json:"service_id,omitempty"`
 }
@@ -136,6 +137,7 @@ type BulkUsersActionRequest struct {
 	ServiceID         *int64             `json:"service_id,omitempty"`
 	TargetServiceID   *int64             `json:"target_service_id,omitempty"`
 	ServiceIDIsNull   *bool              `json:"service_id_is_null,omitempty"`
+	UserIDs           []int64            `json:"user_ids,omitempty"`
 	Usernames         []string           `json:"usernames,omitempty"`
 	LastOnlineDays    *int64             `json:"last_online_days,omitempty"`
 	StatusAgeDays     *int64             `json:"status_age_days,omitempty"`

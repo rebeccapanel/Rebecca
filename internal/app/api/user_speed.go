@@ -27,14 +27,14 @@ type liveUserSpeedTotal struct {
 }
 
 func (s *Server) setLiveUserSpeeds(speeds []nodecontroller.UserTrafficSpeed) {
-	next := make(map[string]liveUserSpeed, len(speeds))
+	next := make(map[int64]liveUserSpeed, len(speeds))
 	totals := make(map[liveUserSpeedScope]liveUserSpeedTotal)
 	var global liveUserSpeedTotal
 	for _, speed := range speeds {
-		if speed.Username == "" {
+		if speed.UserID <= 0 {
 			continue
 		}
-		next[speed.Username] = liveUserSpeed{
+		next[speed.UserID] = liveUserSpeed{
 			UploadSpeed:   speed.UploadSpeed,
 			DownloadSpeed: speed.DownloadSpeed,
 			AdminID:       speed.AdminID,
@@ -61,23 +61,13 @@ func (s *Server) setLiveUserSpeeds(speeds []nodecontroller.UserTrafficSpeed) {
 	s.liveUserSpeedsMu.Unlock()
 }
 
-func (s *Server) liveUserSpeedsSnapshot() map[string]liveUserSpeed {
+func (s *Server) liveUserSpeedsFor(users []userapp.UserTarget) map[int64]liveUserSpeed {
 	s.liveUserSpeedsMu.RLock()
 	defer s.liveUserSpeedsMu.RUnlock()
-	result := make(map[string]liveUserSpeed, len(s.liveUserSpeeds))
-	for username, speed := range s.liveUserSpeeds {
-		result[username] = speed
-	}
-	return result
-}
-
-func (s *Server) liveUserSpeedsFor(usernames []string) map[string]liveUserSpeed {
-	s.liveUserSpeedsMu.RLock()
-	defer s.liveUserSpeedsMu.RUnlock()
-	result := make(map[string]liveUserSpeed, len(usernames))
-	for _, username := range usernames {
-		if speed, ok := s.liveUserSpeeds[username]; ok {
-			result[username] = speed
+	result := make(map[int64]liveUserSpeed, len(users))
+	for _, user := range users {
+		if speed, ok := s.liveUserSpeeds[user.ID]; ok {
+			result[user.ID] = speed
 		}
 	}
 	return result
@@ -153,29 +143,24 @@ func (s *Server) applyTopSpeedUserFilter(ctx context.Context, principal adminPri
 		}
 	}
 	req.AdvancedFilters = filtered
-	onlineUsers, err := s.userService.OnlineUsernames(ctx, req)
+	onlineUsers, err := s.userService.OnlineUsers(ctx, req)
 	if err != nil {
 		return req, err
 	}
-	online := make(map[string]struct{}, len(onlineUsers))
-	for _, username := range onlineUsers {
-		online[username] = struct{}{}
-	}
-	bestUsername := ""
+	speeds := s.liveUserSpeedsFor(onlineUsers)
+	var bestID int64
 	var bestSpeed uint64
-	for username, speed := range s.liveUserSpeedsSnapshot() {
-		if _, ok := online[username]; !ok || !canViewUserTraffic(principal.Context.Admin, speed.ServiceID) {
+	// Online users come in username order, preserving tie behavior.
+	for _, user := range onlineUsers {
+		speed, ok := speeds[user.ID]
+		if !ok || !canViewUserTraffic(principal.Context.Admin, speed.ServiceID) {
 			continue
 		}
-		total := speed.UploadSpeed + speed.DownloadSpeed
-		if total > bestSpeed || (total == bestSpeed && total > 0 && (bestUsername == "" || username < bestUsername)) {
-			bestUsername = username
+		if total := speed.UploadSpeed + speed.DownloadSpeed; total > bestSpeed {
+			bestID = user.ID
 			bestSpeed = total
 		}
 	}
-	if bestUsername == "" {
-		bestUsername = "__rebecca_no_top_speed_user__"
-	}
-	req.Usernames = []string{bestUsername}
+	req.UserIDs = []int64{bestID}
 	return req, nil
 }

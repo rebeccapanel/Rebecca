@@ -671,7 +671,7 @@
           "Users"
         ],
         "summary": "List users",
-        "description": "List users with search, filters, sorting, owner/service scope, optional links, and traffic visibility enforcement.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRoute details: Use repeated `username` or `filter` query parameters when needed. `links=true` asks the server to include subscription/config link fields, which costs extra DB/template work.",
+        "description": "List users with search, filters, sorting, owner/service scope, optional links, and traffic visibility enforcement.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRoute details: Use repeated `username` or `filter` query parameters when needed. `links=true` asks the server to include subscription/config link fields, which costs extra DB/template work.\n\nUse the repeatable `user_id` query parameter to filter by stable ID. A reassigned exact `username` filter returns 409.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Offset"
@@ -744,11 +744,26 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1
+              }
+            }
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "getUsers"
@@ -799,7 +814,7 @@
           "Users"
         ],
         "summary": "Get user",
-        "description": "Return a single user detail including subscription/config links and sanitized traffic values.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.",
+        "description": "Return a single user detail including subscription/config links and sanitized traffic values.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -811,6 +826,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "getUserUsername"
@@ -820,7 +838,7 @@
           "Users"
         ],
         "summary": "Update user",
-        "description": "Update user fields, service assignment, status, next plans, credential key, and node operation queue state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Only send fields you want to change. `next_plan` was removed; use `next_plans`. If a legacy `setservice-<id>` inbound is supplied, Rebecca converts it to service assignment; ordinary inbound selection is rejected.",
+        "description": "Update user fields, service assignment, status, next plans, credential key, and node operation queue state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Only send fields you want to change. `next_plan` was removed; use `next_plans`. If a legacy `setservice-<id>` inbound is supplied, Rebecca converts it to service assignment; ordinary inbound selection is rejected.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -832,6 +850,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "putUserUsername"
@@ -841,7 +862,7 @@
           "Users"
         ],
         "summary": "Delete user",
-        "description": "Soft-delete a user and enqueue remove_user for runtime nodes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Soft-delete a user and enqueue remove_user for runtime nodes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -850,9 +871,135 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "deleteUserUsername"
+      }
+    },
+    "/api/users/by-id/{id}": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Get user",
+        "description": "Return a single user detail including subscription/config links and sanitized traffic values.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nThe response contains the stable numeric user ID in `id`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "getUserById"
+      },
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Update user",
+        "description": "Update user fields, service assignment, status, next plans, credential key, and node operation queue state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Only send fields you want to change. `next_plan` was removed; use `next_plans`. If a legacy `setservice-<id>` inbound is supplied, Rebecca converts it to service assignment; ordinary inbound selection is rejected.\n\nSend `username` to change the name and free the previous one. Names are case-insensitively unique among non-deleted users.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/JSON"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "putUserById"
+      },
+      "delete": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Delete user",
+        "description": "Soft-delete a user and enqueue remove_user for runtime nodes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "deleteUserById"
+      },
+      "patch": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Partially update a user by ID",
+        "description": "Update user fields, service assignment, status, next plans, credential key, and node operation queue state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Only send fields you want to change. `next_plan` was removed; use `next_plans`. If a legacy `setservice-<id>` inbound is supplied, Rebecca converts it to service assignment; ordinary inbound selection is rejected.\n\nSend `username` to change the name and free the previous one. Names are case-insensitively unique among non-deleted users.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 32,
+                    "pattern": "^[A-Za-z0-9._@-]+$"
+                  }
+                },
+                "additionalProperties": true
+              },
+              "example": {
+                "username": "new_name"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "patchUserById"
       }
     },
     "/api/v2/users/{username}": {
@@ -861,7 +1008,7 @@
           "Users"
         ],
         "summary": "Update user",
-        "description": "Versioned alias for updating a user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Versioned update alias. Same validation and side effects as `PUT /api/user/{username}`.",
+        "description": "Versioned alias for updating a user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Versioned update alias. Same validation and side effects as `PUT /api/user/{username}`.\n\nReturns 409 if the name has been assigned to different accounts. Use `PUT /api/users/by-id/{id}` for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -873,6 +1020,9 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "putV2UsersUsername"
@@ -884,7 +1034,7 @@
           "Users"
         ],
         "summary": "User usage",
-        "description": "Return traffic usage points for one user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.",
+        "description": "Return traffic usage points for one user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -899,9 +1049,64 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "getUserUsernameUsage"
+      }
+    },
+    "/api/users/by-id/{id}/usage": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "User usage",
+        "description": "Return traffic usage points for one user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          },
+          {
+            "$ref": "#/components/parameters/Start"
+          },
+          {
+            "$ref": "#/components/parameters/End"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "getUserByIdUsage"
+      }
+    },
+    "/api/users/by-id/{id}/ips": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Get online IPs by user ID",
+        "description": "Return the online IPs for one user. Authenticate with an admin bearer token or API key. Existing user and traffic visibility permissions apply.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "getUserByIdIps"
       }
     },
     "/api/user/{username}/reset": {
@@ -910,7 +1115,7 @@
           "Users"
         ],
         "summary": "Reset user usage",
-        "description": "Reset a user's usage counters and enqueue runtime update if needed.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Reset a user's usage counters and enqueue runtime update if needed.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -919,9 +1124,35 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "postUserUsernameReset"
+      }
+    },
+    "/api/users/by-id/{id}/reset": {
+      "post": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Reset user usage",
+        "description": "Reset a user's usage counters and enqueue runtime update if needed.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "postUserByIdReset"
       }
     },
     "/api/user/{username}/revoke_sub": {
@@ -930,7 +1161,7 @@
           "Users"
         ],
         "summary": "Revoke subscription",
-        "description": "Rotate user subscription credential, clear legacy proxy credentials, and update runtime state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Rotates the subscription credential and clears legacy per-protocol proxy rows for that user, moving the account to the new credential-key model.",
+        "description": "Rotate user subscription credential, clear legacy proxy credentials, and update runtime state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Rotates the subscription credential and clears legacy per-protocol proxy rows for that user, moving the account to the new credential-key model.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -939,9 +1170,35 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "postUserUsernameRevokeSub"
+      }
+    },
+    "/api/users/by-id/{id}/revoke_sub": {
+      "post": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Revoke subscription",
+        "description": "Rotate user subscription credential, clear legacy proxy credentials, and update runtime state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Rotates the subscription credential and clears legacy per-protocol proxy rows for that user, moving the account to the new credential-key model.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "postUserByIdRevokeSub"
       }
     },
     "/api/user/{username}/active-next": {
@@ -950,7 +1207,7 @@
           "Users"
         ],
         "summary": "Activate next plan",
-        "description": "Apply the next queued plan to a user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Apply the next queued plan to a user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nFor a name held by more than one account over time, returns 409. Use the ID endpoint for that account.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Username"
@@ -959,9 +1216,35 @@
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "postUserUsernameActiveNext"
+      }
+    },
+    "/api/users/by-id/{id}/active-next": {
+      "post": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "Activate next plan",
+        "description": "Apply the next queued plan to a user.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "postUserByIdActiveNext"
       }
     },
     "/api/users/actions": {
@@ -970,13 +1253,16 @@
           "Users"
         ],
         "summary": "Bulk user action",
-        "description": "Run bulk actions such as expire adjustment, traffic adjustment, status cleanup, activation, disable, and service change.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Supported actions include expire adjustments, traffic adjustments, cleanup_status, activate_users, disable_users, and change_service. Service/admin scopes and per-service limits are enforced server-side.",
+        "description": "Run bulk actions such as expire adjustment, traffic adjustment, status cleanup, activation, disable, and service change.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an active authenticated admin. Standard admins are limited to users they own and services assigned to them; traffic fields may be zeroed when visibility is disabled.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Supported actions include expire adjustments, traffic adjustments, cleanup_status, activate_users, disable_users, and change_service. Service/admin scopes and per-service limits are enforced server-side.\n\nUse the `user_ids` array to target accounts by ID. Legacy `usernames` requests return 409 if a selected name has been assigned to different accounts.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JSON"
         },
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "operationId": "postUsersActions"
@@ -4905,6 +5191,17 @@
       }
     },
     "parameters": {
+      "UserID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "description": "Stable ID returned by user creation and list endpoints."
+      },
       "Username": {
         "name": "username",
         "in": "path",
