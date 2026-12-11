@@ -223,8 +223,6 @@ func (s *Server) nodeControlView(ctx context.Context) (nodeControlStatus, error)
 		}
 	case view.Problem != "":
 		view.Status = "configuration_error"
-	case view.PrimaryHost == "" && view.DetectedPrimaryHost == "":
-		view.Status = "not_configured"
 	}
 	return view, nil
 }

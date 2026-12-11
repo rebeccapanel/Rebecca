@@ -220,6 +220,28 @@ func TestManagedNodeControlAutomaticStartupAndOptOut(t *testing.T) {
 	}
 }
 
+func TestManagedNodeControlOptOutBeforeHostnameIsKnown(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{Database: "sqlite:///" + filepath.Join(dir, "master.db"), CertificateBase: dir,
+		ExternalAppsBase: dir}
+	s := newNodeControlTestServer(t, cfg)
+	view, err := s.nodeControlView(t.Context())
+	if err != nil || !view.Enabled || view.Problem != controlPrimaryRequired {
+		t.Fatalf("unresolved automatic listener: %+v, %v", view, err)
+	}
+
+	input := view.NodeControlInput
+	input.Enabled = false
+	if err := s.applyNodeControl(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	s = newNodeControlTestServer(t, cfg)
+	view, err = s.nodeControlView(t.Context())
+	if err != nil || view.Status != "disabled" || view.Problem != "" || view.Enabled || view.ListenerBound {
+		t.Fatalf("explicit opt-out without a hostname: %+v, %v", view, err)
+	}
+}
+
 func TestManagedNodeControlDetectsUnambiguousManagedTLS(t *testing.T) {
 	dir := t.TempDir()
 	s := newNodeControlTestServer(t, Config{Database: "sqlite:///" + filepath.Join(dir, "master.db"),
