@@ -452,6 +452,12 @@ func (s Service) resolveSubscriptionToken(ctx context.Context, token string) (Us
 		if err != nil {
 			return UserDetail{}, err
 		}
+	} else {
+		resolved, err := s.repo.legacyTokenUsername(ctx, payload.Username)
+		if err != nil {
+			return UserDetail{}, err
+		}
+		username = resolved
 	}
 	user, err := s.repo.subscriptionUserByUsername(ctx, username)
 	if err != nil {
@@ -855,6 +861,40 @@ func (r Repository) subscriptionUserBySubadress(ctx context.Context, subadress s
 		}
 	}
 	return r.subscriptionUserByUsername(ctx, usernames[0])
+}
+
+func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT username FROM users WHERE username = ? AND status != 'deleted' LIMIT 10`, tokenUsername)
+	if err != nil {
+		return "", err
+	}
+	usernames, err := scanSubscriptionUsernames(rows)
+	if err != nil {
+		return "", err
+	}
+	for _, username := range usernames {
+		if username == tokenUsername {
+			return tokenUsername, nil
+		}
+	}
+	rows, err = r.db.QueryContext(ctx, `SELECT username, subscription_token FROM users WHERE subscription_token = ? AND status != 'deleted' ORDER BY id LIMIT 10`, tokenUsername)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var username, alias string
+		if err := rows.Scan(&username, &alias); err != nil {
+			return "", err
+		}
+		if alias == tokenUsername {
+			return username, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return tokenUsername, nil
 }
 
 func scanSubscriptionUsernames(rows *sql.Rows) ([]string, error) {
