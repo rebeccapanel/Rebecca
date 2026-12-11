@@ -94,7 +94,7 @@ func (r *Resolver) reloadLocked() error {
 	configuredFallbackMissing := false
 
 	if r.fallbackCert != "" && r.fallbackKey != "" {
-		certificate, err := loadCertificate(r.fallbackCert, r.fallbackKey)
+		certificate, err := LoadCertificate(r.fallbackCert, r.fallbackKey)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("load configured TLS certificate: %w", err)
@@ -120,7 +120,7 @@ func (r *Resolver) reloadLocked() error {
 		if status == "revoked" || status == "revoking" || !metadataServesTLS(metadata) {
 			continue
 		}
-		certificate, err := loadCertificate(filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem"))
+		certificate, err := LoadCertificate(filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem"))
 		if err != nil {
 			continue
 		}
@@ -142,7 +142,8 @@ func (r *Resolver) reloadLocked() error {
 	return nil
 }
 
-func loadCertificate(certPath, keyPath string) (*tls.Certificate, error) {
+// LoadCertificate reads the pair used by the gateway and the node listener.
+func LoadCertificate(certPath, keyPath string) (*tls.Certificate, error) {
 	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
 		return nil, err

@@ -19,6 +19,8 @@ func (s *Server) handleNodeTransport(w http.ResponseWriter, r *http.Request, nod
 	switch r.Method {
 	case http.MethodGet:
 	case http.MethodPut:
+		s.nodeControlMu.RLock()
+		defer s.nodeControlMu.RUnlock()
 		var update nodecontroller.TransportUpdate
 		if err := decodeOptionalJSON(r, &update); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid control transport settings")

@@ -85,6 +85,11 @@ type Server struct {
 	pushClient           *http.Client
 	operators            *operatorResolver
 	recentActionsEnabled bool
+
+	nodeControlMu             sync.RWMutex
+	nodeControlRestorePending bool
+	nodeControlProblem        nodeControlProblem
+	nodeControlCertificate    *nodeControlCertificateInfo
 }
 
 func New(cfg Config) (*Server, error) {
@@ -100,6 +105,7 @@ func New(cfg Config) (*Server, error) {
 	if err := checkDatabaseIntegrity(migrationCtx, pool.DB); err != nil {
 		return nil, fmt.Errorf("database integrity check: %w", err)
 	}
+	cfg.NodeControlKeyFile = firstNonEmpty(cfg.NodeControlKeyFile, filepath.Join(firstNonEmpty(cfg.CertificateBase, "/var/lib/rebecca"), "node-control.key"))
 	cfg.NodeProxyKeyFile = firstNonEmpty(cfg.NodeProxyKeyFile, filepath.Join(firstNonEmpty(cfg.CertificateBase, "/var/lib/rebecca"), "node-proxy.key"))
 	proxyPasswords, err := nodeapp.LoadProxyPasswords(migrationCtx, pool.DB, cfg.NodeProxyKeyFile)
 	if err != nil {
@@ -178,9 +184,11 @@ func New(cfg Config) (*Server, error) {
 	}
 	server.nodeController, err = nodecontroller.ConfigureControlTransport(server.nodeController, cfg.ControlTransport)
 	if err != nil {
-		_ = pool.DB.Close()
-		return nil, err
+		server.nodeControlProblem = controlProblem(err)
+		logging.Warnf(logging.ComponentNode, "environment node-to-master configuration: %s", server.nodeControlProblem)
 	}
+	certificateManager.SetControlCertificateGuard(server.guardControlCertificate)
+	server.startupNodeControl(migrationCtx)
 	server.nodeCoordinator = nodecontroller.NewCoordinator(server.nodeController)
 	server.configRepo = xrayconfig.NewRepository(pool.DB, pool.Dialect, xrayconfig.Options{
 		MutationRecorder: server.recordXrayMutationTx,
@@ -226,6 +234,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 			logging.Infof(logging.ComponentNode, "startup operation queue replaced with full sync cleared=%d", cleared)
 		}
 		go s.nodeController.RunControlTransport(ctx)
+		go s.runNodeControlRefresh(ctx)
 		go s.runNodeCoordinator(ctx)
 		go s.externalApps.RepairTelegramBots(ctx)
 		go s.runNodeRecoveryWorker(ctx)
