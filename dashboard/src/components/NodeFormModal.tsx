@@ -166,6 +166,20 @@ const EditableNodeSchema = z
 		}
 	});
 type NodeFormValues = z.output<typeof EditableNodeSchema>;
+type ReverseProxyValues = NodeFormValues["reverseProxy"];
+
+function reverseProxyChanged(proxy: ReverseProxyValues, saved: ReverseProxyValues) {
+	return (
+		proxy.enabled !== saved.enabled ||
+		(proxy.enabled &&
+			(proxy.type !== saved.type ||
+				proxy.host.trim() !== saved.host ||
+				proxy.port !== saved.port ||
+				proxy.username !== saved.username ||
+				proxy.clearPassword ||
+				!!proxy.password))
+	);
+}
 
 interface NodeFormModalProps {
 	open: boolean;
@@ -270,6 +284,10 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		resolver: zodResolver(EditableNodeSchema) as Resolver<NodeFormValues>,
 		defaultValues: getDefaults(),
 	});
+	const savedReverseProxy = useMemo(
+		() => getDefaults(initialTransport).reverseProxy,
+		[getDefaults, initialTransport],
+	);
 
 	const buildMutationPayload = (data: NodeFormValues): NodeMutationPayload => {
 		const direct = data.direction === "master_to_node";
@@ -280,17 +298,8 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 			generation: initialTransport?.generation ?? 0,
 		};
 		const reverse = data.reverseProxy;
-		const savedProxy = getDefaults(initialTransport).reverseProxy;
 		const reverseChanged =
-			!direct &&
-			(reverse.enabled !== savedProxy.enabled ||
-				(reverse.enabled &&
-					(reverse.type !== savedProxy.type ||
-						reverse.host.trim() !== savedProxy.host ||
-						reverse.port !== savedProxy.port ||
-						reverse.username !== savedProxy.username ||
-						reverse.clearPassword ||
-						!!reverse.password)));
+			!direct && reverseProxyChanged(reverse, savedReverseProxy);
 		if (!direct && (isAddMode || reverseChanged)) {
 			update.reverse_proxy = reverse.enabled
 				? {
@@ -366,7 +375,16 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	});
 	const reverseAvailable = nodeSettings.data?.reverse_available;
 	const waitingForListener = !direct && reverseAvailable !== true;
-	const blockedDirection = waitingForListener && (isAddMode || initialTransport?.direction !== "node_to_master");
+	const [reverseProxy, reverseCertificate] = form.watch([
+		"reverseProxy",
+		"reverseCertificate",
+	]);
+	const blockedTransportUpdate =
+		waitingForListener &&
+		(isAddMode ||
+			initialTransport?.direction !== "node_to_master" ||
+			reverseProxyChanged(reverseProxy, savedReverseProxy) ||
+			!!reverseCertificate.trim());
 
 	const proxyPath = direct ? "directProxy" : "reverseProxy";
 	const proxyEnabled = form.watch(`${proxyPath}.enabled`);
@@ -533,7 +551,9 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 									</p>
 									{waitingForListener && (
 										nodeSettings.isPending ? (
-											<p className="text-xs text-muted-foreground" role="status">{t("nodeConnectivity.checking")}</p>
+											<output className="block text-xs text-muted-foreground">
+												{t("nodeConnectivity.checking")}
+											</output>
 										) : (
 											<Alert variant="destructive">
 												<TriangleAlert className="size-4" aria-hidden="true" />
@@ -947,7 +967,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 									isAddMode ? t("nodes.addNode") : t("nodes.editNode")
 								}
 								successLabel={t("userDialog.submitSuccess")}
-								disabled={isLoading || !ready || blockedDirection}
+							disabled={isLoading || !ready || blockedTransportUpdate}
 								type="submit"
 							/>
 						</div>
