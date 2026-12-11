@@ -730,19 +730,28 @@ func (s *Server) handleNodeServiceUpdate(w http.ResponseWriter, r *http.Request,
 		writeMaintenanceError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
-	defer cancel()
-	result, err := s.nodeController.UpdateService(ctx, nodecontroller.Request{
-		NodeID:  nodeID,
-		Channel: payload.Channel,
-		Version: version,
-	})
-	if err != nil {
+	if _, err := s.nodeName(r.Context(), nodeID); err != nil {
 		writeControllerError(w, err)
 		return
 	}
 	s.recordNodeRuntimeAction(r.Context(), nodeID, "node.service_update", "Updated node service")
-	writeJSON(w, http.StatusOK, flattenRuntimeResult(result))
+	go func() {
+		s.nodesBulkMu.Lock()
+		defer s.nodesBulkMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if _, err := s.nodeController.UpdateService(ctx, nodecontroller.Request{
+			NodeID:  nodeID,
+			Channel: payload.Channel,
+			Version: version,
+		}); err != nil {
+			logging.Warnf(logging.ComponentNode, "update service on node %d: %v", nodeID, err)
+		}
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status": "accepted",
+		"detail": "Node service update started.",
+	})
 }
 
 func (s *Server) handleNodeHostReboot(w http.ResponseWriter, r *http.Request, nodeID int64) {
