@@ -441,7 +441,11 @@ func (s Service) subscriptionTokenUser(ctx context.Context, payload subscription
 	var err error
 	id := payload.UserID
 	if id == 0 {
-		id, err = s.repo.subscriptionUserIDAt(ctx, payload.Username, payload.CreatedAt)
+		username, err := s.repo.legacyTokenUsername(ctx, payload.Username)
+		if err != nil {
+			return UserDetail{}, err
+		}
+		id, err = s.repo.subscriptionUserIDAt(ctx, username, payload.CreatedAt)
 		if err != nil {
 			return UserDetail{}, err
 		}
@@ -769,6 +773,26 @@ func (r Repository) subscriptionUserByID(ctx context.Context, id int64) (UserDet
 		UserID: id,
 		Admin:  AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
 	})
+}
+
+func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
+	var exact string
+	err := r.db.QueryRowContext(ctx, `SELECT username FROM users WHERE username = ? AND status != 'deleted' LIMIT 1`, tokenUsername).Scan(&exact)
+	if err == nil {
+		return exact, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", err
+	}
+	var aliased string
+	err = r.db.QueryRowContext(ctx, `SELECT username FROM users WHERE subscription_token = ? AND status != 'deleted' ORDER BY id LIMIT 1`, tokenUsername).Scan(&aliased)
+	if err == nil {
+		return aliased, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", err
+	}
+	return tokenUsername, nil
 }
 
 func scanSubscriptionUserIDs(rows *sql.Rows) ([]int64, error) {
