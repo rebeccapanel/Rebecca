@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ type Server struct {
 	adminAuth            adminapp.Authenticator
 	nodeController       nodecontroller.Controller
 	nodeMutations        nodeapp.Repository
+	nodeProxyPasswords   *nodeapp.ProxyPasswords
 	systemService        *systemapp.Service
 	maintenance          *systemapp.MaintenanceService
 	usageService         usage.Service
@@ -98,9 +100,15 @@ func New(cfg Config) (*Server, error) {
 	if err := checkDatabaseIntegrity(migrationCtx, pool.DB); err != nil {
 		return nil, fmt.Errorf("database integrity check: %w", err)
 	}
+	cfg.NodeProxyKeyFile = firstNonEmpty(cfg.NodeProxyKeyFile, filepath.Join(firstNonEmpty(cfg.CertificateBase, "/var/lib/rebecca"), "node-proxy.key"))
+	proxyPasswords, err := nodeapp.LoadProxyPasswords(migrationCtx, pool.DB, cfg.NodeProxyKeyFile)
+	if err != nil {
+		_ = pool.DB.Close()
+		return nil, fmt.Errorf("prepare forward-proxy credentials: %w", err)
+	}
 	adminRepo := adminapp.NewRepository(pool.DB, pool.Dialect)
-	nodeRepo := nodecontroller.NewRepository(pool.DB, pool.Dialect, cfg.CertificateBase)
-	nodeMutationRepo := nodeapp.NewRepository(pool.DB, pool.Dialect)
+	nodeRepo := nodecontroller.NewRepository(pool.DB, pool.Dialect, cfg.CertificateBase).WithProxyPasswords(proxyPasswords)
+	nodeMutationRepo := nodeapp.NewRepository(pool.DB, pool.Dialect).WithProxyPasswords(proxyPasswords)
 	usageRepo := usage.NewRepository(pool.DB, pool.Dialect)
 	userRepo := userapp.NewRepository(pool.DB, pool.Dialect)
 	warpRepo := warpapp.NewRepository(pool.DB, pool.Dialect)
@@ -130,25 +138,26 @@ func New(cfg Config) (*Server, error) {
 	}
 	outboundSubs := outboundsubapp.NewService(pool.DB, pool.Dialect)
 	server := &Server{
-		cfg:            cfg,
-		db:             pool.DB,
-		dialect:        pool.Dialect,
-		adminRepo:      adminRepo,
-		adminAuth:      adminapp.NewAuthenticator(adminRepo),
-		nodeController: nodecontroller.NewController(nodeRepo),
-		nodeMutations:  nodeMutationRepo,
-		systemService:  systemapp.NewService(pool.DB, pool.Dialect, systemapp.DefaultVersion),
-		maintenance:    systemapp.NewMaintenanceService(),
-		usageService:   usage.NewService(usageRepo),
-		userService:    userapp.NewServiceWithTemplates(userRepo, settingsRepo),
-		labels:         labels.NewStore(pool.DB, pool.Dialect),
-		warpService:    warpapp.NewService(warpRepo, warpapp.NewClient("")),
-		nordService:    nordvpnapp.NewService(nordRepo, nordvpnapp.NewClient("")),
-		outboundSubs:   outboundSubs,
-		operators:      newOperatorResolver(),
-		settingsRepo:   settingsRepo,
-		telegramRepo:   telegramRepo,
-		telegramSender: telegramSender,
+		cfg:                cfg,
+		nodeProxyPasswords: proxyPasswords,
+		db:                 pool.DB,
+		dialect:            pool.Dialect,
+		adminRepo:          adminRepo,
+		adminAuth:          adminapp.NewAuthenticator(adminRepo),
+		nodeController:     nodecontroller.NewController(nodeRepo),
+		nodeMutations:      nodeMutationRepo,
+		systemService:      systemapp.NewService(pool.DB, pool.Dialect, systemapp.DefaultVersion),
+		maintenance:        systemapp.NewMaintenanceService(),
+		usageService:       usage.NewService(usageRepo),
+		userService:        userapp.NewServiceWithTemplates(userRepo, settingsRepo),
+		labels:             labels.NewStore(pool.DB, pool.Dialect),
+		warpService:        warpapp.NewService(warpRepo, warpapp.NewClient("")),
+		nordService:        nordvpnapp.NewService(nordRepo, nordvpnapp.NewClient("")),
+		outboundSubs:       outboundSubs,
+		operators:          newOperatorResolver(),
+		settingsRepo:       settingsRepo,
+		telegramRepo:       telegramRepo,
+		telegramSender:     telegramSender,
 		telegramReports: telegramapp.NewReporter(
 			telegramRepo,
 			telegramSender,
@@ -166,6 +175,11 @@ func New(cfg Config) (*Server, error) {
 		}, certificateManager),
 		sponsors:             newSponsorManager(cfg.SponsorManifestURL, cfg.SponsorCacheDir, nil),
 		recentActionsEnabled: true,
+	}
+	server.nodeController, err = nodecontroller.ConfigureControlTransport(server.nodeController, cfg.ControlTransport)
+	if err != nil {
+		_ = pool.DB.Close()
+		return nil, err
 	}
 	server.nodeCoordinator = nodecontroller.NewCoordinator(server.nodeController)
 	server.configRepo = xrayconfig.NewRepository(pool.DB, pool.Dialect, xrayconfig.Options{
@@ -211,6 +225,7 @@ func (s *Server) StartBackground(ctx context.Context) {
 		} else if cleared > 0 {
 			logging.Infof(logging.ComponentNode, "startup operation queue replaced with full sync cleared=%d", cleared)
 		}
+		go s.nodeController.RunControlTransport(ctx)
 		go s.runNodeCoordinator(ctx)
 		go s.externalApps.RepairTelegramBots(ctx)
 		go s.runNodeRecoveryWorker(ctx)
@@ -422,6 +437,16 @@ func (s *Server) handleNodePath(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
+	case "transport":
+		s.handleNodeTransport(w, r, id)
+	case "transport/diagnostics":
+		s.handleNodeConnectionDiagnostics(w, r, id)
+	case "transport/install-token":
+		s.handleInstallIssue(w, r, id)
+	case "transport/bootstrap":
+		s.handleNodeTransportBootstrap(w, r, id)
+	case "transport/identity":
+		s.handleRevokeNodeTransportIdentity(w, r, id)
 	case "reconnect":
 		if r.Method != http.MethodPost {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")

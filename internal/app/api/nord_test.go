@@ -14,7 +14,8 @@ import (
 )
 
 func TestNordSettingsAndAPIRoutes(t *testing.T) {
-	server, db := testAdminServer(t)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	configureMockNord(t, server, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/countries":

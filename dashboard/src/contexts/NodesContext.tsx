@@ -1,3 +1,4 @@
+import type { NodeTransportUpdate } from "components/NodeControlTransport";
 import { useEffect } from "react";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { fetch, reportAPIError, useAPIRequestErrors } from "service/http";
@@ -135,7 +136,7 @@ export const NodeSchema = z
 			.optional()
 			.or(z.string().transform((v) => parseFloat(v))),
 		proxy_username: z.string().nullable().optional(),
-		proxy_password: z.string().nullable().optional(),
+		proxy_has_password: z.boolean().optional(),
 		certificate: z.string().optional(),
 		certificate_key: z.string().optional(),
 		certificate_token: z.string().optional(),
@@ -185,6 +186,11 @@ export const NodeSchema = z
 	});
 
 export type NodeType = z.infer<typeof NodeSchema>;
+export type NodeMutationPayload = Partial<NodeType> & {
+	control_port?: number;
+	proxy_password?: string;
+	transport?: NodeTransportUpdate;
+};
 type NodeServiceUpdateRequest = NodeType & {
 	channel?: string;
 	version?: string;
@@ -217,7 +223,7 @@ export const getNodeDefaultValues = (): NodeType => ({
 	proxy_host: null,
 	proxy_port: null,
 	proxy_username: null,
-	proxy_password: null,
+	proxy_has_password: false,
 	xray_config: null,
 	sing_config: null,
 	hysteria_config: null,
@@ -257,10 +263,10 @@ const liveNodeKeys: Array<keyof NodeType> = [
 
 export type NodeStore = {
 	nodes: NodeType[];
-	addNode: (node: NodeType) => Promise<NodeType>;
+	addNode: (node: NodeMutationPayload) => Promise<NodeType>;
 	fetchNodes: () => Promise<NodeType[]>;
 	fetchNodesUsage: (query: FilterUsageType) => Promise<any>;
-	updateNode: (node: NodeType) => Promise<NodeType>;
+	updateNode: (node: NodeMutationPayload) => Promise<NodeType>;
 	regenerateNodeCertificate: (node: NodeType) => Promise<NodeType>;
 	reconnectNode: (node: NodeType) => Promise<unknown>;
 	restartNodeService: (node: NodeType) => Promise<unknown>;

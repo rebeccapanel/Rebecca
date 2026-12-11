@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
+	"github.com/rebeccapanel/rebecca/internal/app/logging"
 )
 
 func TestCoreRuntimeRouteIsGoNative(t *testing.T) {
@@ -167,6 +169,21 @@ func TestTorProxySetupRejectsInvalidPort(t *testing.T) {
 func TestTorProxySetupReturnsBeforeNodeInstallation(t *testing.T) {
 	server, db := testAdminServer(t)
 	insertNodeConfig(t, db, 999, "default", nil)
+	t.Setenv("REBECCA_LOG_LEVEL", "warn")
+	started := time.Now()
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, diagnostic := range logging.RecentDiagnostics() {
+				if diagnostic.Time.After(started) && diagnostic.Component == logging.ComponentNode &&
+					strings.HasPrefix(diagnostic.Message, "Tor proxy setup completed=0 failed=1 ") {
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("background setup did not stop after the test node failed to connect")
+	})
 	payload := []byte(`{
 		"target_id": "node:999",
 		"port": 9050,

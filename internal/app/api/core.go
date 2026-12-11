@@ -137,7 +137,7 @@ func (s *Server) runtimeStatus(ctx context.Context) (bool, *string, error) {
 func (s *Server) nodeControllerNode(ctx context.Context, nodeID int64) (nodecontroller.NodeRow, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return nodecontroller.NewRepository(s.db, s.dialect).Node(ctx, nodeID)
+	return nodecontroller.NewRepository(s.db, s.dialect).WithProxyPasswords(s.nodeProxyPasswords).Node(ctx, nodeID)
 }
 
 func (s *Server) nodeControllerQueueSync(ctx context.Context, nodeID *int64, payload any) error {

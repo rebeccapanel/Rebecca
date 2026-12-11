@@ -25,12 +25,6 @@ func testUserReadServer(t *testing.T) (*Server, *sql.DB) {
 		`ALTER TABLE auth_secrets ADD COLUMN vmess_mask TEXT NULL`,
 		`ALTER TABLE auth_secrets ADD COLUMN vless_mask TEXT NULL`,
 		`ALTER TABLE users ADD COLUMN credential_key TEXT NULL`,
-		`ALTER TABLE hosts ADD COLUMN dns_primary TEXT`, `ALTER TABLE hosts ADD COLUMN dns_secondary TEXT`,
-		`ALTER TABLE hosts ADD COLUMN address_options TEXT`, `ALTER TABLE hosts ADD COLUMN address_selection_mode TEXT`, `ALTER TABLE hosts ADD COLUMN address_ttl_seconds INTEGER`,
-		`ALTER TABLE hosts ADD COLUMN sni_options TEXT`, `ALTER TABLE hosts ADD COLUMN sni_selection_mode TEXT`, `ALTER TABLE hosts ADD COLUMN sni_ttl_seconds INTEGER`,
-		`ALTER TABLE hosts ADD COLUMN host_options TEXT`, `ALTER TABLE hosts ADD COLUMN host_selection_mode TEXT`, `ALTER TABLE hosts ADD COLUMN host_ttl_seconds INTEGER`,
-		`ALTER TABLE hosts ADD COLUMN verify_peer_cert_by_name TEXT`, `ALTER TABLE hosts ADD COLUMN pinned_peer_cert_sha256 TEXT`,
-		`ALTER TABLE hosts ADD COLUMN host_encryption TEXT`, `ALTER TABLE hosts ADD COLUMN finalmask TEXT`, `ALTER TABLE hosts ADD COLUMN client_settings TEXT`,
 		`ALTER TABLE users ADD COLUMN runtime_username TEXT NULL`,
 		`ALTER TABLE users ADD COLUMN username_claimed_at BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN subscription_revision BIGINT NOT NULL DEFAULT 0`,
@@ -157,9 +151,15 @@ func TestOnlineUsersRouteUsesLiveSetAndAdminScope(t *testing.T) {
 	insertMasterAPIAdmin(t, db, 1, "owner", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
 	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
 	if _, err := db.Exec(`INSERT INTO users (id, username, admin_id, status) VALUES
-		(10, 'alice', 2, 'active'), (11, 'bob', 1, 'active'), (12, 'stale', 2, 'active');
-		INSERT INTO user_presence (user_id, online_at) VALUES
-		(10, CURRENT_TIMESTAMP), (11, CURRENT_TIMESTAMP), (12, datetime('now', '-10 minutes'))`); err != nil {
+		(10, 'alice', 2, 'active'),
+		(11, 'bob', 1, 'active'),
+		(12, 'stale', 2, 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_online_ips (node_id, user_id, protocol, ip, last_seen_at) VALUES
+		(0, 10, 'xray', '192.0.2.10', CURRENT_TIMESTAMP),
+		(0, 11, 'xray', '192.0.2.11', CURRENT_TIMESTAMP),
+		(0, 12, 'xray', '192.0.2.12', datetime('now', '-10 minutes'))`); err != nil {
 		t.Fatal(err)
 	}
 

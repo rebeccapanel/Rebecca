@@ -1686,7 +1686,7 @@
           "Nodes"
         ],
         "summary": "Create node",
-        "description": "Create a node using generated or pending certificate material and enqueue initial sync.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Create payload may include certificate material directly or a `certificate_token` returned by `/api/node/certificate/new`. The response includes `node_certificate` and one-time `node_certificate_key`; the dashboard combines them into a single node install bundle for the installer. `add_as_new_host` is removed and ignored by the Go flow.",
+        "description": "Create a node using generated or pending certificate material and enqueue initial sync.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.\n\nRoute details: Create payload may include certificate material directly or a `certificate_token` returned by `/api/node/certificate/new`. The optional `transport` object accepts the same direction and proxy fields as the transport endpoint, with generation 0 for creation. A node-to-master creation can omit the address and control port. The response includes `node_certificate` and one-time `node_certificate_key`; the dashboard combines them into a single node install bundle for the installer. `add_as_new_host` is removed and ignored by the Go flow.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JSON"
         },
@@ -1699,6 +1699,455 @@
           }
         },
         "operationId": "postNode"
+      }
+    },
+    "/api/node/{node_id}/transport": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Get node control transport",
+        "description": "Returns the requested and active management directions and their generations, connection and install availability, and the saved reverse proxy configuration. Use the requested generation when submitting another change. The proxy password is omitted.",
+        "operationId": "getNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Request a node control transport change",
+        "description": "Requests a management direction or reverse proxy change for this node. Send the current requested generation to detect concurrent edits. The panel verifies the proposed path before switching the active connection.",
+        "operationId": "putNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "direction",
+                  "generation"
+                ],
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "master_to_node",
+                      "node_to_master"
+                    ]
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Generation from the latest GET response."
+                  },
+                  "reverse_proxy": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "",
+                          "http",
+                          "socks5"
+                        ]
+                      },
+                      "host": {
+                        "type": "string"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "reverse_proxy_password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "Omit to keep the stored password. Send an empty value to clear it."
+                  },
+                  "node_certificate_pem": {
+                    "type": "string",
+                    "description": "Optional public reverse identity for offline enrollment."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "202": {
+            "description": "The requested transport is awaiting activation."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/diagnostics": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Diagnose the saved active node connection",
+        "description": "Requires sudo/full_access. Send an empty request body. The diagnostic uses the active saved route and a read-only management health RPC. A failed or unavailable node connection is reported in the diagnostic result.",
+        "operationId": "diagnoseNodeControlTransport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection diagnostic completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["active_direction", "active_generation", "status", "stage", "code", "duration_ms"],
+                  "properties": {
+                    "active_direction": {"type": "string", "enum": ["master_to_node", "node_to_master"]},
+                    "active_generation": {"type": "integer", "minimum": 0},
+                    "status": {"type": "string", "enum": ["ok", "failed", "waiting", "skipped"]},
+                    "stage": {"type": "string", "enum": ["configuration", "proxy", "tls", "transport", "handshake", "reverse_session", "health"]},
+                    "code": {"type": "string", "description": "A stable outcome code. Examples include ok, proxy_authentication, waiting_for_node, and health_timeout."},
+                    "duration_ms": {"type": "integer", "minimum": 0},
+                    "runtime_running": {"type": "boolean", "description": "Present when the node reported runtime state."}
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/install-token": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Create a 15-minute installation command for a new node",
+        "description": "A node administrator can issue a ticket for the current saved generation of an unused node. Issuing another ticket immediately supersedes the earlier one. Deliver it privately to the intended node.",
+        "operationId": "issueNodeInstallTicket",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replaces any unconsumed ticket for this node.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "expires": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Unix seconds"
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expires"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "generation": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "generation"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/node-install/{node_id}/prepare": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Read ports and the private bootstrap for this ticket",
+        "description": "The installer authenticates with its node-specific bearer ticket and reads the ports and transport profile. Keep the profile in a private file because it may contain a reverse proxy password.",
+        "operationId": "prepareNodeInstall",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Install configuration may include the saved reverse proxy password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "port": {
+                      "type": "integer"
+                    },
+                    "api_port": {
+                      "type": "integer"
+                    },
+                    "profile": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "port",
+                    "api_port",
+                    "profile"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "nodeInstallTicket": []
+          }
+        ]
+      }
+    },
+    "/api/node-install/{node_id}/binary/{arch}": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Download the panel-provided Linux agent",
+        "description": "Streams the artifact selected by the panel administrator for the requested Linux architecture. The installer uses the same scoped authorization header as preparation and checks for a successful response before installation.",
+        "operationId": "downloadNodeInstallAgent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          },
+          {
+            "in": "path",
+            "name": "arch",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "amd64",
+                "arm64",
+                "386",
+                "armv5",
+                "armv6",
+                "armv7",
+                "s390x"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compatible Rebecca-node executable.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "nodeInstallTicket": []
+          }
+        ]
+      }
+    },
+    "/api/node-install/{node_id}/finish": {
+      "post": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Consume a ticket and register the node identity atomically",
+        "description": "The installer submits its dedicated service TLS pair and prepared ports over HTTPS. A node-to-master installation also submits its public reverse certificate. The server verifies the saved generation and consumes the ticket in the same transaction that registers the identities.",
+        "operationId": "finishNodeInstall",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Enrollment accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "nodeInstallTicket": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reverse": {
+                    "type": "string"
+                  },
+                  "certificate": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "port": {
+                    "type": "integer"
+                  },
+                  "api_port": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "certificate",
+                  "key",
+                  "port",
+                  "api_port"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/bootstrap": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Download reverse control bootstrap",
+        "description": "Downloads the bootstrap configuration for a node that must enroll through a reverse connection. Install it on the node before starting the agent. Treat the download as a secret because it can contain a proxy credential.",
+        "operationId": "downloadNodeControlBootstrap",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON bootstrap file."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/node/{node_id}/transport/identity": {
+      "delete": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Revoke the reverse control identity",
+        "description": "Revokes the saved reverse identity and closes its active reverse sessions. Register a replacement identity before using reverse management for this node again.",
+        "operationId": "revokeNodeControlIdentity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Identity revoked."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/api/node/{node_id}": {
@@ -1725,7 +2174,7 @@
           "Nodes"
         ],
         "summary": "Update node",
-        "description": "Update editable node settings and enqueue sync when runtime state changes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Update editable node settings and enqueue sync when runtime state changes.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires sudo/full_access. Node calls use Go node controller and gRPC/mTLS where runtime communication is needed.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route. The optional `transport` object saves direction and reverse proxy changes atomically with the node. Send the current transport generation.",
         "parameters": [
           {
             "$ref": "#/components/parameters/NodeID"
@@ -3481,7 +3930,7 @@
           "Settings"
         ],
         "summary": "Update a subscription placeholder policy",
-        "description": "Set separate expired, traffic-limited, and disabled subscription messages for one admin and service assignment.",
+        "description": "Sets the subscription messages returned for expired, traffic-limited, and disabled users associated with a specific administrator and service assignment.",
         "requestBody": {
           "$ref": "#/components/requestBodies/JSON"
         },
@@ -3666,7 +4115,7 @@
           "Settings"
         ],
         "summary": "Delete subscription certificate",
-        "description": "Remove one managed certificate and its metadata. Requires sudo/full_access.",
+        "description": "Removes the managed subscription TLS certificate and its stored metadata for the domain in the path. This operation requires a sudo or full-access administrator.",
         "parameters": [
           {
             "name": "domain",
@@ -3694,7 +4143,7 @@
           "Settings"
         ],
         "summary": "Revoke subscription certificate",
-        "description": "Revoke an ACME certificate at its issuing CA and stop serving it through SNI. Requires sudo/full_access.",
+        "description": "Revokes the managed subscription TLS certificate for the specified domain at its issuing ACME CA and stops serving it through SNI. This operation requires a sudo or full-access administrator.",
         "parameters": [
           {
             "name": "domain",
@@ -4723,6 +5172,11 @@
   },
   "components": {
     "securitySchemes": {
+      "nodeInstallTicket": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Short-lived node-scoped installation credential issued by a node administrator."
+      },
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",

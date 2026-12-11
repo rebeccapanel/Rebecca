@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	nodeapp "github.com/rebeccapanel/rebecca/internal/app/node"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
 )
@@ -20,23 +21,26 @@ type Repository struct {
 	db              *sql.DB
 	dialect         string
 	certificateBase string
+	proxyPasswords  *nodeapp.ProxyPasswords
 }
 
 type NodeRow struct {
-	ID               int64
-	Name             string
-	Address          string
-	Port             int
-	APIPort          int
-	Status           string
-	XrayVersion      string
-	Message          string
-	Certificate      string
-	CertificateKey   string
-	XrayConfigMode   string
-	XrayConfig       json.RawMessage
-	UsageCoefficient float64
-	Proxy            NodeProxy
+	ID                  int64
+	Name                string
+	Address             string
+	Port                int
+	APIPort             int
+	Status              string
+	XrayVersion         string
+	Message             string
+	Certificate         string
+	CertificateKey      string
+	XrayConfigMode      string
+	XrayConfig          json.RawMessage
+	UsageCoefficient    float64
+	Proxy               NodeProxy
+	ProxyConfigured     bool
+	TransportGeneration uint64
 }
 
 type TLSRow struct {
@@ -77,6 +81,11 @@ func NewRepository(db *sql.DB, dialect string, certificateBase ...string) Reposi
 	return Repository{db: db, dialect: dialect, certificateBase: base}
 }
 
+func (r Repository) WithProxyPasswords(passwords *nodeapp.ProxyPasswords) Repository {
+	r.proxyPasswords = passwords
+	return r
+}
+
 func (r Repository) Node(ctx context.Context, nodeID int64) (NodeRow, error) {
 	var row NodeRow
 	var xrayVersion, message, cert, key, mode sql.NullString
@@ -103,7 +112,7 @@ func (r Repository) Node(ctx context.Context, nodeID int64) (NodeRow, error) {
 	proxy_host,
 	proxy_port,
 	proxy_username,
-	proxy_password
+	`+r.proxyPasswords.Column()+`
 FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> 'deleted' LIMIT 1`, nodeID).Scan(
 		&row.ID,
 		&row.Name,
@@ -136,8 +145,13 @@ FROM nodes WHERE id = ? AND LOWER(COALESCE(status, '')) <> 'deleted' LIMIT 1`, n
 	row.Certificate = cert.String
 	row.CertificateKey = key.String
 	row.XrayConfigMode = mode.String
+	row.ProxyConfigured = proxyEnabled
 	if proxyEnabled {
-		row.Proxy = NodeProxy{Type: strings.ToLower(strings.TrimSpace(proxyType.String)), Host: strings.TrimSpace(proxyHost.String), Port: int(proxyPort.Int64), Username: proxyUser.String, Password: proxyPass.String}
+		password, err := r.proxyPasswords.Open(nodeID, proxyPass.String)
+		if err != nil {
+			return NodeRow{}, err
+		}
+		row.Proxy = NodeProxy{Type: strings.ToLower(strings.TrimSpace(proxyType.String)), Host: strings.TrimSpace(proxyHost.String), Port: int(proxyPort.Int64), Username: proxyUser.String, Password: password}
 	}
 	if rawConfig.Valid && strings.TrimSpace(rawConfig.String) != "" {
 		row.XrayConfig = json.RawMessage(rawConfig.String)
@@ -1413,7 +1427,7 @@ func (r Repository) QueueSyncConfig(ctx context.Context, nodeID *int64, payload 
 			return err
 		}
 	}
-	return r.enqueueSyncConfig(ctx, nodeID, payloadJSON, now)
+	return r.enqueueSyncConfig(ctx, r.db, nodeID, payloadJSON, now)
 }
 
 func (r Repository) QueueLaggingNodeSyncs(ctx context.Context) error {
@@ -1454,14 +1468,14 @@ ORDER BY n.id`)
 	return nil
 }
 
-func (r Repository) enqueueSyncConfig(ctx context.Context, nodeID *int64, payloadJSON []byte, now time.Time) error {
+func (r Repository) enqueueSyncConfig(ctx context.Context, db controlStore, nodeID *int64, payloadJSON []byte, now time.Time) error {
 	idempotencySource := fmt.Sprintf("sync_config:%s:%d", string(payloadJSON), now.UnixNano())
 	if nodeID != nil {
 		idempotencySource = fmt.Sprintf("sync_config:%d:%s:%d", *nodeID, string(payloadJSON), now.UnixNano())
 	}
 	sum := sha256.Sum256([]byte(idempotencySource))
 	key := hex.EncodeToString(sum[:])
-	_, err := r.db.ExecContext(
+	_, err := db.ExecContext(
 		ctx,
 		`INSERT INTO node_operations (operation_type, node_id, user_id, payload, status, attempts, idempotency_key, created_at, updated_at)
 VALUES ('sync_config', ?, NULL, ?, 'pending', 0, ?, ?, ?)`,

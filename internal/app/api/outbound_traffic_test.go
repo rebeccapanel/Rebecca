@@ -13,8 +13,8 @@ import (
 )
 
 func TestHandleOutboundsTrafficSyncsMasterAndNodeTargets(t *testing.T) {
-	server, db := testAdminServer(t)
-	prepareOutboundTrafficSchema(t, db)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	masterOutbound := map[string]any{"tag": "direct", "protocol": "freedom"}
 	customOutbound := map[string]any{
 		"tag":      "proxy",
@@ -37,8 +37,8 @@ func TestHandleOutboundsTrafficSyncsMasterAndNodeTargets(t *testing.T) {
 }
 
 func TestHandleOutboundsTrafficMigratesLegacyTagTraffic(t *testing.T) {
-	server, db := testAdminServer(t)
-	prepareOutboundTrafficSchema(t, db)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	outbound := map[string]any{"tag": "direct", "protocol": "freedom"}
 	insertMasterConfig(t, db, map[string]any{"outbounds": []any{outbound}})
 	insertNodeConfig(t, db, 7, "default", nil)
@@ -68,8 +68,8 @@ func TestHandleOutboundsTrafficMigratesLegacyTagTraffic(t *testing.T) {
 }
 
 func TestHandleOutboundsTrafficMergesHashAndLegacyRows(t *testing.T) {
-	server, db := testAdminServer(t)
-	prepareOutboundTrafficSchema(t, db)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	outbound := map[string]any{"tag": "direct", "protocol": "freedom"}
 	outboundID := outboundConfigID(outbound)
 	insertMasterConfig(t, db, map[string]any{"outbounds": []any{outbound}})
@@ -98,8 +98,8 @@ func TestHandleOutboundsTrafficMergesHashAndLegacyRows(t *testing.T) {
 }
 
 func TestResetOutboundsTrafficModes(t *testing.T) {
-	server, db := testAdminServer(t)
-	prepareOutboundTrafficSchema(t, db)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	insertMasterConfig(t, db, map[string]any{"outbounds": []any{
 		map[string]any{"tag": "direct", "protocol": "freedom"},
 		map[string]any{"tag": "blocked", "protocol": "blackhole"},
@@ -120,22 +120,6 @@ func TestResetOutboundsTrafficModes(t *testing.T) {
 
 	postResetOutboundsTraffic(t, server, map[string]any{"outbound_id": "-all-", "target_id": "master"})
 	assertDBCount(t, db, `SELECT COUNT(*) FROM outbound_traffic WHERE target_id = 'master' AND uplink = 0 AND downlink = 0`, 2)
-}
-
-func prepareOutboundTrafficSchema(t *testing.T, db *sql.DB) {
-	t.Helper()
-	for _, statement := range []string{
-		`ALTER TABLE outbound_traffic ADD COLUMN tag TEXT NULL`,
-		`ALTER TABLE outbound_traffic ADD COLUMN protocol TEXT NULL`,
-		`ALTER TABLE outbound_traffic ADD COLUMN address TEXT NULL`,
-		`ALTER TABLE outbound_traffic ADD COLUMN port INTEGER NULL`,
-		`ALTER TABLE outbound_traffic ADD COLUMN created_at DATETIME NULL`,
-		`ALTER TABLE outbound_traffic ADD COLUMN updated_at DATETIME NULL`,
-	} {
-		if _, err := db.Exec(statement); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
-			t.Fatalf("exec %q: %v", statement, err)
-		}
-	}
 }
 
 func insertMasterConfig(t *testing.T, db *sql.DB, payload map[string]any) {
@@ -159,7 +143,7 @@ func insertNodeConfig(t *testing.T, db *sql.DB, nodeID int64, mode string, paylo
 		}
 		raw = string(encoded)
 	}
-	_, err := db.Exec(`INSERT INTO nodes (id, name, xray_config_mode, xray_config) VALUES (?, ?, ?, ?)`, nodeID, "node-"+strconv.FormatInt(nodeID, 10), mode, raw)
+	_, err := db.Exec(`INSERT INTO nodes (id, name, address, port, api_port, xray_config_mode, xray_config) VALUES (?, ?, '127.0.0.1', 62050, 62051, ?, ?)`, nodeID, "node-"+strconv.FormatInt(nodeID, 10), mode, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
