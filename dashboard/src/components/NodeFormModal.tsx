@@ -5,6 +5,7 @@ import {
 	type NodeTransportSettings,
 	type NodeTransportUpdate,
 } from "./NodeControlTransport";
+import { NodeConnectivityDialog, nodeCreationSettingsKey } from "./NodeConnectivityDialog";
 import { NodeInstallCommand } from "./NodeInstallCommand";
 import { useQuery } from "@tanstack/react-query";
 import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
@@ -177,6 +178,7 @@ interface NodeFormModalProps {
 	) => void;
 	loading: boolean;
 	isAddMode?: boolean;
+	canConfigureConnectivity?: boolean;
 	onSubmitSuccess?: (node: NodeType) => void;
 }
 
@@ -187,10 +189,12 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	mutate,
 	loading: isLoading,
 	isAddMode = false,
+	canConfigureConnectivity = false,
 	onSubmitSuccess,
 }) => {
 	const { t } = useTranslation();
 
+	const [connectivityOpen, setConnectivityOpen] = useState(false);
 	const [showCertificate, setShowCertificate] = useState(false);
 	const [submitStatus, setSubmitStatus] =
 		useState<AnimatedSubmitStatus>("idle");
@@ -223,15 +227,13 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	const nodeId = node?.id ?? undefined;
 	const transport = useNodeControlTransport(nodeId, isOpen && !isAddMode);
 	const nodeSettings = useQuery({
-		queryKey: ["node-creation-settings"],
-		queryFn: () => apiFetch<{ reverse_available: boolean }>("/node/settings"),
-		enabled: isOpen && isAddMode,
+		queryKey: nodeCreationSettingsKey,
+		queryFn: () => apiFetch<{ reverse_available: boolean; reverse_problem?: string }>("/node/settings"),
+		enabled: isOpen,
 	});
 	const [initialTransport, setInitialTransport] =
 		useState<NodeTransportSettings>();
-	const reverseAvailable = isAddMode
-		? nodeSettings.data?.reverse_available
-		: transport.data?.reverse_available;
+	const reverseAvailable = nodeSettings.data?.reverse_available ?? transport.data?.reverse_available;
 	const ready = isAddMode || !!initialTransport;
 
 	const getDefaults = useCallback(
@@ -510,7 +512,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 											</option>
 											<option
 												value="node_to_master"
-												disabled={reverseAvailable === false && direct}
+												disabled={!reverseAvailable && direct}
 											>
 												{t("nodes.controlNodeToMaster")}
 											</option>
@@ -523,10 +525,23 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 												: "nodes.directionReverseHint",
 										)}
 									</p>
-									{reverseAvailable === false && (
-										<p className="text-xs text-muted-foreground">
-											{t("nodes.controlUnavailable")}
-										</p>
+									{reverseAvailable !== true && (
+										<div className="space-y-2">
+											<p className="text-xs text-muted-foreground" role="status">
+												{nodeSettings.isPending
+													? t("common.loading")
+													: nodeSettings.isError
+														? t("nodeConnectivity.loadError")
+														: nodeSettings.data?.reverse_problem
+															? t(`nodeConnectivity.problem.${nodeSettings.data.reverse_problem}`, { defaultValue: t("nodes.controlUnavailable") })
+															: t("nodes.controlUnavailable")}
+											</p>
+											{canConfigureConnectivity && !nodeSettings.isPending && (
+												<Button type="button" size="sm" variant="outline" onClick={() => setConnectivityOpen(true)}>
+													{t("nodeConnectivity.configure")}
+												</Button>
+											)}
+										</div>
 									)}
 									{transport.data && (
 										<NodeTransportStatus nodeId={nodeId} settings={transport.data} />
@@ -934,6 +949,18 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 					</DialogFooter>
 				</form>
 			</DialogContent>
+			{isOpen && connectivityOpen && (
+				<NodeConnectivityDialog
+					open
+					onClose={() => setConnectivityOpen(false)}
+					onApply={(available) => {
+						if (!available) return;
+						form.setValue("direction", "node_to_master", { shouldDirty: true });
+						setConnectivityOpen(false);
+						if (!isAddMode) void transport.refetch();
+					}}
+				/>
+			)}
 		</Dialog>
 	);
 };
