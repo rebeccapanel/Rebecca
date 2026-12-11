@@ -1287,6 +1287,15 @@ func syncAdminServicesTx(ctx context.Context, tx *sql.Tx, adminID int64, service
 			desired[id] = true
 		}
 	}
+	for id := range desired {
+		var found int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM services WHERE id = ?`, id).Scan(&found); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return statusError{status: http.StatusNotFound, detail: fmt.Sprintf("Service %d not found", id)}
+			}
+			return err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT service_id FROM service_admins WHERE admin_id = ?`, adminID)
 	if err != nil {
 		return err
