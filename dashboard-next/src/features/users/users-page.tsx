@@ -88,7 +88,7 @@ export function UsersPage() {
   // Stable callbacks: the column factory memoises on them, and a new identity
   // per render would rebuild the columns (and remount every row).
   const handleEdit = useCallback(
-    (user: UserListItem) => setEditTarget({ username: user.username, mode: "edit" }),
+    (user: UserListItem) => setEditTarget({ id: user.id, username: user.username, mode: "edit" }),
     [],
   )
   const handleDelete = useCallback((user: UserListItem) => setDeleteTarget(user), [])
@@ -220,11 +220,11 @@ export function UsersPage() {
     setRowSelection({})
   }
 
-  const selectedUsernames = useMemo(
+  const selectedUserIds = useMemo(
     () =>
       rows
         .filter((user) => rowSelection[String(user.id)])
-        .map((user) => user.username),
+        .map((user) => user.id),
     [rows, rowSelection],
   )
 
@@ -233,13 +233,13 @@ export function UsersPage() {
   const bulkPending = bulkUsers.isPending || resetUsers.isPending
 
   const runBulk = (action: BulkUsersAction) => {
-    if (selectedUsernames.length === 0) return
-    const usernames = [...selectedUsernames]
+    if (selectedUserIds.length === 0) return
+    const userIds = selectedUserIds
     bulkUsers.mutate(
-      { action, usernames },
+      { action, userIds },
       {
         onSuccess: (result) => {
-          toast.success(t("usersTable.bulkActionCount", { count: result?.count ?? usernames.length }))
+          toast.success(t("usersTable.bulkActionCount", { count: result?.count ?? userIds.length }))
           setRowSelection({})
         },
         onError: (error) => toast.error(errorMessage(error)),
@@ -248,11 +248,11 @@ export function UsersPage() {
   }
 
   const runBulkReset = () => {
-    if (selectedUsernames.length === 0) return
-    const usernames = [...selectedUsernames]
-    resetUsers.mutate(usernames, {
+    if (selectedUserIds.length === 0) return
+    const userIds = selectedUserIds
+    resetUsers.mutate(userIds, {
       onSuccess: () => {
-        toast.success(t("usersTable.bulkActionCount", { count: usernames.length }))
+        toast.success(t("usersTable.bulkActionCount", { count: userIds.length }))
         setRowSelection({})
       },
       onError: (error) => toast.error(errorMessage(error)),
@@ -308,7 +308,7 @@ export function UsersPage() {
               size="sm"
               variant="outline"
               className="h-8 gap-1.5"
-              onClick={() => setEditTarget({ username: "", mode: "create" })}
+              onClick={() => setEditTarget({ mode: "create" })}
             >
               <Plus className="size-3.5" />
               {t("createUser")}
@@ -528,7 +528,7 @@ export function UsersPage() {
         />
 
         <BulkActionBar
-          count={selectedUsernames.length}
+          count={selectedUserIds.length}
           isPending={bulkPending}
           onClear={() => setRowSelection({})}
           onResetUsage={runBulkReset}
@@ -569,7 +569,7 @@ export function UsersPage() {
               label: t("userDialog.editUser"),
               icon: Pencil,
               separatorBefore: true,
-              onSelect: () => setEditTarget({ username: user.username, mode: "edit" }),
+              onSelect: () => setEditTarget({ id: user.id, username: user.username, mode: "edit" }),
             },
             {
               id: "reset",
@@ -577,7 +577,7 @@ export function UsersPage() {
               icon: RotateCcw,
               onSelect: () => {
                 void resetUsage
-                  .mutateAsync(user.username)
+                  .mutateAsync(user.id)
                   .then(() => toast.success(`${t("next.actions.done")} · ${t("next.users.resetUsage")}`))
                   .catch((error) => toast.error(errorMessage(error)))
               },
@@ -588,7 +588,7 @@ export function UsersPage() {
               onSelect: () => {
                 void setStatus
                   .mutateAsync({
-                    username: user.username,
+                    id: user.id,
                     status: user.status === "disabled" ? "active" : "disabled",
                   })
                   .catch((error) => toast.error(errorMessage(error)))
@@ -646,7 +646,7 @@ export function UsersPage() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => {
                 if (deleteTarget) {
-                  removeUser.mutate(deleteTarget.username, {
+                  removeUser.mutate(deleteTarget.id, {
                     onSuccess: () => toast.success(`${t("next.actions.done")} · ${t("next.users.delete")}`),
                     onError: (error) => toast.error(errorMessage(error)),
                   })

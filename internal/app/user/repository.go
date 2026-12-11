@@ -259,11 +259,12 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 	var credentialKey, flow sql.NullString
 	err := r.db.QueryRowContext(
 		ctx,
-		`SELECT id, username, status, COALESCE(used_traffic, 0), data_limit, expire, on_hold_expire_duration, service_id, credential_key, flow FROM users WHERE id = ? AND status != 'deleted' LIMIT 1`,
+		`SELECT id, username, COALESCE(runtime_username, username), status, COALESCE(used_traffic, 0), data_limit, expire, on_hold_expire_duration, service_id, credential_key, flow FROM users WHERE id = ? AND status != 'deleted' LIMIT 1`,
 		userID,
 	).Scan(
 		&item.ID,
 		&item.Username,
+		&item.RuntimeUsername,
 		&item.Status,
 		&item.UsedTraffic,
 		&dataLimit,

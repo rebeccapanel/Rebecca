@@ -56,6 +56,7 @@ export type UserLinkData = {
 };
 
 export type User = {
+	id: number;
 	credential_key?: string | null;
 	key_subscription_url?: string | null;
 	proxies: ProxyType;

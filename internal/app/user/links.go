@@ -59,7 +59,13 @@ func BuildSubscriptionLinks(req SubscriptionLinkRequest, base SubscriptionSettin
 		links.Set(subscriptionTypeKeyUsername, urlPrefix+"/"+credentialKey+"#"+username)
 	}
 
-	token := createSubscriptionToken(username, secret, time.Now())
+	now := time.Now()
+	var token string
+	if req.UserID > 0 {
+		token = createIDSubscriptionToken(req.UserID, req.subscriptionRevision, secret, now)
+	} else {
+		token = createSubscriptionToken(username, secret, now)
+	}
 	links.Set(subscriptionTypeToken, urlPrefix+"/"+token)
 
 	for _, extraPrefix := range prefixes[1:] {
@@ -242,6 +248,14 @@ func buildSubscriptionBases(settings SubscriptionSettings, salt string, requestO
 		bases = append(bases, base)
 	}
 	return bases
+}
+
+func createIDSubscriptionToken(id, revision int64, secret string, now time.Time) string {
+	payload := fmt.Sprintf("v4,%d,%d,%d", id, now.Unix(), revision)
+	body := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(body))
+	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func createSubscriptionToken(username string, secret string, now time.Time) string {

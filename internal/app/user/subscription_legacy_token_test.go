@@ -29,7 +29,7 @@ func TestLegacyTokenResolvesRenamedUserByStoredAlias(t *testing.T) {
 
 	cases := map[string]string{"AAA149": "AAA149-2", "aaa149": "aaa149", "plain": "plain"}
 	for tokenUsername, want := range cases {
-		user, err := service.resolveSubscriptionToken(ctx, createSubscriptionToken(tokenUsername, secret, now))
+		user, err := service.resolveSubscriptionUser(ctx, SubscriptionRenderRequest{Identifier: createSubscriptionToken(tokenUsername, secret, now)})
 		if err != nil {
 			t.Fatalf("%s: %v", tokenUsername, err)
 		}

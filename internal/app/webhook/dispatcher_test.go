@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
@@ -180,5 +182,99 @@ func TestDispatcherSucceedsIfAnyEndpointAccepts(t *testing.T) {
 	}
 	if sent := countByStatus(t, repo, "sent"); sent != 1 {
 		t.Fatalf("expected 1 sent, got %d", sent)
+	}
+}
+
+func TestDispatcherKeepsEventIDsAcrossRetriesAndUpgrade(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	const userID int64 = 9007199254740993
+	err := repo.Enqueue(ctx, Event{
+		Action: ActionUserUpdated, UserID: userID, Username: "new_name", PreviousUsername: "old_name",
+		Extra: map[string]any{"event_id": "ignored", "details": "kept"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Enqueue(ctx, Event{Action: ActionAdminCreated, Username: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate rows that were already queued before event_id was added.
+	const legacy = `{"action":"user_created","username":"legacy","tries":0}`
+	for range 2 {
+		ts := dbTime(time.Now())
+		_, err := repo.db.Exec(`
+INSERT INTO webhook_events (action, username, payload, enqueued_at, send_at, created_at, updated_at)
+VALUES ('user_created', 'legacy', ?, ?, ?, ?, ?)`, legacy, ts, ts, ts, ts)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type notification struct {
+		EventID          string `json:"event_id"`
+		Action           Action `json:"action"`
+		UserID           *int64 `json:"user_id"`
+		Username         string `json:"username"`
+		PreviousUsername string `json:"previous_username"`
+		Tries            int    `json:"tries"`
+		Details          string `json:"details"`
+	}
+	batches := make(chan []notification, 2)
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var batch []notification
+		if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+			t.Errorf("decode webhook: %v", err)
+		}
+		batches <- batch
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	cfg := Config{Addresses: []string{srv.URL}}
+	if err := NewDispatcher(repo, cfg).Dispatch(ctx); err == nil {
+		t.Fatal("expected the first delivery to fail")
+	}
+	if _, err := repo.db.Exec("UPDATE webhook_events SET send_at = ?", dbTime(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	// A new dispatcher has no in-memory state from the first attempt.
+	if err := NewDispatcher(NewRepository(repo.db, "sqlite"), cfg).Dispatch(ctx); err != nil {
+		t.Fatalf("retry delivery: %v", err)
+	}
+	first, second := <-batches, <-batches
+	if len(first) != 4 || len(second) != len(first) {
+		t.Fatalf("unexpected batch sizes: first=%d second=%d", len(first), len(second))
+	}
+	seen := make(map[string]bool)
+	for i, sent := range first {
+		if _, err := uuid.Parse(sent.EventID); err != nil || seen[sent.EventID] {
+			t.Fatalf("invalid or duplicate event ID %q: %v", sent.EventID, err)
+		}
+		seen[sent.EventID] = true
+		if first[i].EventID != second[i].EventID || sent.Tries != 1 || second[i].Tries != 2 {
+			t.Fatalf("retry changed event identity or counters: %#v -> %#v", sent, second[i])
+		}
+	}
+	for _, batch := range [][]notification{first, second} {
+		got := batch[0]
+		if got.UserID == nil || *got.UserID != userID || got.Action != ActionUserUpdated ||
+			got.Username != "new_name" || got.PreviousUsername != "old_name" || got.Details != "kept" {
+			t.Fatalf("rename payload changed: %#v", got)
+		}
+		for _, other := range batch[1:] {
+			if other.UserID != nil || other.PreviousUsername != "" {
+				t.Fatalf("event gained an unexpected user identity: %#v", other)
+			}
+		}
+	}
+	if sent := countByStatus(t, repo, "sent"); sent != 4 {
+		t.Fatalf("expected all four events marked sent, got %d", sent)
 	}
 }
