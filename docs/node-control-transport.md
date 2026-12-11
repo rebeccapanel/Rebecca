@@ -4,25 +4,26 @@ Rebecca can initiate gRPC to a node, or Rebecca-node can open an authenticated t
 
 Each node can keep a master-to-node proxy and a separate node-to-master proxy. Each path supports a direct connection, HTTP CONNECT and SOCKS5. The host initiating each path connects to its configured proxy. Enter a hostname or an IPv4 or IPv6 address in the proxy host field and supply the port separately. Both bare and bracketed IPv6 addresses are accepted. An explicitly configured proxy is required to work for that path to activate.
 
-## Enable Node-to-Master from the dashboard
+## Use Node-to-Master
 
-Sign in with a full-access admin account. Open **Nodes → Node connectivity** or
-select **Configure Node-to-Master** in the add or edit node form. Enable
-**Node-to-Master** and apply the settings. Rebecca leaves the listener off until
-an administrator applies an enabled configuration. After activation from a
-node form, Rebecca selects Node-to-Master and keeps the fields you already
-entered.
+Select **Node to master** when adding or editing a node. With the default
+listener settings, Rebecca starts the listener automatically on TCP 62443
+using the panel hostname and TLS certificate. If the listener is not ready,
+the form links a full-access administrator to **System → Settings → Nodes**.
+That tab shows the last listener problem and the settings for fixing it. It
+also groups the panel-wide node usage recording preferences.
 
-**Automatic** uses the primary panel hostname and TCP port 62443. Rebecca
-can identify a primary host from an explicitly configured gateway certificate
-with a single concrete DNS or IP subject alternative name. With a wildcard,
-multiple names, or TLS termination in an external reverse proxy, enter the
-panel's hostname in the dashboard. Rebecca remembers that choice. An operator
-can also seed detection with `REBECCA_PANEL_DOMAIN`. Rebecca uses the
-matching gateway certificate or a uniquely matching Certificate Manager
-certificate enabled for serving TLS. If several certificates are suitable,
-select one in **Custom**. Request headers, subscription URLs, and external app
-settings never select the primary host.
+**Automatic** uses the primary panel hostname. Rebecca can identify it from
+an explicitly configured gateway certificate with a single concrete DNS or
+IP subject alternative name, or from an unambiguous managed TLS certificate
+when the gateway uses Certificate Manager. With a wildcard, multiple names,
+or TLS termination in an external reverse proxy, enter the panel's hostname
+in the dashboard. Rebecca remembers that choice. An operator can also seed
+detection with `REBECCA_PANEL_DOMAIN`. Rebecca uses the matching gateway
+certificate or a uniquely matching Certificate Manager certificate enabled
+for serving TLS. If several certificates are suitable, select one in
+**Custom**. Request headers, subscription URLs, and external app settings
+never select the primary host.
 
 **Custom** lets you select the advertised DNS hostname or IP address, its
 public TCP port, and a certificate from **Manage certificates** or the
@@ -45,8 +46,9 @@ port and use the published port in the advertised endpoint. A load balancer
 must pass TCP through with TLS intact. Configure firewall and NAT rules in
 your network infrastructure. The dashboard's **Listening locally** status
 means the local socket is bound. Use **Test saved connection** after enrollment
-to check the node's authenticated connection. Existing binary and Docker
-upgrades leave a previously disabled listener off.
+to check the node's authenticated connection. Binary and Docker upgrades with
+no saved listener settings use the automatic default. An explicit disable
+remains in effect across restarts.
 
 ### Certificate renewal and trust changes
 
@@ -110,14 +112,14 @@ REBECCA_CONTROL_STATE_KEY="<base64-encoded random 32-byte key>"
 For file-based configuration keep the same existing key. Set the CA file to
 the appropriate root or trust bundle to retain trust across routine
 certificate renewal. With a self-signed certificate the CA file can be
-omitted. A listener configuration error is reported in Node connectivity.
+omitted. A listener configuration error is reported in System → Settings → Nodes.
 The panel's API and existing direct nodes remain available.
 
 To migrate from the environment, first move existing reverse nodes to a
 verified direct route. Keep the existing `REBECCA_CONTROL_STATE_KEY` value
 so the dashboard can still decrypt saved reverse proxy credentials. Remove
-the listener, endpoint and TLS file variables, restart the panel, then
-activate Node-to-Master in the dashboard and switch the nodes back.
+the listener, endpoint and TLS file variables, restart the panel, confirm
+the automatic listener in System → Settings → Nodes, and switch the nodes back.
 
 ## Switch an existing node
 

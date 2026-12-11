@@ -25,6 +25,7 @@ type nodeControlProblem string
 func (p nodeControlProblem) Error() string { return string(p) }
 
 const (
+	controlDisabled        nodeControlProblem = "disabled"
 	controlConfigError     nodeControlProblem = "configuration_error"
 	controlPrimaryRequired nodeControlProblem = "primary_host_required"
 	controlBadEndpoint     nodeControlProblem = "invalid_endpoint"
@@ -135,15 +136,35 @@ func (s *Server) startupNodeControl(ctx context.Context) {
 		}
 		return
 	}
+	s.reconcileNodeControl(ctx)
+}
+
+func nodeControlEnabled(cfg settingsapp.NodeControlSettings) bool {
+	return cfg.Revision == 0 || cfg.Enabled
+}
+
+func (s *Server) reconcileNodeControl(ctx context.Context) {
+	if s.nodeControlRestorePending {
+		return
+	}
 	cfg, err := s.settingsRepo.NodeControlSettings(ctx)
 	if err != nil {
-		s.nodeControlProblem = controlConfigError
+		s.setNodeControlProblem(err)
 		return
 	}
-	if !cfg.Enabled {
+	if !nodeControlEnabled(cfg) {
 		return
 	}
-	s.refreshNodeControl(ctx, cfg, true)
+	if cfg.Revision == 0 {
+		// Commit the resolved endpoint, trust and state key only after binding.
+		// An unresolved default remains eligible for retry after a repair.
+		input := settingsapp.NodeControlInput{Enabled: true, Mode: "automatic"}
+		if err := s.applyNodeControl(ctx, input); err != nil {
+			s.setNodeControlProblem(err)
+		}
+		return
+	}
+	s.refreshNodeControl(ctx, cfg, !s.nodeController.ControlListenerBound())
 }
 
 func (s *Server) nodeControlView(ctx context.Context) (nodeControlStatus, error) {
@@ -163,6 +184,7 @@ func (s *Server) nodeControlView(ctx context.Context) (nodeControlStatus, error)
 		CertificateInfo: s.nodeControlCertificate,
 	}
 	view.NodeControlInput = controlDefaults(view.NodeControlInput)
+	view.Enabled = nodeControlEnabled(cfg)
 	if s.legacyNodeControl() {
 		legacy := s.cfg.ControlTransport
 		view.Source, view.Enabled, view.Endpoint, view.Bind = "environment", legacy.Listen != "", legacy.Endpoint, legacy.Listen
@@ -170,12 +192,15 @@ func (s *Server) nodeControlView(ctx context.Context) (nodeControlStatus, error)
 			view.ListenPort = port
 		}
 	} else {
-		view.DetectedPrimaryHost = s.detectPanelHost()
+		view.DetectedPrimaryHost = cfg.PrimaryHost
 		view.Bind, _ = controlBind(view.NodeControlInput)
 		view.GatewayCertificate = s.cfg.PanelTLSCert != "" && s.cfg.PanelTLSKey != ""
 		records, err := s.certificateManager.List(ctx)
 		if err != nil {
 			return nodeControlStatus{}, err
+		}
+		if view.DetectedPrimaryHost == "" {
+			view.DetectedPrimaryHost, _ = s.detectPanelHost(ctx, records)
 		}
 		for _, record := range records {
 			if record.NodeID == nil && record.Status != "revoked" && record.Status != "revoking" {
@@ -189,6 +214,8 @@ func (s *Server) nodeControlView(ctx context.Context) (nodeControlStatus, error)
 		if !view.ReverseAvailable && view.Problem == "" {
 			view.Problem = controlCertExpired
 		}
+	case view.Problem == controlPrimaryRequired || view.Problem == controlNoCertificate:
+		view.Status = "not_configured"
 	case view.Enabled || view.Source == "environment":
 		view.Status = "configuration_error"
 		if view.Problem == "" {
@@ -242,7 +269,7 @@ func (s *Server) applyNodeControl(ctx context.Context, input settingsapp.NodeCon
 		return nil
 	}
 
-	host, err := s.nodeControlHost(&next, current)
+	host, err := s.nodeControlHost(ctx, &next, current)
 	if err != nil {
 		return err
 	}
@@ -319,14 +346,18 @@ func (s *Server) refreshNodeControl(ctx context.Context, cfg settingsapp.NodeCon
 	}
 	defer unlock()
 	if err := s.refreshNodeControlListener(ctx, cfg, start); err != nil {
-		problem := controlProblem(err)
-		if problem != s.nodeControlProblem {
-			logging.Warnf(logging.ComponentNode, "node-to-master configuration: %s", problem)
-		}
-		s.nodeControlProblem = problem
+		s.setNodeControlProblem(err)
 		return
 	}
 	s.nodeControlProblem = ""
+}
+
+func (s *Server) setNodeControlProblem(err error) {
+	problem := controlProblem(err)
+	if problem != s.nodeControlProblem {
+		logging.Warnf(logging.ComponentNode, "node-to-master configuration: %s", problem)
+	}
+	s.nodeControlProblem = problem
 }
 
 func (s *Server) refreshNodeControlListener(ctx context.Context, cfg settingsapp.NodeControlSettings, start bool) error {
@@ -375,10 +406,7 @@ func (s *Server) runNodeControlRefresh(ctx context.Context) {
 		case <-ticker.C:
 		}
 		s.nodeControlMu.Lock()
-		cfg, err := s.settingsRepo.NodeControlSettings(ctx)
-		if err == nil && cfg.Enabled && !s.nodeControlRestorePending {
-			s.refreshNodeControl(ctx, cfg, !s.nodeController.ControlListenerBound())
-		}
+		s.reconcileNodeControl(ctx)
 		s.nodeControlMu.Unlock()
 	}
 }
@@ -399,10 +427,13 @@ func (s *Server) restoreNodeControl(ctx context.Context, before settingsapp.Node
 		s.nodeControlProblem = controlKeyError
 	} else {
 		after, err := s.settingsRepo.NodeControlSettings(ctx)
-		if err == nil && beforeErr == nil && !before.Enabled && !after.Enabled {
+		if err == nil && beforeErr == nil && !nodeControlEnabled(before) && !nodeControlEnabled(after) {
 			return ""
 		}
 		if err == nil && beforeErr == nil && before == after {
+			if before.Revision == 0 {
+				return ""
+			}
 			if _, _, err := s.nodeControlKey(ctx, after.StateKeyDigest, true); err == nil {
 				return ""
 			}

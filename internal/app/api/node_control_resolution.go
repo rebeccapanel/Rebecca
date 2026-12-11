@@ -93,24 +93,67 @@ func normalizeControlHost(raw string) (string, error) {
 	return host, nil
 }
 
-func (s *Server) detectPanelHost() string {
+func (s *Server) detectPanelHost(ctx context.Context, records []certificateapp.Record) (string, error) {
 	if s.cfg.PanelDomain != "" {
-		host, _ := normalizeControlHost(s.cfg.PanelDomain)
-		return host
+		return normalizeControlHost(s.cfg.PanelDomain)
 	}
-	pair, err := certificateapp.LoadCertificate(s.cfg.PanelTLSCert, s.cfg.PanelTLSKey)
-	if err != nil || len(pair.Leaf.DNSNames)+len(pair.Leaf.IPAddresses) != 1 {
-		return ""
+	if s.cfg.PanelTLSCert != "" || s.cfg.PanelTLSKey != "" {
+		pair, err := certificateapp.LoadCertificate(s.cfg.PanelTLSCert, s.cfg.PanelTLSKey)
+		if err != nil {
+			return "", controlNoCertificate
+		}
+		return controlCertificateHost(pair)
 	}
-	if len(pair.Leaf.IPAddresses) == 1 {
-		host, _ := normalizeControlHost(pair.Leaf.IPAddresses[0].String())
-		return host
+	if records == nil {
+		var err error
+		records, err = s.certificateManager.List(ctx)
+		if err != nil {
+			return "", err
+		}
 	}
-	host, _ := normalizeControlHost(pair.Leaf.DNSNames[0])
-	return host
+	var host string
+	for _, record := range records {
+		if !controlPanelCertificate(record) {
+			continue
+		}
+		pair, _, err := s.certificateManager.ControlCertificate(ctx, record.Domain)
+		if err != nil {
+			return "", controlNoCertificate
+		}
+		name, err := controlCertificateHost(pair)
+		if err != nil || (host != "" && host != name) {
+			return "", controlPrimaryRequired
+		}
+		host = name
+	}
+	if host == "" {
+		return "", controlPrimaryRequired
+	}
+	return host, nil
 }
 
-func (s *Server) nodeControlHost(next *settingsapp.NodeControlSettings, current settingsapp.NodeControlSettings) (string, error) {
+func controlPanelCertificate(record certificateapp.Record) bool {
+	return record.ServeTLS && record.NodeID == nil && record.Status != "revoked" && record.Status != "revoking"
+}
+
+func controlCertificateHost(pair *tls.Certificate) (string, error) {
+	if len(pair.Leaf.DNSNames)+len(pair.Leaf.IPAddresses) != 1 {
+		return "", controlPrimaryRequired
+	}
+	var host string
+	if len(pair.Leaf.IPAddresses) == 1 {
+		host = pair.Leaf.IPAddresses[0].String()
+	} else {
+		host = pair.Leaf.DNSNames[0]
+	}
+	host, err := normalizeControlHost(host)
+	if err != nil {
+		return "", controlPrimaryRequired
+	}
+	return host, nil
+}
+
+func (s *Server) nodeControlHost(ctx context.Context, next *settingsapp.NodeControlSettings, current settingsapp.NodeControlSettings) (string, error) {
 	if next.PublicPort < 1 || next.PublicPort > 65535 {
 		return "", controlBadEndpoint
 	}
@@ -124,10 +167,11 @@ func (s *Server) nodeControlHost(next *settingsapp.NodeControlSettings, current 
 				return normalizeControlHost(host)
 			}
 		}
-		next.PrimaryHost = s.detectPanelHost()
-		if next.PrimaryHost == "" {
-			return "", controlPrimaryRequired
+		host, err := s.detectPanelHost(ctx, nil)
+		if err != nil {
+			return "", err
 		}
+		next.PrimaryHost = host
 	}
 	host, err := normalizeControlHost(next.PrimaryHost)
 	if err == nil {
@@ -155,7 +199,7 @@ func (s *Server) selectControlCertificate(ctx context.Context, next, current set
 	}
 	match := ""
 	for _, record := range records {
-		if !record.ServeTLS || record.NodeID != nil || record.Status == "revoked" || record.Status == "revoking" {
+		if !controlPanelCertificate(record) {
 			continue
 		}
 		pair, _, err := s.certificateManager.ControlCertificate(ctx, record.Domain)

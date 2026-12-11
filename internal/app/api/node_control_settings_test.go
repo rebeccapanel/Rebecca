@@ -36,7 +36,7 @@ func TestManagedNodeControlSettings(t *testing.T) {
 	dir := t.TempDir()
 	cert, key := controlTestCertificate(t, dir, "panel.example")
 	cfg := Config{Database: "sqlite:///" + filepath.Join(dir, "master.db"), CertificateBase: dir,
-		ExternalAppsBase: dir, PanelTLSCert: cert, PanelTLSKey: key}
+		ExternalAppsBase: dir, PanelDomain: "panel.example"}
 	s := newNodeControlTestServer(t, cfg)
 	insertMasterAPIAdmin(t, s.db, 1, "control-admin", "fixture", adminapp.RoleFullAccess, adminapp.StatusActive)
 	insertMasterAPIAdmin(t, s.db, 2, "control-standard", "fixture", adminapp.RoleStandard, adminapp.StatusActive)
@@ -50,12 +50,15 @@ func TestManagedNodeControlSettings(t *testing.T) {
 	rec := adminJSONRequest(t, s, http.MethodGet, nodeControlSettingsPath, admin, "")
 	var view nodeControlStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || rec.Code != http.StatusOK ||
-		view.Status != "disabled" || view.DetectedPrimaryHost != "panel.example" || view.ReverseAvailable {
-		t.Fatalf("disabled view: %+v, %v", view, err)
+		view.Status != "not_configured" || view.Problem != controlNoCertificate || !view.Enabled ||
+		view.DetectedPrimaryHost != "panel.example" || view.ReverseAvailable {
+		t.Fatalf("unconfigured view: %+v, %v", view, err)
 	}
 	if _, err := os.Stat(s.cfg.NodeControlKeyFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("GET created a key: %v", err)
 	}
+	cfg.PanelTLSCert, cfg.PanelTLSKey = cert, key
+	s.cfg.PanelTLSCert, s.cfg.PanelTLSKey = cert, key
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -179,6 +182,82 @@ func TestManagedNodeControlSettings(t *testing.T) {
 
 }
 
+func TestManagedNodeControlAutomaticStartupAndOptOut(t *testing.T) {
+	dir := t.TempDir()
+	cert, key := controlTestCertificate(t, dir, "automatic.example")
+	cfg := Config{Database: "sqlite:///" + filepath.Join(dir, "master.db"), CertificateBase: dir,
+		ExternalAppsBase: dir, PanelTLSCert: cert, PanelTLSKey: key}
+	occupied, err := net.Listen("tcp", ":62443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+
+	s := newNodeControlTestServer(t, cfg)
+	view, err := s.nodeControlView(t.Context())
+	if err != nil || !view.Enabled || view.ReverseAvailable || view.Problem != controlPortUnavailable {
+		t.Fatalf("blocked automatic listener: %+v, %v", view, err)
+	}
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.startupNodeControl(t.Context())
+	view, err = s.nodeControlView(t.Context())
+	if err != nil || !view.ReverseAvailable || view.Status != "listening" ||
+		view.Endpoint != "automatic.example:62443" || view.CertificateInfo == nil ||
+		view.CertificateInfo.Name != gatewayControlCertificate {
+		t.Fatalf("recovered automatic listener: %+v, %v", view, err)
+	}
+	input := view.NodeControlInput
+	input.Enabled = false
+	if err := s.applyNodeControl(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	s2 := newNodeControlTestServer(t, cfg)
+	view, err = s2.nodeControlView(t.Context())
+	if err != nil || view.Enabled || view.ReverseAvailable || view.Status != "disabled" {
+		t.Fatalf("explicit opt-out was lost: %+v, %v", view, err)
+	}
+}
+
+func TestManagedNodeControlDetectsUnambiguousManagedTLS(t *testing.T) {
+	dir := t.TempDir()
+	s := newNodeControlTestServer(t, Config{Database: "sqlite:///" + filepath.Join(dir, "master.db"),
+		CertificateBase: dir, ExternalAppsBase: dir})
+	ctx := t.Context()
+
+	add := func(domain string) {
+		t.Helper()
+		certFile, keyFile := controlTestCertificate(t, dir, domain)
+		cert, err := os.ReadFile(certFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := os.ReadFile(keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.certificateManager.Import(ctx, certificateapp.ImportRequest{
+			Domain: domain, Fullchain: string(cert), PrivateKey: string(key),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.certificateManager.SetServeTLS(ctx, domain, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("panel.example")
+	host, err := s.detectPanelHost(ctx, nil)
+	if err != nil || host != "panel.example" {
+		t.Fatalf("managed panel hostname: %q, %v", host, err)
+	}
+	add("other.example")
+	if host, err := s.detectPanelHost(ctx, nil); host != "" || !errors.Is(err, controlPrimaryRequired) {
+		t.Fatalf("ambiguous managed panel hostname: %q, %v", host, err)
+	}
+}
+
 func TestManagedNodeControlCertificateRenewal(t *testing.T) {
 	dir := t.TempDir()
 	s := newNodeControlTestServer(t, Config{Database: "sqlite:///" + filepath.Join(dir, "master.db"), CertificateBase: dir, ExternalAppsBase: dir})
@@ -283,7 +362,7 @@ func TestManagedNodeControlConfigurationValidation(t *testing.T) {
 			t.Fatalf("got %v, want %v", err, expected)
 		}
 	}
-	wantError(input, controlPrimaryRequired)
+	wantError(input, controlNoCertificate)
 	writePair([]string{"panel.example", "other.example"}, nil, now.Add(-time.Hour), now.Add(time.Hour), true)
 	wantError(input, controlPrimaryRequired)
 	input.Mode, input.CustomHost, input.Certificate = "custom", "unmatched.example", gatewayControlCertificate

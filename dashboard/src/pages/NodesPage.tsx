@@ -74,7 +74,6 @@ import { CoreVersionDialog } from "../components/CoreVersionDialog";
 import type { BuildCatalog } from "../components/BuildVersionSelect";
 import { ConfirmDialog } from "../components/dialogs/ConfirmDialog";
 import { GeoUpdateDialog } from "../components/GeoUpdateDialog";
-import { NodeConnectivityDialog } from "../components/NodeConnectivityDialog";
 import { NodeFormModal } from "../components/NodeFormModal";
 import { NodeInstallBundleDialog } from "../components/NodeInstallBundleDialog";
 import { NodeModalStatusBadge } from "../components/NodeModalStatusBadge";
@@ -528,7 +527,6 @@ export const NodesPage: FC = () => {
 	const canManageNodes =
 		getUserIsSuccess && Boolean(userData.permissions?.sections.nodes);
 	const canConfigureConnectivity = userData?.role === "full_access";
-	const [connectivityOpen, setConnectivityOpen] = useState(false);
 	const onEditingNodes = useDashboard((state) => state.onEditingNodes);
 	const {
 		data: nodes,
@@ -2512,12 +2510,6 @@ export const NodesPage: FC = () => {
 					</div>
 						</div>
 						<div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:shrink-0">
-						{canConfigureConnectivity && (
-							<Button type="button" onClick={() => setConnectivityOpen(true)} variant="outline" size="sm">
-								{t("nodeConnectivity.title")}
-							</Button>
-						)}
-
 						<Button onClick={() =>
 								navigate(
 									`/tutorials?doc=${encodeURIComponent(
@@ -2778,7 +2770,6 @@ export const NodesPage: FC = () => {
 				isConfirmDisabled={!resetCandidate}
 			/>
 
-			{connectivityOpen && <NodeConnectivityDialog open onClose={() => setConnectivityOpen(false)} />}
 			<NodeFormModal
 				canConfigureConnectivity={canConfigureConnectivity}
 				open={isAddNodeOpen}

@@ -64,8 +64,13 @@ func testNodeQuickInstall(t *testing.T, managed bool) {
 	insertMasterAPIAdmin(t, server.db, 1, "quick-admin", "fixture", adminapp.RoleFullAccess, adminapp.StatusActive)
 	admin := adminBearerToken(t, server, "quick-admin", "fixture")
 	if managed {
+		saved, err := server.settingsRepo.NodeControlSettings(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
 		input := settingsapp.NodeControlInput{
-			Enabled: true, Mode: "custom", CustomHost: certHost,
+			Revision: saved.Revision,
+			Enabled:  true, Mode: "custom", CustomHost: certHost,
 			PublicPort: controlTestPort(t, target), ListenPort: controlTestPort(t, endpoint),
 			BindHost: "127.0.0.1", Certificate: gatewayControlCertificate,
 		}

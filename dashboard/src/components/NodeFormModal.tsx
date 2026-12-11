@@ -5,7 +5,9 @@ import {
 	type NodeTransportSettings,
 	type NodeTransportUpdate,
 } from "./NodeControlTransport";
-import { NodeConnectivityDialog, nodeCreationSettingsKey } from "./NodeConnectivityDialog";
+import { Link } from "react-router-dom";
+import { nodeConnectivitySettingsPath } from "utils/settingsTabs";
+import { Alert, AlertDescription } from "components/ui/alert";
 import { NodeInstallCommand } from "./NodeInstallCommand";
 import { useQuery } from "@tanstack/react-query";
 import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
@@ -43,7 +45,7 @@ import { NumberField } from "components/ui/number-field";
 import { SegmentedControl } from "components/ui/segmented-control";
 import { Switch as UiSwitch } from "components/ui/switch";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Server, Download, Copy, Eye, EyeOff } from "lucide-react";
+import { Server, Download, Copy, Eye, EyeOff, TriangleAlert } from "lucide-react";
 import {
 	getNodeDefaultValues,
 	type NodeMutationPayload,
@@ -194,7 +196,6 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 }) => {
 	const { t } = useTranslation();
 
-	const [connectivityOpen, setConnectivityOpen] = useState(false);
 	const [showCertificate, setShowCertificate] = useState(false);
 	const [submitStatus, setSubmitStatus] =
 		useState<AnimatedSubmitStatus>("idle");
@@ -226,14 +227,8 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	const certificateId = useId();
 	const nodeId = node?.id ?? undefined;
 	const transport = useNodeControlTransport(nodeId, isOpen && !isAddMode);
-	const nodeSettings = useQuery({
-		queryKey: nodeCreationSettingsKey,
-		queryFn: () => apiFetch<{ reverse_available: boolean; reverse_problem?: string }>("/node/settings"),
-		enabled: isOpen,
-	});
 	const [initialTransport, setInitialTransport] =
 		useState<NodeTransportSettings>();
-	const reverseAvailable = nodeSettings.data?.reverse_available ?? transport.data?.reverse_available;
 	const ready = isAddMode || !!initialTransport;
 
 	const getDefaults = useCallback(
@@ -363,6 +358,16 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		useClipboard(nodeCertificateValue);
 	const direction = form.watch("direction");
 	const direct = direction === "master_to_node";
+	const nodeSettings = useQuery({
+		queryKey: ["node-creation-settings"],
+		queryFn: () => apiFetch<{ reverse_available: boolean; reverse_problem?: string }>("/node/settings"),
+		enabled: isOpen && !direct,
+		refetchInterval: (query) => isOpen && !direct && query.state.data?.reverse_available === false ? 5000 : false,
+	});
+	const reverseAvailable = nodeSettings.data?.reverse_available;
+	const waitingForListener = !direct && reverseAvailable !== true;
+	const blockedDirection = waitingForListener && (isAddMode || initialTransport?.direction !== "node_to_master");
+
 	const proxyPath = direct ? "directProxy" : "reverseProxy";
 	const proxyEnabled = form.watch(`${proxyPath}.enabled`);
 	const clearProxyPassword = form.watch(`${proxyPath}.clearPassword`);
@@ -388,11 +393,13 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 	const handleSubmit = form.handleSubmit(
 		(data) => {
 			if (submitStatus !== "idle" || isLoading || !ready) return;
+			const payload = buildMutationPayload(data);
+			if (payload.transport?.direction === "node_to_master" && reverseAvailable !== true) return;
 			clearSubmitTimers();
 			setSubmitStatus("loading");
-			const payload = buildMutationPayload(data);
 			mutate(payload, {
 				onError: () => {
+					if (payload.transport?.direction === "node_to_master") void nodeSettings.refetch();
 					showSubmitError();
 				},
 				onSuccess: async (createdOrUpdatedNode) => {
@@ -512,7 +519,6 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 											</option>
 											<option
 												value="node_to_master"
-												disabled={!reverseAvailable && direct}
 											>
 												{t("nodes.controlNodeToMaster")}
 											</option>
@@ -525,23 +531,22 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 												: "nodes.directionReverseHint",
 										)}
 									</p>
-									{reverseAvailable !== true && (
-										<div className="space-y-2">
-											<p className="text-xs text-muted-foreground" role="status">
-												{nodeSettings.isPending
-													? t("common.loading")
-													: nodeSettings.isError
-														? t("nodeConnectivity.loadError")
-														: nodeSettings.data?.reverse_problem
-															? t(`nodeConnectivity.problem.${nodeSettings.data.reverse_problem}`, { defaultValue: t("nodes.controlUnavailable") })
-															: t("nodes.controlUnavailable")}
-											</p>
-											{canConfigureConnectivity && !nodeSettings.isPending && (
-												<Button type="button" size="sm" variant="outline" onClick={() => setConnectivityOpen(true)}>
-													{t("nodeConnectivity.configure")}
-												</Button>
-											)}
-										</div>
+									{waitingForListener && (
+										nodeSettings.isPending ? (
+											<p className="text-xs text-muted-foreground" role="status">{t("nodeConnectivity.checking")}</p>
+										) : (
+											<Alert variant="destructive">
+												<TriangleAlert className="size-4" aria-hidden="true" />
+												<AlertDescription className="text-foreground!">
+													<p>{nodeSettings.isError ? t("nodeConnectivity.loadError") : t("nodeConnectivity.unavailable")}</p>
+													{canConfigureConnectivity ? (
+														<Link to={nodeConnectivitySettingsPath} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline underline-offset-4">
+															{t("nodeConnectivity.openSettings")}
+														</Link>
+													) : <p>{t("nodeConnectivity.contactAdmin")}</p>}
+												</AlertDescription>
+											</Alert>
+										)
 									)}
 									{transport.data && (
 										<NodeTransportStatus nodeId={nodeId} settings={transport.data} />
@@ -942,25 +947,14 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 									isAddMode ? t("nodes.addNode") : t("nodes.editNode")
 								}
 								successLabel={t("userDialog.submitSuccess")}
-								disabled={isLoading || !ready}
+								disabled={isLoading || !ready || blockedDirection}
 								type="submit"
 							/>
 						</div>
 					</DialogFooter>
 				</form>
 			</DialogContent>
-			{isOpen && connectivityOpen && (
-				<NodeConnectivityDialog
-					open
-					onClose={() => setConnectivityOpen(false)}
-					onApply={(available) => {
-						if (!available) return;
-						form.setValue("direction", "node_to_master", { shouldDirty: true });
-						setConnectivityOpen(false);
-						if (!isAddMode) void transport.refetch();
-					}}
-				/>
-			)}
+
 		</Dialog>
 	);
 };

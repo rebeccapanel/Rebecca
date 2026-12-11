@@ -63,8 +63,11 @@ func (s *Server) handleNodeSettings(w http.ResponseWriter, r *http.Request) {
 	s.nodeControlMu.RUnlock()
 	if settings.ReverseAvailable {
 		problem = ""
-	} else if problem == "" && s.nodeController.ControlListenerBound() {
-		problem = controlCertExpired
+	} else if problem == "" {
+		problem = controlDisabled
+		if s.nodeController.ControlListenerBound() {
+			problem = controlCertExpired
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		nodeapp.NodeSettings

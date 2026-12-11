@@ -1689,7 +1689,7 @@
                 "properties": {
                   "enabled": {
                     "type": "boolean",
-                    "description": "Explicit consent to open the listener."
+                    "description": "Controls whether Rebecca starts the listener. Fresh installations without saved listener settings use automatic mode."
                   },
                   "mode": {
                     "type": "string",
