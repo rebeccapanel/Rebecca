@@ -1,3 +1,4 @@
+import { NodeConnectivitySettings } from "components/NodeConnectivitySettings";
 import { Field } from "components/ui/field";
 import { Badge } from "components/ui/badge";
 import { Switch } from "components/ui/switch";
@@ -752,6 +753,10 @@ export const IntegrationSettingsPage = () => {
 	const [activeIntegrationTab, setActiveIntegrationTab] = useState(
 		() => readSettingsHash().index,
 	);
+	const canManageNodeUsage = userData?.role === "full_access" ||
+		(userData?.role === "sudo" && Boolean(userData.permissions?.sudo.settings));
+	const nodeTab = integrationTabKeys.indexOf("nodes");
+	const isNodeTab = activeIntegrationTab === nodeTab;
 
 	const { data, isLoading, isFetching: isTelegramFetching, refetch } = useQuery({ queryKey: ["telegram-settings"], queryFn: getTelegramSettings, refetchOnWindowFocus: false,
 			enabled: canManageIntegrations && activeIntegrationTab === 1, });
@@ -770,7 +775,7 @@ export const IntegrationSettingsPage = () => {
 		isFetching: isRuntimeSettingsFetching,
 		refetch: refetchRuntimeSettings,
 	} = useQuery<RuntimeSettingsResponse>({ queryKey: ["runtime-settings"], queryFn: getRuntimeSettings, refetchOnWindowFocus: false,
-			enabled: canManageIntegrations && activeIntegrationTab === 0, });
+			enabled: canManageIntegrations && (activeIntegrationTab === 0 || (isNodeTab && canManageNodeUsage)), });
 
 	const {
 		data: phpMyAdminStatus,
@@ -1266,11 +1271,58 @@ export const IntegrationSettingsPage = () => {
 							onClick: () => handleIntegrationTabChange(2),
 							label: t("settings.subscriptions.tabTitle"),
 						},
+						...(canManageNodeUsage ? [{
+							value: "nodes",
+							isActive: isNodeTab,
+							onClick: () => handleIntegrationTabChange(nodeTab),
+							label: t("settings.nodes.tabTitle"),
+						}] : []),
 					]} className="overflow-x-auto overflow-y-hidden max-w-full flex-1 master-settings-tabs" />
 				<Button onClick={handleSaveAll} disabled={!hasUnsavedChanges || saveAllMutation.isPending} loading={saveAllMutation.isPending} className="shrink-0 self-end md:self-center">{<SaveIcon />}
 					{t("settings.save")}
 				</Button>
 			</div>
+			{isNodeTab && (
+				<div className="mt-5 flex flex-col gap-4">
+					{!canManageNodeUsage ? (
+						<p className="text-sm text-muted-foreground">{t("integrations.noPermission")}</p>
+					) : (
+						<>
+							{userData?.role === "full_access" && <NodeConnectivitySettings />}
+							<SettingsCard title={t("settings.nodes.usageTitle")} description={t("settings.nodes.usageDescription")}>
+								{isRuntimeSettingsLoading ? <Spinner /> : (
+									<div className="grid gap-3 md:grid-cols-2">
+										<ToggleRow
+											title={t("settings.runtime.recordNodeUsage")}
+											hint={t("settings.runtime.recordNodeUsageHint")}
+											checked={runtimeSettingsForm.record_node_usage}
+											disabled={saveAllMutation.isPending}
+											onChange={(next) =>
+												setRuntimeSettingsForm((prev) => ({
+													...prev,
+													record_node_usage: next,
+												}))
+											}
+										/>
+										<ToggleRow
+											title={t("settings.runtime.recordNodeUserUsages")}
+											hint={t("settings.runtime.recordNodeUserUsagesHint")}
+											checked={runtimeSettingsForm.record_node_user_usages}
+											disabled={saveAllMutation.isPending}
+											onChange={(next) =>
+												setRuntimeSettingsForm((prev) => ({
+													...prev,
+													record_node_user_usages: next,
+												}))
+											}
+										/>
+									</div>
+								)}
+							</SettingsCard>
+						</>
+					)}
+				</div>
+			)}
 			{activeIntegrationTab === 0 && (
 				isPanelLoading && panelData === undefined ? (
 					<div className="flex items-center justify-center py-12">
@@ -1330,30 +1382,6 @@ export const IntegrationSettingsPage = () => {
 										setRuntimeSettingsForm((prev) => ({
 											...prev,
 											subscription_read_only: next,
-										}))
-									}
-								/>
-								<ToggleRow
-									title={t("settings.runtime.recordNodeUsage")}
-									hint={t("settings.runtime.recordNodeUsageHint")}
-									checked={runtimeSettingsForm.record_node_usage}
-									disabled={saveAllMutation.isPending}
-									onChange={(next) =>
-										setRuntimeSettingsForm((prev) => ({
-											...prev,
-											record_node_usage: next,
-										}))
-									}
-								/>
-								<ToggleRow
-									title={t("settings.runtime.recordNodeUserUsages")}
-									hint={t("settings.runtime.recordNodeUserUsagesHint")}
-									checked={runtimeSettingsForm.record_node_user_usages}
-									disabled={saveAllMutation.isPending}
-									onChange={(next) =>
-										setRuntimeSettingsForm((prev) => ({
-											...prev,
-											record_node_user_usages: next,
 										}))
 									}
 								/>

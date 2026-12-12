@@ -2,7 +2,6 @@ package nodecontroller
 
 import (
 	"context"
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,13 +14,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rebeccapanel/rebecca/internal/app/nodeclient"
@@ -76,100 +74,6 @@ type controlProfile struct {
 	Password string                 `json:"encrypted_password,omitempty"`
 }
 
-type ControlManager struct {
-	repo     Repository
-	hub      *reverseHub
-	endpoint string
-	trustPEM string
-	sealer   cipher.AEAD
-}
-
-type ControlConfig struct {
-	Listen, Endpoint, CertificateFile, KeyFile, TrustFile, StateKey string
-}
-
-func ConfigureControlTransport(controller Controller, cfg ControlConfig) (Controller, error) {
-	c := &ControlManager{repo: controller.repo}
-	controller.control = c
-	if strings.TrimSpace(cfg.Listen) == "" {
-		return controller, nil
-	}
-	cfg.Endpoint = strings.TrimSpace(cfg.Endpoint)
-	if err := controltransport.ValidateEndpoint(cfg.Endpoint); err != nil {
-		return controller, fmt.Errorf("REBECCA_CONTROL_ENDPOINT: %w", err)
-	}
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.StateKey))
-	if err != nil || len(key) != 32 {
-		return controller, errors.New("REBECCA_CONTROL_STATE_KEY must be a base64-encoded 32-byte key")
-	}
-	cipherBlock, err := aes.NewCipher(key)
-	if err != nil {
-		return controller, err
-	}
-	c.sealer, err = cipher.NewGCM(cipherBlock)
-	if err != nil {
-		return controller, err
-	}
-	pair, err := tls.LoadX509KeyPair(cfg.CertificateFile, cfg.KeyFile)
-	if err != nil {
-		return controller, fmt.Errorf("load control listener TLS: %w", err)
-	}
-	trustFile := cfg.TrustFile
-	if trustFile == "" {
-		trustFile = cfg.CertificateFile
-	}
-	trustPEM, err := os.ReadFile(trustFile)
-	if err != nil {
-		return controller, fmt.Errorf("load control listener trust material: %w", err)
-	}
-	roots := x509.NewCertPool()
-	if len(trustPEM) > 64<<10 || !roots.AppendCertsFromPEM(trustPEM) {
-		return controller, errors.New("control listener trust file has no usable certificates")
-	}
-	intermediates := x509.NewCertPool()
-	for _, der := range pair.Certificate[1:] {
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return controller, err
-		}
-		intermediates.AddCert(cert)
-	}
-	host, _, _ := net.SplitHostPort(cfg.Endpoint)
-	if _, err := pair.Leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: intermediates}); err != nil {
-		return controller, fmt.Errorf("verify gateway control TLS identity: %w", err)
-	}
-	listener, err := net.Listen("tcp", strings.TrimSpace(cfg.Listen))
-	if err != nil {
-		return controller, fmt.Errorf("listen for reverse node connections: %w", err)
-	}
-	c.endpoint, c.trustPEM = cfg.Endpoint, string(trustPEM)
-	c.hub = &reverseHub{
-		listener: listener, repo: c.repo, sessions: make(map[sessionKey]*reverseSession),
-		tls: &tls.Config{Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAnyClientCert,
-			MinVersion: tls.VersionTLS13, NextProtos: []string{controltransport.ALPN}},
-	}
-	return controller, nil
-}
-
-func (c Controller) ReverseControlAvailable() bool {
-	return c.control != nil && c.control.hub != nil
-}
-
-func (c Controller) RunControlTransport(ctx context.Context) {
-	if c.control == nil || c.control.hub == nil {
-		return
-	}
-	c.control.hub.run(ctx)
-	c.reconcileControlLoop(ctx)
-}
-
-func (c Controller) CloseControlTransport() {
-	if c.control != nil && c.control.hub != nil {
-		_ = c.control.hub.listener.Close()
-		c.control.hub.drop(0, 0)
-	}
-}
-
 type controlStore interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -219,8 +123,8 @@ func (c Controller) ControlTransport(ctx context.Context, nodeID int64) (Transpo
 		return TransportSettings{}, err
 	}
 	saved.ReverseAvailable = c.ReverseControlAvailable()
-	if saved.ReverseAvailable && !saved.IdentityRevoked && saved.ActiveDirection == controltransport.Reverse {
-		saved.ReverseConnected = c.control.hub.client(nodeID, saved.ActiveGeneration) != nil
+	if !saved.IdentityRevoked && saved.ActiveDirection == controltransport.Reverse {
+		saved.ReverseConnected = c.control.hub().client(nodeID, saved.ActiveGeneration) != nil
 	}
 	saved.Connected = saved.ReverseConnected || (saved.ActiveDirection == controltransport.Direct && node.Status == "connected")
 	if saved.Direction == controltransport.Direct && node.Status == "error" && saved.LastError == "" {
@@ -235,7 +139,7 @@ func (c Controller) ControlTransport(ctx context.Context, nodeID int64) (Transpo
 }
 
 func (c Controller) SetControlTransport(ctx context.Context, nodeID int64, edit TransportUpdate) error {
-	if c.control == nil || c.control.hub == nil {
+	if !c.ReverseControlAvailable() {
 		return ErrControlNotConfigured
 	}
 	unlock, err := c.lockNodeContext(ctx, nodeID)
@@ -267,14 +171,14 @@ func (c Controller) SaveNodeControl(ctx context.Context, tx *sql.Tx, nodeID int6
 }
 
 func (c Controller) saveControlTransport(ctx context.Context, db controlStore, nodeID int64, edit TransportUpdate, creating bool) error {
-	if c.control == nil || (edit.Direction == controltransport.Reverse && c.control.hub == nil) {
+	if c.control == nil || (edit.Direction == controltransport.Reverse && !c.ReverseControlAvailable()) {
 		return ErrControlNotConfigured
 	}
 	saved, err := loadTransport(ctx, db, nodeID)
 	if err != nil {
 		return err
 	}
-	if !c.ReverseControlAvailable() && (edit.Proxy != nil || edit.Password != nil || edit.NodeCertificatePEM != "" || saved.EncryptedPassword != "") {
+	if !c.ReverseControlAvailable() && (edit.Proxy != nil || edit.Password != nil || edit.NodeCertificatePEM != "") {
 		return ErrControlNotConfigured
 	}
 	if edit.Generation != saved.Generation {
@@ -331,7 +235,7 @@ func (c Controller) saveControlTransport(ctx context.Context, db controlStore, n
 }
 
 func (c Controller) RevokeControlIdentity(ctx context.Context, nodeID int64) error {
-	if c.control == nil || c.control.hub == nil {
+	if c.control == nil {
 		return ErrControlNotConfigured
 	}
 	unlock, err := c.lockNodeContext(ctx, nodeID)
@@ -365,7 +269,7 @@ func (c Controller) RevokeControlIdentity(ctx context.Context, nodeID int64) err
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	c.control.hub.drop(nodeID, 0)
+	c.control.hub().drop(nodeID, 0)
 	return nil
 }
 
@@ -391,9 +295,13 @@ func (c *ControlManager) validateUpdate(ctx context.Context, db controlStore, no
 		}
 	}
 	validation := profile.Proxy
-	if profile.Password != "" {
+	if profile.Password != "" && (edit.Direction == controltransport.Reverse || edit.Proxy != nil || edit.Password != nil) {
+		active := c.runtime.Load()
+		if active == nil {
+			return "", "", ErrControlNotConfigured
+		}
 		var err error
-		validation.Password, err = c.unsealPassword(nodeID, profile.Password)
+		validation.Password, err = unsealControlPassword(active.sealer, nodeID, profile.Password)
 		if err != nil {
 			return "", "", err
 		}
@@ -429,24 +337,36 @@ func (c *ControlManager) sealPassword(id int64, password string) (string, error)
 	if password == "" {
 		return "", nil
 	}
-	nonce := make([]byte, c.sealer.NonceSize())
+	active := c.runtime.Load()
+	if active == nil {
+		return "", ErrControlNotConfigured
+	}
+	nonce := make([]byte, active.sealer.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	sealed := c.sealer.Seal(nonce, nonce, []byte(password), []byte(strconv.FormatInt(id, 10)))
+	sealed := active.sealer.Seal(nonce, nonce, []byte(password), []byte(strconv.FormatInt(id, 10)))
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-func (c *ControlManager) unsealPassword(id int64, encrypted string) (string, error) {
+func storedControlPassword(raw string) (string, error) {
+	var profile controlProfile
+	if err := json.Unmarshal([]byte(raw), &profile); err != nil {
+		return "", errors.New("invalid stored control profile")
+	}
+	return profile.Password, nil
+}
+
+func unsealControlPassword(sealer cipher.AEAD, id int64, encrypted string) (string, error) {
 	if encrypted == "" {
 		return "", nil
 	}
 	token, err := base64.StdEncoding.DecodeString(encrypted)
-	if err != nil || len(token) < c.sealer.NonceSize() {
+	if err != nil || len(token) < sealer.NonceSize() {
 		return "", errors.New("invalid stored proxy credential")
 	}
-	nonce, token := token[:c.sealer.NonceSize()], token[c.sealer.NonceSize():]
-	secret, err := c.sealer.Open(nil, nonce, token, []byte(strconv.FormatInt(id, 10)))
+	nonce, token := token[:sealer.NonceSize()], token[sealer.NonceSize():]
+	secret, err := sealer.Open(nil, nonce, token, []byte(strconv.FormatInt(id, 10)))
 	if err != nil {
 		return "", errors.New("could not decrypt proxy credential with the configured state key")
 	}
@@ -458,11 +378,15 @@ func (c *ControlManager) requestedProfile(nodeID int64, saved savedTransport) (*
 	if saved.Direction != controltransport.Reverse {
 		return profile, nil
 	}
-	password, err := c.unsealPassword(nodeID, saved.EncryptedPassword)
+	active := c.runtime.Load()
+	if active == nil {
+		return nil, ErrControlNotConfigured
+	}
+	password, err := unsealControlPassword(active.sealer, nodeID, saved.EncryptedPassword)
 	if err != nil {
 		return nil, err
 	}
-	profile.MasterEndpoint, profile.MasterTrustPem = c.endpoint, c.trustPEM
+	profile.MasterEndpoint, profile.MasterTrustPem = active.endpoint, active.trustPEM
 	if saved.Proxy.Type != "" {
 		profile.Proxy = &nodev1.TransportProxy{
 			Type: saved.Proxy.Type, Host: saved.Proxy.Host, Port: uint32(saved.Proxy.Port),
@@ -540,37 +464,57 @@ func (s *reverseSession) close() {
 }
 
 type reverseHub struct {
-	repo     Repository
-	listener net.Listener
-	tls      *tls.Config
-	mu       sync.Mutex
-	sessions map[sessionKey]*reverseSession
+	repo      Repository
+	listener  net.Listener
+	cert      atomic.Pointer[tls.Certificate]
+	cancel    context.CancelFunc
+	done      chan struct{}
+	listening atomic.Bool
+	mu        sync.Mutex
+	sessions  map[sessionKey]*reverseSession
 }
 
-func (h *reverseHub) run(ctx context.Context) {
+func (h *reverseHub) run(parent context.Context) {
+	ctx, cancel := context.WithCancel(parent)
+	h.cancel = cancel
+	h.done = make(chan struct{})
+	h.listening.Store(true)
 	go func() {
-		<-ctx.Done()
-		_ = h.listener.Close()
-		h.drop(0, 0)
-	}()
-	go func() {
+		defer close(h.done)
+		defer h.drop(0, 0)
+		defer h.listener.Close()
+		stop := context.AfterFunc(ctx, func() { _ = h.listener.Close() })
+		defer stop()
 		slots := make(chan struct{}, 32)
+		var admissions sync.WaitGroup
 		for {
 			conn, err := h.listener.Accept()
 			if err != nil {
+				h.listening.Store(false)
+				cancel()
+				admissions.Wait()
 				return
 			}
 			select {
 			case slots <- struct{}{}:
-				go func() {
+				admissions.Go(func() {
 					defer func() { <-slots }()
 					h.admit(ctx, conn)
-				}()
+				})
 			default:
 				_ = conn.Close()
 			}
 		}
 	}()
+}
+
+func (h *reverseHub) close() {
+	h.listening.Store(false)
+	_ = h.listener.Close()
+	if h.cancel != nil {
+		h.cancel()
+		<-h.done
+	}
 }
 
 func (h *reverseHub) admit(parent context.Context, raw net.Conn) {
@@ -582,7 +526,16 @@ func (h *reverseHub) admit(parent context.Context, raw net.Conn) {
 			_ = raw.Close()
 		}
 	}()
-	c := tls.Server(raw, h.tls)
+	stop := context.AfterFunc(parent, func() { _ = raw.Close() })
+	defer stop()
+	cert := h.cert.Load()
+	if cert == nil || !controltransport.CertificateCurrent(cert.Leaf) {
+		return
+	}
+	c := tls.Server(raw, &tls.Config{
+		Certificates: []tls.Certificate{*cert}, ClientAuth: tls.RequireAnyClientCert,
+		MinVersion: tls.VersionTLS13, NextProtos: []string{controltransport.ALPN},
+	})
 	deadline, _ := ctx.Deadline()
 	_ = c.SetDeadline(deadline)
 	if err := c.HandshakeContext(ctx); err != nil {
@@ -670,6 +623,9 @@ func (h *reverseHub) admit(parent context.Context, raw net.Conn) {
 }
 
 func (h *reverseHub) client(nodeID int64, generation uint64) *nodeclient.Client {
+	if h == nil {
+		return nil
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.sessions[sessionKey{nodeID, generation}]
@@ -681,6 +637,9 @@ func (h *reverseHub) client(nodeID int64, generation uint64) *nodeclient.Client 
 
 // keep is the remaining reverse generation, or zero to close all sessions for the node.
 func (h *reverseHub) drop(nodeID int64, keep uint64) {
+	if h == nil {
+		return
+	}
 	h.mu.Lock()
 	var closing []*reverseSession
 	for key, s := range h.sessions {

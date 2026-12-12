@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -9,8 +10,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	backupapp "github.com/rebeccapanel/rebecca/internal/app/backup"
+	settingsapp "github.com/rebeccapanel/rebecca/internal/app/settings"
 	systemapp "github.com/rebeccapanel/rebecca/internal/app/system"
 )
 
@@ -71,6 +74,13 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer cleanup()
+	s.nodeControlMu.Lock()
+	defer s.nodeControlMu.Unlock()
+	var beforeControl settingsapp.NodeControlSettings
+	var beforeControlErr error
+	if s.nodeController.ControlInitialized() {
+		beforeControl, beforeControlErr = s.settingsRepo.NodeControlSettings(r.Context())
+	}
 	result, err := s.backup().ImportUploads(r.Context(), uploads)
 	if err != nil {
 		writeBackupError(w, err)
@@ -79,6 +89,13 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	if s.nodeProxyPasswords != nil {
 		if err := s.nodeProxyPasswords.Reload(r.Context(), s.db, s.cfg.NodeProxyKeyFile); err != nil {
 			result.Warnings = append(result.Warnings, "Forward-proxy credentials could not be verified after restore. Restore the matching key and restart Rebecca. "+err.Error())
+		}
+	}
+	if s.nodeController.ControlInitialized() {
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+		defer cancel()
+		if warning := s.restoreNodeControl(restoreCtx, beforeControl, beforeControlErr); warning != "" {
+			result.Warnings = append(result.Warnings, warning)
 		}
 	}
 	writeJSON(w, http.StatusOK, result)

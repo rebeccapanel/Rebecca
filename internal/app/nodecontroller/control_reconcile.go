@@ -24,8 +24,12 @@ func (c Controller) reconcileControlLoop(ctx context.Context) {
 	var mu sync.Mutex
 	var cursor int64
 	for {
-		c.control.hub.sweep(ctx)
-		if pending := c.pendingTransportNodes(ctx); len(pending) > 0 {
+		var pending []int64
+		if hub := c.control.hub(); hub != nil {
+			hub.sweep(ctx)
+			pending = c.pendingTransportNodes(ctx)
+		}
+		if len(pending) > 0 {
 			start := sort.Search(len(pending), func(i int) bool { return pending[i] > cursor })
 			for i := range pending {
 				nodeID := pending[(start+i)%len(pending)]
@@ -120,7 +124,7 @@ func (c Controller) tryControlSwitch(ctx context.Context, nodeID int64, saved sa
 	activation := &nodev1.TransportActivation{Direction: saved.Direction, Generation: saved.Generation}
 	var candidate *nodeclient.Client
 	if saved.Direction == controltransport.Reverse {
-		candidate = c.control.hub.client(nodeID, saved.Generation)
+		candidate = c.control.hub().client(nodeID, saved.Generation)
 	} else {
 		// If the node already fenced the previous path before a lost reply,
 		// probing the target first can finish the interrupted switch.
@@ -220,7 +224,7 @@ func (c Controller) activateControl(ctx context.Context, node NodeRow, client *n
 	if change.GetDirection() == controltransport.Reverse {
 		keep = change.GetGeneration()
 	}
-	c.control.hub.drop(node.ID, keep)
+	c.control.hub().drop(node.ID, keep)
 	c.clearHealthFailures(node.ID)
 	// Establish v1 capabilities promptly and reconcile through normal health.
 	// An already-running Xray needs no new runtime revision just for a route change.
@@ -297,8 +301,8 @@ func (c Controller) lockCurrentTransportResult(ctx context.Context, node NodeRow
 		unlock()
 		return nil, false
 	}
-	if active.ActiveDirection == controltransport.Reverse && client != nil && c.control.hub != nil {
-		latest := c.control.hub.client(node.ID, node.TransportGeneration)
+	if active.ActiveDirection == controltransport.Reverse && client != nil && c.ControlListenerBound() {
+		latest := c.control.hub().client(node.ID, node.TransportGeneration)
 		if latest != nil && latest != client {
 			unlock()
 			return nil, false

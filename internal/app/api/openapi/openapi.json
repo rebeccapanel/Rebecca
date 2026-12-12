@@ -1650,6 +1650,115 @@
         "operationId": "getNodesUsage"
       }
     },
+    "/api/settings/node-connectivity": {
+      "get": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Get Node-to-Master listener settings",
+        "description": "Requires a full-access admin. Returns the current revision, configuration source, effective bind and advertised endpoint, certificate status, eligible certificates, and dependent node count. listener_bound describes the local socket; reverse_available also requires a usable TLS identity. Neither confirms external reachability. Certificate keys, proxy passwords and trust material are omitted.",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "getNodeConnectivitySettings"
+      },
+      "put": {
+        "tags": [
+          "Nodes"
+        ],
+        "summary": "Apply Node-to-Master listener settings",
+        "description": "Requires a full-access admin and an Authorization bearer header or a same-origin session. Validates the certificate, trust and state key, binds the local socket, and applies the change without restarting the panel. A stale revision, an occupied port, a conflicting legacy environment configuration or a change that would strand dependent nodes returns HTTP 409. Errors use a stable code in detail.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "mode"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Controls whether Rebecca starts the listener. Fresh installations without saved listener settings use automatic mode."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "automatic",
+                      "custom"
+                    ]
+                  },
+                  "primary_host": {
+                    "type": "string",
+                    "description": "Explicit primary hostname or IP for automatic mode."
+                  },
+                  "custom_host": {
+                    "type": "string",
+                    "description": "Advertised hostname or IP in custom mode."
+                  },
+                  "public_port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "default": 62443
+                  },
+                  "listen_port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "default": 62443
+                  },
+                  "bind_host": {
+                    "type": "string",
+                    "description": "Local IP. Empty binds all interfaces."
+                  },
+                  "certificate": {
+                    "type": "string",
+                    "description": "Managed certificate record name or @gateway for the configured gateway pair."
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Revision from GET; zero for first configuration."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/JSON"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "putNodeConnectivitySettings"
+      }
+    },
     "/api/node/settings": {
       "get": {
         "tags": [

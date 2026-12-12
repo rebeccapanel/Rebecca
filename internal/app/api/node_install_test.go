@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,32 +18,75 @@ import (
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
 	"github.com/rebeccapanel/rebecca/internal/app/nodecontroller"
+	settingsapp "github.com/rebeccapanel/rebecca/internal/app/settings"
 	"github.com/rebeccapanel/rebecca/internal/controltransport"
 )
 
 func TestNodeQuickInstall(t *testing.T) {
+	testNodeQuickInstall(t, false)
+}
+
+func TestNodeQuickInstallManaged(t *testing.T) {
+	testNodeQuickInstall(t, true)
+}
+
+func testNodeQuickInstall(t *testing.T, managed bool) {
 	dir := t.TempDir()
-	masterCert, masterKey := controlTestCertificate(t, dir, "127.0.0.1")
 	endpoint := unusedControlEndpoint(t)
+	target := endpoint
+	certHost := "127.0.0.1"
+	if managed {
+		certHost = "panel.example"
+		target = controltransport.JoinEndpoint(certHost, controlTestPort(t, endpoint))
+	}
+	masterCert, masterKey := controlTestCertificate(t, dir, certHost)
 	database := os.Getenv("REBECCA_E2E_INSTALL_DATABASE_URL")
+	if managed {
+		database = os.Getenv("REBECCA_E2E_MANAGED_DATABASE_URL")
+	}
 	if database == "" {
 		database = "sqlite:///" + filepath.Join(dir, "master.db")
 	}
-	server, err := New(Config{NodeInstallArtifactDir: dir, Database: database, CertificateBase: dir, ExternalAppsBase: dir, JWTAccessTokenExpireMinutes: 60,
-		ControlTransport: nodecontroller.ControlConfig{Listen: endpoint, Endpoint: endpoint, CertificateFile: masterCert, KeyFile: masterKey, StateKey: base64.StdEncoding.EncodeToString(make([]byte, 32))}})
+	cfg := Config{NodeInstallArtifactDir: dir, Database: database, CertificateBase: dir, ExternalAppsBase: dir, JWTAccessTokenExpireMinutes: 60}
+	if managed {
+		cfg.PanelTLSCert, cfg.PanelTLSKey = masterCert, masterKey
+	} else {
+		cfg.ControlTransport = nodecontroller.ControlConfig{
+			Listen: endpoint, Endpoint: target, CertificateFile: masterCert, KeyFile: masterKey,
+			StateKey: base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		}
+	}
+	server, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.nodeController.CloseControlTransport(); server.db.Close() })
 	insertMasterAPIAdmin(t, server.db, 1, "quick-admin", "fixture", adminapp.RoleFullAccess, adminapp.StatusActive)
 	admin := adminBearerToken(t, server, "quick-admin", "fixture")
+	if managed {
+		saved, err := server.settingsRepo.NodeControlSettings(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := settingsapp.NodeControlInput{
+			Revision: saved.Revision,
+			Enabled:  true, Mode: "custom", CustomHost: certHost,
+			PublicPort: controlTestPort(t, target), ListenPort: controlTestPort(t, endpoint),
+			BindHost: "127.0.0.1", Certificate: gatewayControlCertificate,
+		}
+		rec := adminJSONRequest(t, server, http.MethodPut, "/api/settings/node-connectivity", admin, jsonBody(t, input))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("enable dashboard listener: %d %s", rec.Code, rec.Body)
+		}
+	}
+
 	xrayPort := controlTestPort(t, unusedControlEndpoint(t))
 	serviceAddr := unusedControlEndpoint(t)
 	port := controlTestPort(t, serviceAddr)
 	if _, err := server.db.Exec(`INSERT INTO nodes(id,name,address,port,api_port,status) VALUES(1,'quick','127.0.0.1',?,?,'connecting')`, port, xrayPort); err != nil {
 		t.Fatal(err)
 	}
-	proxy := newControlTestProxy(t, "http", endpoint, endpoint, "fixture", nil)
+	proxy := newControlTestProxy(t, "http", target, endpoint, "fixture", nil)
 	secret := "fixture"
 	update := nodecontroller.TransportUpdate{Direction: controltransport.Reverse, Proxy: &controltransport.Proxy{Type: "http", Host: "127.0.0.1", Port: proxy.port, Username: "profile"}, Password: &secret}
 	if err = server.nodeController.SetControlTransport(t.Context(), 1, update); err != nil {
