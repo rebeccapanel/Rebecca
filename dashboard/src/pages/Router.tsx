@@ -2,7 +2,7 @@ import { Button } from "components/ui/button";
 import { setDashboardBase } from "utils/dashboardBase";
 
 import { BootScreen } from "../components/BootScreen";
-import { PageLoadingSkeleton } from "../components/ui";
+import { PageLoadingSkeleton } from "../components/ui/PageLoadingSkeleton";
 import {
 	type ComponentType,
 	type ReactNode,

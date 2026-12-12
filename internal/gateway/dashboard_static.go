@@ -2,23 +2,38 @@ package gateway
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
 //go:embed static/dashboard/build/*
 var embeddedDashboardBuild embed.FS
 
-var hashedDashboardAsset = regexp.MustCompile(`\.[0-9a-f]{8,}\.[^.]+$`)
+var hashedDashboardAsset = regexp.MustCompile(`^(?:assets|statics)/[^/]+[-.][A-Za-z0-9_-]{8,}\.[^./]+$`)
+
+var compressibleDashboardAsset = map[string]bool{
+	".html": true, ".js": true, ".css": true, ".json": true, ".svg": true,
+	".txt": true, ".xml": true, ".map": true, ".webmanifest": true,
+}
+
+type dashboardAsset struct {
+	etag string
+	gzip []byte
+}
 
 type dashboardFiles struct {
-	root string
-	fs   fs.FS
+	root   string
+	fs     fs.FS
+	assets sync.Map
 }
 
 func newDashboardFiles(cfg Config) *dashboardFiles {
@@ -106,7 +121,33 @@ func (d *dashboardFiles) serve(w http.ResponseWriter, r *http.Request) {
 	} else if staticAsset {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
+	asset := d.asset(name, content)
+	w.Header().Add("Vary", "Accept-Encoding")
+	if asset.gzip != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("ETag", strings.TrimSuffix(asset.etag, `"`)+`-gz"`)
+		content = asset.gzip
+	} else {
+		w.Header().Set("ETag", asset.etag)
+	}
 	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(content))
+}
+
+func (d *dashboardFiles) asset(name string, content []byte) *dashboardAsset {
+	if cached, ok := d.assets.Load(name); ok {
+		return cached.(*dashboardAsset)
+	}
+	sum := sha256.Sum256(content)
+	asset := &dashboardAsset{etag: fmt.Sprintf(`"%x"`, sum[:12])}
+	if compressibleDashboardAsset[path.Ext(name)] && len(content) > 1024 {
+		var compressed bytes.Buffer
+		writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
+		if _, err := writer.Write(content); err == nil && writer.Close() == nil && compressed.Len() < len(content) {
+			asset.gzip = compressed.Bytes()
+		}
+	}
+	cached, _ := d.assets.LoadOrStore(name, asset)
+	return cached.(*dashboardAsset)
 }
 
 func resolveDashboardFile(source fs.FS, name string) (string, bool) {
