@@ -1240,6 +1240,12 @@ function AppLayoutContent() {
 				{ label: t("sidebar.groups.system", "System") },
 				{ label: t("placeholders.menu"), path: "/placeholders" },
 			];
+		} else if (path === "/myhosts") {
+			items = [
+				{ label: t("dashboard"), path: "/" },
+				{ label: t("sidebar.groups.system", "System") },
+				{ label: t("myhosts.menu"), path: "/myhosts" },
+			];
 		} else if (path === "/phpmyadmin") {
 			items = [
 				{ label: t("dashboard"), path: "/" },

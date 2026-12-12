@@ -550,6 +550,9 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM service_hosts WHERE host_id = ?`, id); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM admin_host_preferences WHERE host_id = ?`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM hosts WHERE id = ?`, id); err != nil {
 			return err
 		}

@@ -58,6 +58,7 @@ export enum SelfPermissionToggle {
 	SelfSessions = "self_sessions",
 	Self2FA = "self_2fa",
 	SelfPlaceholders = "self_placeholders",
+	SelfMyHosts = "self_myhosts",
 }
 
 export enum AdminSudoScope {
@@ -97,6 +98,7 @@ export type AdminPermissions = {
 		self_sessions: boolean;
 		self_2fa: boolean;
 		self_placeholders: boolean;
+		self_myhosts: boolean;
 	};
 	sudo: SudoPermissionSettings;
 };

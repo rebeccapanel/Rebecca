@@ -2158,6 +2158,8 @@ export const NodesPage: FC = () => {
 				id: "tags",
 				header: t("tags.title"),
 				priority: "low",
+				width: { lg: "132px", xl: "156px" },
+				minWidth: "110px",
 				mobileVisible: true,
 				mobilePriority: 9,
 				mobileMetaLabel: t("tags.title"),

@@ -4512,5 +4512,19 @@
 	"mcp.category.settings": "Panel settings",
 	"mcp.category.backups": "Backups",
 	"mcp.category.external_apps": "External apps",
-	"mcp.category.other": "Other endpoints"
+	"mcp.category.other": "Other endpoints",
+	"myhosts.menu": "MyHosts",
+	"myhosts.title": "MyHosts",
+	"myhosts.subtitle": "Rename, reorder or hide servers for your own users only. The main hosts are not changed.",
+	"myhosts.name": "Server name",
+	"myhosts.visible": "Visible",
+	"myhosts.save": "Save",
+	"myhosts.reset": "Reset to defaults",
+	"myhosts.saved": "MyHosts saved",
+	"myhosts.resetDone": "Hosts reset to the main settings",
+	"myhosts.saveFailed": "Could not save MyHosts",
+	"myhosts.loadFailed": "Could not load your hosts",
+	"myhosts.empty": "No hosts are available in your services",
+	"myhosts.hint": "Leave a name empty to follow the main host name. New hosts appear at the end with their main name; deleted hosts are removed automatically.",
+	"admins.self.myhosts": "Customize own hosts (MyHosts)"
 }

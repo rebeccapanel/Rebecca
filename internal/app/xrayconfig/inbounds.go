@@ -1399,6 +1399,9 @@ func (r Repository) removeHostsForInboundTx(ctx context.Context, tx *sql.Tx, tag
 			return nil, err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM admin_host_preferences WHERE host_id IN (SELECT id FROM hosts WHERE inbound_tag = ?)`, tag); err != nil {
+		return nil, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hosts WHERE inbound_tag = ?`, tag); err != nil {
 		return nil, err
 	}

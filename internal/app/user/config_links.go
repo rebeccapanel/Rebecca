@@ -114,6 +114,9 @@ func BuildConfigLinks(
 		}
 	}
 
+	if len(item.HostPreferences) > 0 {
+		hosts, item.ServiceHostOrders = applyHostPreferences(hosts, item.ServiceHostOrders, item.HostPreferences)
+	}
 	selectedHosts := selectConfigHosts(hosts, item.ServiceID)
 	sortConfigHosts(selectedHosts, item.ServiceHostOrders, inboundIndex)
 	hostsByTag := make(map[string][]configHost)

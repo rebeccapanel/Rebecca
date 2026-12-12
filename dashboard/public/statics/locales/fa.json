@@ -4511,5 +4511,19 @@
 	"mcp.category.settings": "تنظیمات پنل",
 	"mcp.category.backups": "بکاپ",
 	"mcp.category.external_apps": "اپلیکیشن‌های خارجی",
-	"mcp.category.other": "سایر مسیرها"
+	"mcp.category.other": "سایر مسیرها",
+	"myhosts.menu": "MyHosts",
+	"myhosts.title": "MyHosts",
+	"myhosts.subtitle": "اسم، ترتیب و نمایش سرورها رو فقط برای کاربران خودتون تغییر بدید. هاست‌های اصلی تغییری نمی‌کنن.",
+	"myhosts.name": "اسم سرور",
+	"myhosts.visible": "نمایش",
+	"myhosts.save": "ذخیره",
+	"myhosts.reset": "بازگشت به تنظیمات اصلی",
+	"myhosts.saved": "تغییرات MyHosts ذخیره شد",
+	"myhosts.resetDone": "هاست‌ها به تنظیمات اصلی برگشتن",
+	"myhosts.saveFailed": "ذخیره‌ی MyHosts انجام نشد",
+	"myhosts.loadFailed": "بارگذاری هاست‌ها انجام نشد",
+	"myhosts.empty": "توی سرویس‌های شما هاستی وجود نداره",
+	"myhosts.hint": "اگه اسم رو خالی بذارید، اسم هاست اصلی استفاده می‌شه. هاست‌های جدید با اسم اصلی‌شون به آخر لیست اضافه می‌شن و هاست‌های حذف‌شده خودکار پاک می‌شن.",
+	"admins.self.myhosts": "شخصی‌سازی هاست‌ها (MyHosts)"
 }

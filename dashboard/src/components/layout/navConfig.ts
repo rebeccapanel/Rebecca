@@ -16,6 +16,7 @@ import {
 	LayoutGrid,
 	Link,
 	Server,
+	ServerCog,
 	Settings,
 	Settings2,
 	Bot,
@@ -118,6 +119,8 @@ export function useNavSections() {
 		(userData.role === AdminRole.Sudo &&
 			Boolean(userData.permissions?.sudo?.[AdminSudoScope.Subscriptions])) ||
 		Boolean(baseSelf.self_placeholders);
+	const canUseMyHosts =
+		!isPrivilegedAdmin && Boolean(userData.permissions?.self_permissions?.self_myhosts);
 
 	const [hasNewTutorials, setHasNewTutorials] = useState(false);
 
@@ -320,6 +323,13 @@ export function useNavSections() {
 								url: "/placeholders",
 								icon: Copy,
 								visible: canManagePlaceholders,
+							},
+							{
+								id: "myhosts",
+								title: t("myhosts.menu"),
+								url: "/myhosts",
+								icon: ServerCog,
+								visible: canUseMyHosts,
 							},
 							{
 								id: "phpmyadmin",
