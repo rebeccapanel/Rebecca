@@ -7,7 +7,9 @@ import { RadioGroup, RadioGroupItem } from "components/ui/radio-group";
 import { Checkbox } from "components/ui/checkbox";
 import { Switch } from "components/ui/switch";
 import { toast } from "components/ui/sonner";
-import { Check, CheckCheck, MailOpen, RotateCcw, Send } from "lucide-react";
+import { Check, CheckCheck, MailOpen, RotateCcw, Send, Trash2 } from "lucide-react";
+import { BulkActionBar } from "components/ui/BulkActionBar";
+import { ConfirmDialog } from "components/dialogs/ConfirmDialog";
 
 
 import { cn } from "lib/cn";
@@ -23,6 +25,7 @@ import {
 	getNotificationRecipients,
 	getNotificationRules,
 	getNotifications,
+	deleteNotifications,
 	getSentNotifications,
 	markNotificationsRead,
 	sendNotification,
@@ -39,31 +42,68 @@ const InboxPanel = () => {
 	const queryClient = useQueryClient();
 	const inbox = useQuery({ queryKey: ["notifications", "inbox"], queryFn: () =>
 		getNotifications({ limit: 100 }) });
-	const markAll = useMutation({ mutationFn: () => markNotificationsRead({ all: true }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }), });
+	const [selected, setSelected] = useState<number[]>([]);
+	const [pendingDelete, setPendingDelete] = useState<number[] | "all" | null>(null);
+	const refresh = () => {
+		setSelected([]);
+		return queryClient.invalidateQueries({ queryKey: ["notifications"] });
+	};
+	const markAll = useMutation({ mutationFn: () => markNotificationsRead({ all: true }), onSuccess: refresh });
 	const markOne = useMutation({ mutationFn: (id: number) => markNotificationsRead({ ids: [id] }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }), });
+	const markSelected = useMutation({ mutationFn: (ids: number[]) => markNotificationsRead({ ids }), onSuccess: refresh });
+	const remove = useMutation({
+		mutationFn: (target: number[] | "all") => deleteNotifications(target === "all" ? { all: true } : { ids: target }),
+		onSuccess: () => {
+			setPendingDelete(null);
+			return refresh();
+		},
+		onError: (error) => toast.error(getAPIErrorMessage(error) ?? t("notifications.inbox.deleteFailed")),
+	});
 	const items = inbox.data?.items ?? [];
+	const toggle = (id: number) =>
+		setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
 
 	return (
 		<div className="flex flex-col gap-4">
 			<BrowserNotificationsCard />
 			<div className="flex flex-row flex-wrap items-center justify-between gap-2 rounded-[14px] border border-panel-border/80! bg-panel-surface px-4 py-2.5">
-				<p className="text-[13px] font-medium text-panel-text-secondary">
-					{t("notifications.inbox.summary", {
-						unread: inbox.data?.unread ?? 0,
-						total: inbox.data?.total ?? 0,
-					})}
-				</p>
-				<Button
-					disabled={!inbox.data?.unread}
-					onClick={() => markAll.mutate()}
-					variant="outline"
-					size="sm"
-					loading={markAll.isPending}
-					className="h-8 rounded-[10px] border-panel-border! text-xs font-semibold"
-				>
-					<CheckCheck className="size-3.5 text-panel-accent" />
-					<span>{t("notifications.inbox.markAllRead")}</span>
-				</Button>
+				<div className="flex items-center gap-3">
+					<Checkbox
+						disabled={items.length === 0}
+						checked={items.length > 0 && selected.length === items.length ? true : selected.length > 0 ? "indeterminate" : false}
+						onCheckedChange={(checked) => setSelected(checked === true ? items.map((item) => item.id) : [])}
+						aria-label={t("selectAll")}
+					/>
+					<p className="text-[13px] font-medium text-panel-text-secondary">
+						{t("notifications.inbox.summary", {
+							unread: inbox.data?.unread ?? 0,
+							total: inbox.data?.total ?? 0,
+						})}
+					</p>
+				</div>
+				<div className="flex flex-wrap items-center gap-2">
+					<Button
+						disabled={!inbox.data?.unread}
+						onClick={() => markAll.mutate()}
+						variant="outline"
+						size="sm"
+						loading={markAll.isPending}
+						className="h-8 rounded-[10px] border-panel-border! text-xs font-semibold"
+					>
+						<CheckCheck className="size-3.5 text-panel-accent" />
+						<span>{t("notifications.inbox.markAllRead")}</span>
+					</Button>
+					<Button
+						disabled={!inbox.data?.total}
+						onClick={() => setPendingDelete("all")}
+						variant="outline"
+						size="sm"
+						className="h-8 rounded-[10px] border-panel-border! text-xs font-semibold text-panel-danger"
+					>
+						<Trash2 className="size-3.5" />
+						<span>{t("notifications.inbox.deleteAll")}</span>
+					</Button>
+				</div>
 			</div>
 			{items.length === 0 && (
 				<div className="flex flex-col items-center justify-center gap-2 rounded-[16px] border border-panel-border! bg-panel-surface px-6 py-10 text-center">
@@ -90,6 +130,11 @@ const InboxPanel = () => {
 						>
 							<div className="mb-1.5 flex flex-row items-start justify-between gap-3">
 								<div className="flex min-w-0 flex-wrap items-center gap-2">
+									<Checkbox
+										checked={selected.includes(item.id)}
+										onCheckedChange={() => toggle(item.id)}
+										aria-label={item.title}
+									/>
 									{isUnread ? (
 										<span className="size-2 shrink-0 rounded-full bg-panel-accent" />
 									) : null}
@@ -134,6 +179,36 @@ const InboxPanel = () => {
 					);
 				})}
 			</div>
+			<BulkActionBar selectedCount={selected.length} onClear={() => setSelected([])}>
+				<Button
+					disabled={!items.some((item) => item.read_at === null && selected.includes(item.id))}
+					onClick={() => markSelected.mutate(selected)}
+					loading={markSelected.isPending}
+					size="sm"
+					variant="outline"
+				>
+					<CheckCheck className="size-4" />
+					{t("notifications.inbox.markRead")}
+				</Button>
+				<Button onClick={() => setPendingDelete(selected)} size="sm" variant="destructive">
+					<Trash2 className="size-4" />
+					{t("delete")}
+				</Button>
+			</BulkActionBar>
+			<ConfirmDialog
+				open={pendingDelete !== null}
+				onClose={() => setPendingDelete(null)}
+				onConfirm={() => {
+					if (pendingDelete) remove.mutate(pendingDelete);
+				}}
+				title={t("notifications.inbox.deleteTitle")}
+				description={t(pendingDelete === "all" ? "notifications.inbox.deleteAllConfirm" : "notifications.inbox.deleteConfirm", {
+					count: Array.isArray(pendingDelete) ? pendingDelete.length : 0,
+				})}
+				confirmLabel={t("delete")}
+				colorScheme="red"
+				loading={remove.isPending}
+			/>
 		</div>
 	);
 };

@@ -1382,5 +1382,10 @@
 	"myhosts.loadFailed": "Could not load your hosts",
 	"myhosts.empty": "No hosts are available in your services",
 	"myhosts.hint": "Leave a name empty to follow the main host name. New hosts appear at the end with their main name; deleted hosts are removed automatically.",
-	"admins.self.myhosts": "Customize own hosts (MyHosts)"
+	"admins.self.myhosts": "Customize own hosts (MyHosts)",
+	"notifications.inbox.deleteAll": "Delete all",
+	"notifications.inbox.deleteTitle": "Delete notifications",
+	"notifications.inbox.deleteConfirm": "Delete {{count}} selected notifications? This cannot be undone.",
+	"notifications.inbox.deleteAllConfirm": "Delete all your notifications? This cannot be undone.",
+	"notifications.inbox.deleteFailed": "Could not delete notifications"
 }

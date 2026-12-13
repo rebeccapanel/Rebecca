@@ -4525,5 +4525,10 @@
 	"myhosts.loadFailed": "بارگذاری هاست‌ها انجام نشد",
 	"myhosts.empty": "توی سرویس‌های شما هاستی وجود نداره",
 	"myhosts.hint": "اگه اسم رو خالی بذارید، اسم هاست اصلی استفاده می‌شه. هاست‌های جدید با اسم اصلی‌شون به آخر لیست اضافه می‌شن و هاست‌های حذف‌شده خودکار پاک می‌شن.",
-	"admins.self.myhosts": "شخصی‌سازی هاست‌ها (MyHosts)"
+	"admins.self.myhosts": "شخصی‌سازی هاست‌ها (MyHosts)",
+	"notifications.inbox.deleteAll": "حذف همه",
+	"notifications.inbox.deleteTitle": "حذف نوتیفیکیشن‌ها",
+	"notifications.inbox.deleteConfirm": "{{count}} نوتیفیکیشن انتخاب‌شده حذف بشن؟ این کار برگشت‌پذیر نیست.",
+	"notifications.inbox.deleteAllConfirm": "همه‌ی نوتیفیکیشن‌هاتون حذف بشن؟ این کار برگشت‌پذیر نیست.",
+	"notifications.inbox.deleteFailed": "حذف نوتیفیکیشن‌ها انجام نشد"
 }
