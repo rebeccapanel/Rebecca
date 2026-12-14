@@ -8,10 +8,10 @@ import (
 )
 
 func init() {
-	goose.AddNamedMigrationContext("000079_admin_host_preferences.go", up000079AdminHostPreferences, emptyDown)
+	goose.AddNamedMigrationContext("000080_admin_host_preferences.go", up000080AdminHostPreferences, emptyDown)
 }
 
-func up000079AdminHostPreferences(ctx context.Context, tx *sql.Tx) error {
+func up000080AdminHostPreferences(ctx context.Context, tx *sql.Tx) error {
 	return createTable(ctx, tx, activeDialect(), "admin_host_preferences", `
 CREATE TABLE admin_host_preferences (
 	admin_id INTEGER NOT NULL,
