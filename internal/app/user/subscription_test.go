@@ -2265,7 +2265,7 @@ func TestBundledSubscriptionPageTemplateRendersPanelContext(t *testing.T) {
 		"id=\"aurora-links\">vless://id@example.com:443?security=tls&amp;type=ws#Alpha\n" +
 			"ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYXNz@example.net:8388#Beta\n</script>",
 	} {
-		if !strings.Contains(html, expected) {
+		if !strings.Contains(strings.ReplaceAll(html, "\r\n", "\n"), expected) {
 			t.Errorf("expected %q in rendered bundled template", expected)
 		}
 	}
