@@ -106,6 +106,13 @@ func (s Service) ConfigLinks(ctx context.Context, req ConfigLinksRequest) (Confi
 		}
 		item.ServiceHostOrders = orders[*item.ServiceID]
 	}
+	if item.HostPreferences == nil && item.AdminID != nil {
+		prefs, err := s.repo.AdminHostPreferences(ctx, []int64{*item.AdminID})
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		item.HostPreferences = prefs[*item.AdminID]
+	}
 	masks, err := s.repo.uuidMasks(ctx)
 	if err != nil {
 		return ConfigLinksResponse{}, err

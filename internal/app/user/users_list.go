@@ -100,6 +100,7 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 	var serviceOrders map[int64]map[int64]int64
 	var masks map[string][]byte
 	var serverIP string
+	var hostPreferences map[int64]map[int64]AdminHostPreference
 	if req.IncludeLinks {
 		proxiesByUser, err = r.proxiesByUser(ctx, userIDs)
 		if err != nil {
@@ -122,6 +123,16 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 			return UsersResponse{}, err
 		}
 		serverIP = r.configServerIP(ctx)
+		adminIDs := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			if row.item.AdminID != nil {
+				adminIDs = append(adminIDs, *row.item.AdminID)
+			}
+		}
+		hostPreferences, err = r.AdminHostPreferences(ctx, adminIDs)
+		if err != nil {
+			return UsersResponse{}, err
+		}
 	}
 
 	userLabels, err := labels.NewStore(r.db, r.dialect).ForIDs(ctx, labels.TypeUser, userIDs)
@@ -183,6 +194,9 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 				configUser.ServiceHostOrders = serviceOrders[*item.ServiceID]
 			}
 			configUser.Hosts = hosts
+			if item.AdminID != nil {
+				configUser.HostPreferences = hostPreferences[*item.AdminID]
+			}
 			if err := r.populateWGAddresses(ctx, &configUser, inbounds); err != nil {
 				return UsersResponse{}, err
 			}

@@ -255,11 +255,11 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 		return ConfigLinkUser{}, fmt.Errorf("user_id is required")
 	}
 	var item ConfigLinkUser
-	var dataLimit, expire, holdDuration, serviceID sql.NullInt64
+	var dataLimit, expire, holdDuration, serviceID, adminID sql.NullInt64
 	var credentialKey, flow sql.NullString
 	err := r.db.QueryRowContext(
 		ctx,
-		`SELECT id, username, COALESCE(runtime_username, username), status, COALESCE(used_traffic, 0), data_limit, expire, on_hold_expire_duration, service_id, credential_key, flow FROM users WHERE id = ? AND status != 'deleted' LIMIT 1`,
+		`SELECT id, username, COALESCE(runtime_username, username), status, COALESCE(used_traffic, 0), data_limit, expire, on_hold_expire_duration, service_id, credential_key, flow, admin_id FROM users WHERE id = ? AND status != 'deleted' LIMIT 1`,
 		userID,
 	).Scan(
 		&item.ID,
@@ -273,6 +273,7 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 		&serviceID,
 		&credentialKey,
 		&flow,
+		&adminID,
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -284,6 +285,7 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 	item.Expire = int64Ptr(expire)
 	item.OnHoldExpireDuration = int64Ptr(holdDuration)
 	item.ServiceID = int64Ptr(serviceID)
+	item.AdminID = int64Ptr(adminID)
 	if credentialKey.Valid {
 		item.CredentialKey = credentialKey.String
 	}

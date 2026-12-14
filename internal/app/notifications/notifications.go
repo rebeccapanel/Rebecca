@@ -353,6 +353,32 @@ func (s Service) MarkRead(ctx context.Context, adminID int64, ids []int64, all b
 	return res.RowsAffected()
 }
 
+func (s Service) Delete(ctx context.Context, adminID int64, ids []int64, all bool) (int64, error) {
+	if all {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM notification_recipients WHERE admin_id = ?`, adminID)
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
+	ids = uniqueIDs(ids)
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if len(ids) > maxManualIDs {
+		return 0, fmt.Errorf("%w: too many notifications", ErrInvalid)
+	}
+	args := []any{adminID}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM notification_recipients WHERE admin_id = ? AND notification_id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (s Service) Sent(ctx context.Context, senderID *int64, limit int) ([]SentItem, error) {
 	where := `n.kind = ?`
 	args := []any{KindManual}

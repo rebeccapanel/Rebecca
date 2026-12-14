@@ -668,6 +668,7 @@ export const AppSidebar: FC<AppSidebarProps> = memo(function AppSidebar({
 			path.startsWith("/settings") ||
 			path.startsWith("/notifications") ||
 			path.startsWith("/placeholders") ||
+			path.startsWith("/myhosts") ||
 			path.startsWith("/phpmyadmin") ||
 			path.startsWith("/external-apps") ||
 			path.startsWith("/ssl") ||

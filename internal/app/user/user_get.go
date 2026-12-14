@@ -136,6 +136,13 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 		configUser.Flow = *row.Flow
 	}
 	configUser.Hosts = hosts
+	if row.AdminID != nil {
+		prefs, err := r.AdminHostPreferences(ctx, []int64{*row.AdminID})
+		if err != nil {
+			return UserDetail{}, err
+		}
+		configUser.HostPreferences = prefs[*row.AdminID]
+	}
 	if err := r.populateWGAddresses(ctx, &configUser, inboundsByTag); err != nil {
 		return UserDetail{}, err
 	}

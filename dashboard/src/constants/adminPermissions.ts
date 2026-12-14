@@ -53,6 +53,7 @@ const FULL_SELF_PERMISSIONS = {
 	self_sessions: true,
 	self_2fa: true,
 	self_placeholders: true,
+	self_myhosts: true,
 };
 
 const FULL_SUDO_SCOPES = {

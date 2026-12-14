@@ -708,6 +708,76 @@ function AppLayoutContent() {
 		};
 	}, [isMobile, isRTL, sidebarDrawer]);
 
+	useEffect(() => {
+		const node = mainRef.current;
+		if (!node || !isMobile) return;
+		const threshold = 70;
+		let startX = 0;
+		let startY = 0;
+		let pull = 0;
+		let tracking = false;
+
+		const isScrolled = (target: EventTarget | null) => {
+			for (
+				let element = target instanceof HTMLElement ? target : null;
+				element && element !== node;
+				element = element.parentElement
+			) {
+				if (element.scrollTop > 0) return true;
+			}
+			return node.scrollTop > 0;
+		};
+
+		const release = () => {
+			tracking = false;
+			pull = 0;
+			node.style.transition = "transform 200ms ease";
+			node.style.transform = "";
+		};
+
+		const handleTouchStart = (event: TouchEvent) => {
+			tracking =
+				!sidebarDrawer.isOpen &&
+				event.touches.length === 1 &&
+				!isScrolled(event.target);
+			if (!tracking) return;
+			startX = event.touches[0].clientX;
+			startY = event.touches[0].clientY;
+			pull = 0;
+			node.style.transition = "";
+		};
+
+		const handleTouchMove = (event: TouchEvent) => {
+			if (!tracking) return;
+			const dx = event.touches[0].clientX - startX;
+			const dy = event.touches[0].clientY - startY;
+			if (dy <= 0 || (!pull && Math.abs(dx) > dy)) {
+				release();
+				return;
+			}
+			pull = Math.min(dy / 2, threshold * 1.5);
+			node.style.transform = `translateY(${pull}px)`;
+		};
+
+		const handleTouchEnd = () => {
+			if (!tracking) return;
+			const shouldReload = pull >= threshold;
+			release();
+			if (shouldReload) window.location.reload();
+		};
+
+		node.addEventListener("touchstart", handleTouchStart, { passive: true });
+		node.addEventListener("touchmove", handleTouchMove, { passive: true });
+		node.addEventListener("touchend", handleTouchEnd);
+		node.addEventListener("touchcancel", release);
+		return () => {
+			node.removeEventListener("touchstart", handleTouchStart);
+			node.removeEventListener("touchmove", handleTouchMove);
+			node.removeEventListener("touchend", handleTouchEnd);
+			node.removeEventListener("touchcancel", release);
+		};
+	}, [isMobile, sidebarDrawer.isOpen]);
+
 	const bottomNavItems = useMemo<BottomNavItem[]>(() => {
 		const items: BottomNavItem[] = [
 			{ key: "users", label: t("users"), to: "/users" },
@@ -1170,6 +1240,12 @@ function AppLayoutContent() {
 				{ label: t("dashboard"), path: "/" },
 				{ label: t("sidebar.groups.system", "System") },
 				{ label: t("placeholders.menu"), path: "/placeholders" },
+			];
+		} else if (path === "/myhosts") {
+			items = [
+				{ label: t("dashboard"), path: "/" },
+				{ label: t("sidebar.groups.system", "System") },
+				{ label: t("myhosts.menu"), path: "/myhosts" },
 			];
 		} else if (path === "/phpmyadmin") {
 			items = [

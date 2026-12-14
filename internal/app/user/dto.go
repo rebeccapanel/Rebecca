@@ -73,25 +73,27 @@ type ConfigLinkMetadata struct {
 }
 
 type ConfigLinkUser struct {
-	RuntimeUsername      string                     `json:"-"`
-	ID                   int64                      `json:"id"`
-	Username             string                     `json:"username"`
-	Status               string                     `json:"status"`
-	UsedTraffic          int64                      `json:"used_traffic"`
-	DataLimit            *int64                     `json:"data_limit,omitempty"`
-	Expire               *int64                     `json:"expire,omitempty"`
-	OnHoldExpireDuration *int64                     `json:"on_hold_expire_duration,omitempty"`
-	ServiceID            *int64                     `json:"service_id,omitempty"`
-	CredentialKey        string                     `json:"credential_key,omitempty"`
-	Flow                 string                     `json:"flow,omitempty"`
-	Proxies              []StoredProxy              `json:"proxies,omitempty"`
-	Inbounds             map[string][]string        `json:"inbounds,omitempty"`
-	ServiceHostOrders    map[int64]int64            `json:"service_host_orders,omitempty"`
-	XrayInboundsByTag    map[string]ResolvedInbound `json:"xray_inbounds_by_tag,omitempty"`
-	XrayInboundOrder     []string                   `json:"xray_inbound_order,omitempty"`
-	Hosts                []Host                     `json:"hosts,omitempty"`
-	ServerIP             string                     `json:"server_ip,omitempty"`
-	WireGuardAddresses   map[string]string          `json:"wireguard_addresses,omitempty"`
+	RuntimeUsername      string                        `json:"-"`
+	ID                   int64                         `json:"id"`
+	Username             string                        `json:"username"`
+	Status               string                        `json:"status"`
+	UsedTraffic          int64                         `json:"used_traffic"`
+	DataLimit            *int64                        `json:"data_limit,omitempty"`
+	Expire               *int64                        `json:"expire,omitempty"`
+	OnHoldExpireDuration *int64                        `json:"on_hold_expire_duration,omitempty"`
+	ServiceID            *int64                        `json:"service_id,omitempty"`
+	CredentialKey        string                        `json:"credential_key,omitempty"`
+	Flow                 string                        `json:"flow,omitempty"`
+	Proxies              []StoredProxy                 `json:"proxies,omitempty"`
+	Inbounds             map[string][]string           `json:"inbounds,omitempty"`
+	ServiceHostOrders    map[int64]int64               `json:"service_host_orders,omitempty"`
+	XrayInboundsByTag    map[string]ResolvedInbound    `json:"xray_inbounds_by_tag,omitempty"`
+	XrayInboundOrder     []string                      `json:"xray_inbound_order,omitempty"`
+	Hosts                []Host                        `json:"hosts,omitempty"`
+	ServerIP             string                        `json:"server_ip,omitempty"`
+	WireGuardAddresses   map[string]string             `json:"wireguard_addresses,omitempty"`
+	AdminID              *int64                        `json:"-"`
+	HostPreferences      map[int64]AdminHostPreference `json:"-"`
 }
 
 type UserListItem struct {
