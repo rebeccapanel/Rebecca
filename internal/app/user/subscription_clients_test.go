@@ -742,6 +742,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	statements := []string{
+		`CREATE TABLE admin_host_preferences (admin_id INTEGER NOT NULL, host_id INTEGER NOT NULL, remark TEXT NULL, sort INTEGER DEFAULT 0, enabled BOOLEAN DEFAULT 1, PRIMARY KEY (admin_id, host_id))`,
 		`CREATE TABLE auth_secrets (id INTEGER PRIMARY KEY, subscription_secret_key TEXT)`,
 		`CREATE TABLE panel_settings (id INTEGER PRIMARY KEY, default_subscription_type TEXT)`,
 		`CREATE TABLE subscription_settings (
@@ -759,6 +760,8 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 		`CREATE TABLE admins (
 			id INTEGER PRIMARY KEY,
 			username TEXT,
+			role TEXT DEFAULT 'standard',
+			permissions TEXT DEFAULT '{}',
 			subscription_domain TEXT NULL,
 			subscription_settings TEXT NULL
 		)`,
