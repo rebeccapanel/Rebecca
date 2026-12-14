@@ -97,6 +97,8 @@ type Manager struct {
 	run            Runner
 	operationMutex sync.Mutex
 	nodeIssuer     NodeIssuer
+
+	controlCertificateGuard func(context.Context, string, *tls.Certificate) error
 }
 
 func NewManager(db *sql.DB, cfg Config) *Manager {
@@ -339,7 +341,7 @@ func (m *Manager) Import(ctx context.Context, request ImportRequest) (Record, er
 	}
 	defer m.operationMutex.Unlock()
 
-	domain, err := normalizeDomain(request.Domain)
+	domain, err := normalizeRecordName(request.Domain)
 	if err != nil {
 		return Record{}, err
 	}
@@ -521,6 +523,12 @@ func (m *Manager) Revoke(ctx context.Context, domain string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
+	if m.controlCertificateGuard != nil {
+		if err := m.controlCertificateGuard(ctx, record.Domain, nil); err != nil {
+			return Record{}, err
+		}
+	}
+
 	if record.Status == "revoked" {
 		return record, nil
 	}
@@ -608,6 +616,12 @@ func (m *Manager) Delete(ctx context.Context, domain string) error {
 	if err != nil {
 		return err
 	}
+	if m.controlCertificateGuard != nil {
+		if err := m.controlCertificateGuard(ctx, record.Domain, nil); err != nil {
+			return err
+		}
+	}
+
 	dir := filepath.Join(m.baseDir, record.Domain)
 	if err := ensureChildPath(m.baseDir, dir); err != nil {
 		return err
@@ -651,6 +665,16 @@ func (m *Manager) store(ctx context.Context, domain string, adminID *int64, emai
 	for _, name := range append([]string{domain}, altNames...) {
 		if err := leaf.VerifyHostname(name); err != nil {
 			return Record{}, fmt.Errorf("certificate does not cover %s: %w", name, err)
+		}
+	}
+	if m.controlCertificateGuard != nil {
+		certificate, err := tls.X509KeyPair(pair.CertificatePEM, pair.PrivateKeyPEM)
+		if err != nil {
+			return Record{}, err
+		}
+		certificate.Leaf = leaf
+		if err := m.controlCertificateGuard(ctx, domain, &certificate); err != nil {
+			return Record{}, err
 		}
 	}
 	dir := filepath.Join(m.baseDir, domain)

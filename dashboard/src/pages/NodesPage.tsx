@@ -526,6 +526,7 @@ export const NodesPage: FC = () => {
 	const { userData, getUserIsSuccess } = useGetUser();
 	const canManageNodes =
 		getUserIsSuccess && Boolean(userData.permissions?.sections.nodes);
+	const canConfigureConnectivity = userData?.role === "full_access";
 	const onEditingNodes = useDashboard((state) => state.onEditingNodes);
 	const {
 		data: nodes,
@@ -2770,6 +2771,7 @@ export const NodesPage: FC = () => {
 			/>
 
 			<NodeFormModal
+				canConfigureConnectivity={canConfigureConnectivity}
 				open={isAddNodeOpen}
 				onClose={() => setAddNodeOpen(false)}
 				mutate={addNodeMutate}
@@ -2787,6 +2789,7 @@ export const NodesPage: FC = () => {
 				}}
 			/>
 			<NodeFormModal
+				canConfigureConnectivity={canConfigureConnectivity}
 				open={!!editingNode}
 				onClose={() => setEditingNode(null)}
 				node={editingNode || undefined}

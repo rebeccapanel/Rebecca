@@ -4,14 +4,14 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
+
+	"github.com/rebeccapanel/rebecca/internal/platform/keyfile"
 	"sync/atomic"
 )
 
@@ -34,18 +34,18 @@ func LoadProxyPasswords(ctx context.Context, db *sql.DB, path string) (*ProxyPas
 
 // Reload verifies restored credentials before replacing the active key.
 func (p *ProxyPasswords) Reload(ctx context.Context, db *sql.DB, path string) error {
-	key, err := readProxyKey(path)
+	key, err := keyfile.Read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		var existing int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM nodes WHERE proxy_password_sealed IS NOT NULL`).Scan(&existing); err != nil {
 			return err
 		}
 		if existing == 0 {
-			if err := createProxyKey(path); err != nil {
+			if err := keyfile.Create(path); err != nil {
 				return err
 			}
 		}
-		key, err = readProxyKey(path)
+		key, err = keyfile.Read(path)
 	}
 	if err != nil {
 		return fmt.Errorf("read forward-proxy key %q: %w", path, err)
@@ -64,55 +64,6 @@ func (p *ProxyPasswords) Reload(ctx context.Context, db *sql.DB, path string) er
 	}
 	p.cipher.Store(passwords)
 	return nil
-}
-
-func readProxyKey(path string) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() != 32 {
-		return nil, errors.New("key must be a private regular file containing 32 bytes")
-	}
-	key := make([]byte, 32)
-	if _, err := file.ReadAt(key, 0); err != nil {
-		return nil, err
-	}
-	return key, nil
-}
-
-func createProxyKey(path string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(dir, ".proxy-key-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(key)
-	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	if err := os.Link(file.Name(), path); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	return parent.Sync()
 }
 
 func (p *ProxyPasswords) Column() string {

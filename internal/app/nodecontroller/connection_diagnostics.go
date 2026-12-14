@@ -56,10 +56,10 @@ func (c Controller) DiagnoseConnection(ctx context.Context, nodeID int64) (Conne
 		if transport.IdentityRevoked {
 			return finish("failed", "reverse_session", "identity_revoked")
 		}
-		if !c.ReverseControlAvailable() {
+		if !c.ControlListenerBound() {
 			return finish("failed", "reverse_session", "listener_unavailable")
 		}
-		client = c.control.hub.client(nodeID, transport.ActiveGeneration)
+		client = c.control.hub().client(nodeID, transport.ActiveGeneration)
 		if client == nil {
 			return finish("waiting", "reverse_session", "waiting_for_node")
 		}

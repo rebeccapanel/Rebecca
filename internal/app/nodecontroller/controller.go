@@ -1125,10 +1125,10 @@ func (c Controller) dial(ctx context.Context, nodeID int64) (*nodeclient.Client,
 			if transport.IdentityRevoked {
 				return nil, node, status.Error(codes.FailedPrecondition, "reverse node identity is revoked")
 			}
-			if c.control.hub == nil {
+			if !c.ControlListenerBound() {
 				return nil, node, ErrControlNotConfigured
 			}
-			client := c.control.hub.client(nodeID, transport.ActiveGeneration)
+			client := c.control.hub().client(nodeID, transport.ActiveGeneration)
 			if client == nil {
 				return nil, node, c.transportDialError(nodeID, transport.ActiveGeneration)
 			}
