@@ -7,9 +7,11 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,7 +125,7 @@ func (d *dashboardFiles) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	asset := d.asset(name, content)
 	w.Header().Add("Vary", "Accept-Encoding")
-	if asset.gzip != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if asset.gzip != nil && acceptsDashboardGzip(r.Header.Get("Accept-Encoding")) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Set("ETag", strings.TrimSuffix(asset.etag, `"`)+`-gz"`)
 		content = asset.gzip
@@ -131,6 +133,21 @@ func (d *dashboardFiles) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", asset.etag)
 	}
 	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(content))
+}
+
+func acceptsDashboardGzip(header string) bool {
+	for _, value := range strings.Split(header, ",") {
+		coding, params, err := mime.ParseMediaType(strings.TrimSpace(value))
+		if err != nil || !strings.EqualFold(coding, "gzip") {
+			continue
+		}
+		if q, ok := params["q"]; ok {
+			quality, err := strconv.ParseFloat(q, 64)
+			return err == nil && quality > 0 && quality <= 1
+		}
+		return true
+	}
+	return false
 }
 
 func (d *dashboardFiles) asset(name string, content []byte) *dashboardAsset {
