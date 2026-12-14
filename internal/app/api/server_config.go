@@ -50,6 +50,9 @@ type Config struct {
 	WebhookSendInterval          string
 	WebhookMaxRetries            int
 	WebhookRetryInterval         string
+
+	NodeControlKeyFile                     string
+	PanelDomain, PanelTLSCert, PanelTLSKey string
 }
 
 func LoadConfig() (Config, error) {
@@ -73,6 +76,10 @@ func LoadConfig() (Config, error) {
 			CertificateFile: lookup("REBECCA_CONTROL_TLS_CERT"), KeyFile: lookup("REBECCA_CONTROL_TLS_KEY"),
 			TrustFile: lookup("REBECCA_CONTROL_TLS_CA"), StateKey: lookup("REBECCA_CONTROL_STATE_KEY"),
 		},
+		NodeControlKeyFile:           filepath.Join(dataDir, "node-control.key"),
+		PanelDomain:                  lookup("REBECCA_PANEL_DOMAIN"),
+		PanelTLSCert:                 lookup("UVICORN_SSL_CERTFILE"),
+		PanelTLSKey:                  lookup("UVICORN_SSL_KEYFILE"),
 		NodeInstallArtifactDir:       firstNonEmpty(lookup("REBECCA_NODE_INSTALL_ARTIFACT_DIR"), filepath.Join(dataDir, "node-install")),
 		NodeProxyKeyFile:             firstNonEmpty(lookup("REBECCA_NODE_PROXY_KEY_FILE"), filepath.Join(dataDir, "node-proxy.key")),
 		Database:                     lookup("SQLALCHEMY_DATABASE_URL", "DATABASE_URL"),

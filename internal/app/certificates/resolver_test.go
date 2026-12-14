@@ -446,7 +446,7 @@ func clientHello(serverName string) *tls.ClientHelloInfo {
 
 func mustLoadCertificate(t *testing.T, cert, key string) *tls.Certificate {
 	t.Helper()
-	pair, err := loadCertificate(cert, key)
+	pair, err := LoadCertificate(cert, key)
 	if err != nil {
 		t.Fatal(err)
 	}

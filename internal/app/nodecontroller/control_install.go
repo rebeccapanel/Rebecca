@@ -80,7 +80,7 @@ func (c Controller) IssueInstall(ctx context.Context, id int64, generation uint6
 		return InstallTicket{}, err
 	}
 	ticket := InstallTicket{base64.RawURLEncoding.EncodeToString(nonce[:]), time.Now().Add(15 * time.Minute).Unix()}
-	err := changedOne(c.repo.db.ExecContext(ctx, `UPDATE node_control_transports SET install_digest=?,install_expiry=?,install_generation=desired_generation WHERE `+installable+` AND desired_generation=? AND (desired_direction='master_to_node' OR ?)`, installDigest(ticket.Token), ticket.Expires, id, generation, c.control.hub != nil))
+	err := changedOne(c.repo.db.ExecContext(ctx, `UPDATE node_control_transports SET install_digest=?,install_expiry=?,install_generation=desired_generation WHERE `+installable+` AND desired_generation=? AND (desired_direction='master_to_node' OR ?)`, installDigest(ticket.Token), ticket.Expires, id, generation, c.ReverseControlAvailable()))
 	if errors.Is(err, ErrInstallDenied) {
 		return InstallTicket{}, ErrTransportConflict
 	}
@@ -98,7 +98,7 @@ func (c Controller) InstallPlan(ctx context.Context, id int64, token string) (In
 	err := c.repo.db.QueryRowContext(ctx, `SELECT nodes.port, nodes.api_port,
         desired_direction, desired_generation, profile
         FROM node_control_transports JOIN nodes ON nodes.id=node_id WHERE `+validInstall+` AND (desired_direction='master_to_node' OR ?)`,
-		id, installDigest(token), time.Now().Unix(), c.control.hub != nil).Scan(&plan.Port, &plan.APIPort,
+		id, installDigest(token), time.Now().Unix(), c.ReverseControlAvailable()).Scan(&plan.Port, &plan.APIPort,
 		&saved.Direction, &saved.Generation, &profileJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InstallPlan{}, ErrInstallDenied
