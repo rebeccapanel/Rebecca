@@ -398,19 +398,72 @@ func TestSendUserPushTest(t *testing.T) {
 
 func TestFormatUserAlertMessagesLocalized(t *testing.T) {
 	now := testNow.Unix()
-	fa80 := formatUserAlertMessage(UserAlertUsage80, "fa", "SkyLink", 8*1024*1024*1024, 10*1024*1024*1024, 0, now)
-	if fa80.Dir != "rtl" || fa80.Lang != "fa" || !strings.Contains(fa80.Title, "SkyLink") || !strings.Contains(fa80.Title, "80%") {
-		t.Fatalf("unexpected fa 80%% message: %+v", fa80)
+	const giB = int64(1024 * 1024 * 1024)
+	const miB = int64(1024 * 1024)
+
+	fa80 := formatUserAlertMessage(UserAlertUsage80, "fa", "SkyLink", 85_920_822_067, 100*giB, 0, now)
+	if fa80.Dir != "rtl" || fa80.Lang != "fa" {
+		t.Fatalf("unexpected fa 80%% metadata: %+v", fa80)
 	}
-	enLim := formatUserAlertMessage(UserAlertLimited, "en", "SkyLink", 10*1024*1024*1024, 10*1024*1024*1024, 0, now)
+	if !strings.HasPrefix(fa80.Title, bidiRLM+"مصرف ") || !strings.Contains(fa80.Title, bidiLRI+"۸۰٪"+bidiPDI) || !strings.Contains(fa80.Title, bidiFSI+"SkyLink"+bidiPDI) {
+		t.Fatalf("unexpected fa 80%% title: %q", fa80.Title)
+	}
+	if !strings.HasPrefix(fa80.Body, bidiRLM) || !strings.Contains(fa80.Body, "۸۰.۰۲ از ۱۰۰"+nbsp+"گیگابایت") || !strings.Contains(fa80.Body, "۱۹.۹۸"+nbsp+"گیگابایت باقی‌مانده") {
+		t.Fatalf("unexpected fa 80%% body: %q", fa80.Body)
+	}
+	if strings.ContainsAny(fa80.Body, "0123456789GBMBKBTB") {
+		t.Fatalf("fa 80%% body must not contain ASCII digits or Latin units: %q", fa80.Body)
+	}
+
+	// Cross-unit pair keeps both units explicit (e.g. 850 MB of 1 GB).
+	fa80Cross := formatUserAlertMessage(UserAlertUsage80, "fa", "SkyLink", 850*miB, 1*giB, 0, now)
+	if !strings.Contains(fa80Cross.Body, "۸۵۰"+nbsp+"مگابایت از ۱"+nbsp+"گیگابایت") {
+		t.Fatalf("unexpected fa cross-unit body: %q", fa80Cross.Body)
+	}
+
+	fa95 := formatUserAlertMessage(UserAlertUsage95, "fa", "SkyLink", 95*giB, 100*giB, 0, now)
+	if !strings.HasPrefix(fa95.Title, bidiRLM+"هشدار مصرف ") || !strings.Contains(fa95.Title, bidiLRI+"۹۵٪"+bidiPDI) || !strings.Contains(fa95.Body, "تنها ۵ از ۱۰۰"+nbsp+"گیگابایت باقی‌مانده") {
+		t.Fatalf("unexpected fa 95%% message: %+v", fa95)
+	}
+
+	faExp := formatUserAlertMessage(UserAlertExpiry24h, "fa", "", 0, 0, now+5*3600, now)
+	if faExp.Dir != "rtl" || !strings.HasPrefix(faExp.Title, bidiRLM) || !strings.Contains(faExp.Title, "۵"+nbsp+"ساعت تا انقضا") || strings.Contains(faExp.Title, "·") {
+		t.Fatalf("unexpected fa 24h message: %+v", faExp)
+	}
+	faExp1h := formatUserAlertMessage(UserAlertExpiry24h, "fa", "SkyLink", 0, 0, now+1800, now)
+	if !strings.Contains(faExp1h.Title, "کمتر از ۱"+nbsp+"ساعت تا انقضا") || !strings.Contains(faExp1h.Title, bidiFSI+"SkyLink"+bidiPDI) {
+		t.Fatalf("unexpected fa <1h message: %+v", faExp1h)
+	}
+
+	faLim := formatUserAlertMessage(UserAlertLimited, "fa", "SkyLink", 100*giB, 100*giB, 0, now)
+	if !strings.HasPrefix(faLim.Title, bidiRLM+"اتمام حجم اشتراک") || !strings.Contains(faLim.Body, "۱۰۰"+nbsp+"گیگابایت") {
+		t.Fatalf("unexpected fa limited message: %+v", faLim)
+	}
+	faExpired := formatUserAlertMessage(UserAlertExpired, "fa", "SkyLink", 0, 0, now-10, now)
+	if !strings.HasPrefix(faExpired.Title, bidiRLM+"انقضای اشتراک") || !strings.HasPrefix(faExpired.Body, bidiRLM) {
+		t.Fatalf("unexpected fa expired message: %+v", faExpired)
+	}
+	faTest := formatUserTestMessage("fa", "SkyLink")
+	if !strings.HasPrefix(faTest.Title, bidiRLM+"هشدارها فعال شد") || !strings.Contains(faTest.Title, bidiFSI+"SkyLink"+bidiPDI) || !strings.HasPrefix(faTest.Body, bidiRLM) {
+		t.Fatalf("unexpected fa test message: %+v", faTest)
+	}
+
+	// Verify Persian byte formatter edge cases (zero, bytes, rollover).
+	if got := formatBytesFA(0); got != "۰"+nbsp+"بایت" {
+		t.Fatalf("formatBytesFA(0) = %q", got)
+	}
+	if got := formatBytesFA(512); got != "۵۱۲"+nbsp+"بایت" {
+		t.Fatalf("formatBytesFA(512) = %q", got)
+	}
+	if got := formatBytesFA(1024*1024 - 1); got != "۱"+nbsp+"مگابایت" {
+		t.Fatalf("formatBytesFA(1MiB-1) rollover = %q", got)
+	}
+
+	enLim := formatUserAlertMessage(UserAlertLimited, "en", "SkyLink", 10*giB, 10*giB, 0, now)
 	if enLim.Dir != "ltr" || enLim.Lang != "en" || !strings.Contains(enLim.Title, "Data limit reached") {
 		t.Fatalf("unexpected en limited message: %+v", enLim)
 	}
-	faExp := formatUserAlertMessage(UserAlertExpiry24h, "fa", "", 0, 0, now+5*3600, now)
-	if faExp.Dir != "rtl" || !strings.Contains(faExp.Title, "5") {
-		t.Fatalf("unexpected fa 24h message: %+v", faExp)
-	}
-	ru80 := formatUserAlertMessage(UserAlertUsage80, "ru-RU", "SkyLink", 8*1024*1024*1024, 10*1024*1024*1024, 0, now)
+	ru80 := formatUserAlertMessage(UserAlertUsage80, "ru-RU", "SkyLink", 8*giB, 10*giB, 0, now)
 	if ru80.Dir != "ltr" || ru80.Lang != "ru" || !strings.Contains(ru80.Title, "80%") {
 		t.Fatalf("unexpected ru 80%% message: %+v", ru80)
 	}

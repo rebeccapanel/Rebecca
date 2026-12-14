@@ -932,17 +932,88 @@ func evaluateUserAlertState(status string, usedTraffic int64, dataLimit int64, e
 	return alerts, nextMask
 }
 
+const (
+	bidiRLM = "\u200F" // Right-to-Left Mark: forces RTL base direction on Android/iOS notifications
+	bidiLRI = "\u2066" // Left-to-Right Isolate: keeps Persian percent runs (۸۰٪) from flipping
+	bidiFSI = "\u2068" // First-Strong Isolate: isolates Latin or Persian brand names safely
+	bidiPDI = "\u2069" // Pop Directional Isolate
+	nbsp    = "\u00A0" // Non-breaking space: prevents splitting numbers from their Persian units
+)
+
+var persianDigitsReplacer = strings.NewReplacer(
+	"0", "۰",
+	"1", "۱",
+	"2", "۲",
+	"3", "۳",
+	"4", "۴",
+	"5", "۵",
+	"6", "۶",
+	"7", "۷",
+	"8", "۸",
+	"9", "۹",
+)
+
+func toPersianDigits(s string) string {
+	return persianDigitsReplacer.Replace(s)
+}
+
+func formatPersianPercent(percent int64) string {
+	return bidiLRI + toPersianDigits(fmt.Sprintf("%d", percent)) + "٪" + bidiPDI
+}
+
+func formatPersianTitle(headline string, brand string) string {
+	name := strings.TrimSpace(brand)
+	if name == "" {
+		return bidiRLM + headline
+	}
+	return bidiRLM + headline + " · " + bidiFSI + name + bidiPDI
+}
+
+func formatBytesPartsFA(value int64) (string, string) {
+	if value <= 0 {
+		return "۰", "بایت"
+	}
+	units := []string{"بایت", "کیلوبایت", "مگابایت", "گیگابایت", "ترابایت"}
+	size := float64(value)
+	unit := 0
+	for size >= byteStep && unit < len(units)-1 {
+		size /= byteStep
+		unit++
+	}
+	if unit == 0 {
+		return toPersianDigits(fmt.Sprintf("%d", value)), units[0]
+	}
+	formatted := fmt.Sprintf("%.2f", size)
+	if formatted == "1024.00" && unit < len(units)-1 {
+		size /= byteStep
+		unit++
+		formatted = fmt.Sprintf("%.2f", size)
+	}
+	formatted = strings.TrimRight(strings.TrimRight(formatted, "0"), ".")
+	return toPersianDigits(formatted), units[unit]
+}
+
+func formatBytesFA(value int64) string {
+	numStr, unit := formatBytesPartsFA(value)
+	return numStr + nbsp + unit
+}
+
+func formatBytesPairFA(part int64, total int64) string {
+	partNum, partUnit := formatBytesPartsFA(part)
+	totalNum, totalUnit := formatBytesPartsFA(total)
+	if partUnit == totalUnit {
+		return partNum + " از " + totalNum + nbsp + totalUnit
+	}
+	return partNum + nbsp + partUnit + " از " + totalNum + nbsp + totalUnit
+}
+
 func formatUserTestMessage(lang string, brand string) pushMessage {
 	lang = NormalizePushLang(lang)
 	switch lang {
 	case "fa":
-		name := brand
-		if name == "" {
-			name = "اشتراک"
-		}
 		return pushMessage{
-			Title: name + " · هشدارها فعال شد",
-			Body:  "پیش از اتمام حجم یا انقضای اشتراک، از طریق نوتیفیکیشن به شما اطلاع می‌دهیم.",
+			Title: formatPersianTitle("هشدارها فعال شد", brand),
+			Body:  bidiRLM + "پیش از اتمام حجم یا انقضای اشتراک مطلع می‌شوید",
 			Tag:   "rebecca-sub-test",
 			Icon:  pushIcon,
 			Dir:   "rtl",
@@ -1010,41 +1081,38 @@ func formatUserAlertMessage(alertMask int64, lang string, brand string, usedTraf
 
 	switch lang {
 	case "fa":
-		name := brand
-		if name == "" {
-			name = "اشتراک"
-		}
 		msg := pushMessage{Icon: pushIcon, Dir: "rtl", Lang: "fa"}
 		switch alertMask {
 		case UserAlertUsage80:
 			msg.Tag = "rebecca-sub-usage-80"
-			msg.Title = fmt.Sprintf("%s · %d%% حجم مصرف شد", name, percent)
-			msg.Body = fmt.Sprintf("%s از %s مصرف شده است (%s باقی‌مانده).", formatBytes(usedTraffic), formatBytes(dataLimit), formatBytes(remaining))
+			msg.Title = formatPersianTitle(fmt.Sprintf("مصرف %s حجم", formatPersianPercent(percent)), brand)
+			msg.Body = fmt.Sprintf("%s%s · %s باقی‌مانده", bidiRLM, formatBytesPairFA(usedTraffic, dataLimit), formatBytesFA(remaining))
 		case UserAlertUsage95:
 			msg.Tag = "rebecca-sub-usage-95"
-			msg.Title = fmt.Sprintf("%s · حجم رو به اتمام است (%d%%)", name, percent)
-			msg.Body = fmt.Sprintf("تنها %s از %s باقی مانده است. برای جلوگیری از قطعی تمدید کنید.", formatBytes(remaining), formatBytes(dataLimit))
+			msg.Title = formatPersianTitle(fmt.Sprintf("هشدار مصرف %s حجم", formatPersianPercent(percent)), brand)
+			msg.Body = fmt.Sprintf("%sتنها %s باقی‌مانده · برای جلوگیری از قطعی تمدید کنید", bidiRLM, formatBytesPairFA(remaining, dataLimit))
 		case UserAlertExpiry24h:
 			msg.Tag = "rebecca-sub-expiry-24h"
 			if hoursLeft <= 1 {
-				msg.Title = name + " · کمتر از ۱ ساعت تا انقضا"
-				msg.Body = "اشتراک شما کمتر از ۱ ساعت دیگر منقضی می‌شود. برای جلوگیری از قطعی تمدید کنید."
+				msg.Title = formatPersianTitle("کمتر از ۱"+nbsp+"ساعت تا انقضا", brand)
+				msg.Body = bidiRLM + "اشتراک شما به‌زودی منقضی می‌شود · برای جلوگیری از قطعی تمدید کنید"
 			} else {
-				msg.Title = fmt.Sprintf("%s · حدود %d ساعت تا انقضا", name, hoursLeft)
-				msg.Body = fmt.Sprintf("اشتراک شما حدود %d ساعت دیگر منقضی می‌شود. برای جلوگیری از قطعی تمدید کنید.", hoursLeft)
+				hoursFA := toPersianDigits(fmt.Sprintf("%d", hoursLeft))
+				msg.Title = formatPersianTitle(hoursFA+nbsp+"ساعت تا انقضا", brand)
+				msg.Body = fmt.Sprintf("%sحدود %s%sساعت تا پایان اشتراک · برای جلوگیری از قطعی تمدید کنید", bidiRLM, hoursFA, nbsp)
 			}
 		case UserAlertLimited:
 			msg.Tag = "rebecca-sub-limited"
-			msg.Title = name + " · حجم اشتراک تمام شد"
+			msg.Title = formatPersianTitle("اتمام حجم اشتراک", brand)
 			if dataLimit > 0 {
-				msg.Body = fmt.Sprintf("حجم %s اشتراک شما به پایان رسید. برای اتصال مجدد تمدید کنید.", formatBytes(dataLimit))
+				msg.Body = fmt.Sprintf("%sحجم %s به پایان رسید · برای اتصال مجدد تمدید کنید", bidiRLM, formatBytesFA(dataLimit))
 			} else {
-				msg.Body = "حجم اشتراک شما به پایان رسید. برای اتصال مجدد تمدید کنید."
+				msg.Body = bidiRLM + "حجم اشتراک به پایان رسید · برای اتصال مجدد تمدید کنید"
 			}
 		case UserAlertExpired:
 			msg.Tag = "rebecca-sub-expired"
-			msg.Title = name + " · اشتراک منقضی شد"
-			msg.Body = "مهلت اشتراک شما به پایان رسید. برای اتصال مجدد اشتراک خود را تمدید کنید."
+			msg.Title = formatPersianTitle("انقضای اشتراک", brand)
+			msg.Body = bidiRLM + "مهلت اشتراک به پایان رسید · برای اتصال مجدد تمدید کنید"
 		}
 		return msg
 
