@@ -166,6 +166,8 @@ func (r Repository) subscriptionSettings(ctx context.Context) (SubscriptionSetti
 	if value := jsonvalue.String(row["subscription_update_interval"]); value != "" {
 		result.SubscriptionUpdateInterval = value
 	}
+	result.SubscriptionAnnounce = strings.TrimSpace(jsonvalue.String(row["subscription_announce"]))
+	result.SubscriptionAnnounceURL = strings.TrimSpace(jsonvalue.String(row["subscription_announce_url"]))
 	result.SubscriptionPorts = normalizePorts(row["subscription_ports"])
 	result.SubscriptionAliases = normalizeAliases(row["subscription_aliases"])
 	result.ClientRoutingRules = normalizeClientRoutingRules(row["client_routing_rules"])

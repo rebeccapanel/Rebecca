@@ -326,6 +326,8 @@ type SubscriptionSettings struct {
 	SubscriptionProfileTitle       string                         `json:"subscription_profile_title"`
 	SubscriptionSupportURL         string                         `json:"subscription_support_url"`
 	SubscriptionUpdateInterval     string                         `json:"subscription_update_interval"`
+	SubscriptionAnnounce           string                         `json:"subscription_announce"`
+	SubscriptionAnnounceURL        string                         `json:"subscription_announce_url"`
 	SubscriptionPath               string                         `json:"subscription_path"`
 	SubscriptionPorts              []int                          `json:"subscription_ports"`
 	SubscriptionAliases            []string                       `json:"subscription_aliases"`

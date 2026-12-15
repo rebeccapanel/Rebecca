@@ -97,6 +97,8 @@ func effectiveSubscriptionSettings(base SubscriptionSettings, admin AdminLinkSet
 		SubscriptionProfileTitle:       jsonvalue.FirstNonEmpty(base.SubscriptionProfileTitle, "Subscription"),
 		SubscriptionSupportURL:         jsonvalue.FirstNonEmpty(base.SubscriptionSupportURL, "https://t.me/"),
 		SubscriptionUpdateInterval:     jsonvalue.FirstNonEmpty(base.SubscriptionUpdateInterval, "12"),
+		SubscriptionAnnounce:           base.SubscriptionAnnounce,
+		SubscriptionAnnounceURL:        base.SubscriptionAnnounceURL,
 		SubscriptionPath:               normalizePath(base.SubscriptionPath),
 		SubscriptionPorts:              normalizePorts(base.SubscriptionPorts),
 		SubscriptionAliases:            append([]string{}, base.SubscriptionAliases...),
@@ -131,6 +133,14 @@ func effectiveSubscriptionSettings(base SubscriptionSettings, admin AdminLinkSet
 		case "subscription_update_interval":
 			if text, ok := coerceString(value); ok && text != "" {
 				effective.SubscriptionUpdateInterval = text
+			}
+		case "subscription_announce":
+			if text, ok := coerceString(value); ok && strings.TrimSpace(text) != "" {
+				effective.SubscriptionAnnounce = strings.TrimSpace(text)
+			}
+		case "subscription_announce_url":
+			if text, ok := coerceString(value); ok && strings.TrimSpace(text) != "" {
+				effective.SubscriptionAnnounceURL = strings.TrimSpace(text)
 			}
 		case "subscription_path":
 			if text, ok := coerceString(value); ok {

@@ -1143,7 +1143,7 @@ func selectSubscriptionClientType(userAgent string, settings SubscriptionSetting
 }
 
 func subscriptionHeaders(user UserDetail, req SubscriptionRenderRequest, settings SubscriptionSettings) map[string]string {
-	return map[string]string{
+	headers := map[string]string{
 		"content-disposition":     `attachment; filename="` + user.Username + `"`,
 		"profile-web-page-url":    req.URL,
 		"support-url":             strings.TrimSpace(settings.SubscriptionSupportURL),
@@ -1151,6 +1151,23 @@ func subscriptionHeaders(user UserDetail, req SubscriptionRenderRequest, setting
 		"profile-update-interval": jsonvalue.FirstNonEmpty(settings.SubscriptionUpdateInterval, "12"),
 		"subscription-userinfo":   fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d", user.UsedTraffic, int64OrZero(user.DataLimit), int64OrZero(user.Expire)),
 	}
+	variables := configFormatVariables(ConfigLinkUser{
+		ID:                   user.ID,
+		Username:             user.Username,
+		Status:               user.Status,
+		UsedTraffic:          user.UsedTraffic,
+		DataLimit:            user.DataLimit,
+		Expire:               user.Expire,
+		OnHoldExpireDuration: user.OnHoldExpireDuration,
+	})
+	variables["url"] = req.URL
+	if announce := strings.TrimSpace(applyFormat(settings.SubscriptionAnnounce, variables)); announce != "" {
+		headers["announce"] = "base64:" + base64.StdEncoding.EncodeToString([]byte(announce))
+	}
+	if announceURL := strings.TrimSpace(applyFormat(settings.SubscriptionAnnounceURL, variables)); announceURL != "" {
+		headers["announce-url"] = announceURL
+	}
+	return headers
 }
 
 func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, req SubscriptionRenderRequest, settings SubscriptionSettings) (string, error) {

@@ -9,7 +9,10 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+const maxSubscriptionAnnounceLength = 128
 
 const (
 	defaultSubscriptionType              = "key"
@@ -230,6 +233,14 @@ func (r Repository) UpdateSubscriptionSettings(ctx context.Context, raw map[stri
 			}
 			encoded, _ := json.Marshal(rules)
 			add(key, string(encoded))
+		case "subscription_announce":
+			announce := strings.TrimSpace(rawStringDefault(value, ""))
+			if utf8.RuneCountInString(announce) > maxSubscriptionAnnounceLength {
+				return SubscriptionSettings{}, fmt.Errorf("subscription_announce must be %d characters or less", maxSubscriptionAnnounceLength)
+			}
+			add(key, announce)
+		case "subscription_announce_url":
+			add(key, strings.TrimSpace(rawStringDefault(value, "")))
 		case templateDefaultsKey:
 			var incoming map[string]any
 			if err := json.Unmarshal(value, &incoming); err != nil || incoming == nil {
@@ -539,6 +550,11 @@ FROM subscription_settings ORDER BY id DESC LIMIT 1`)
 		defaultsRaw = sql.NullString{}
 	}
 	result.TemplateDefaults = completeTemplateDefaults(decodeTemplateDefaults(defaultsRaw.String))
+	var announceRaw, announceURLRaw sql.NullString
+	if err := r.db.QueryRowContext(ctx, `SELECT subscription_announce, subscription_announce_url FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&announceRaw, &announceURLRaw); err == nil {
+		result.SubscriptionAnnounce = strings.TrimSpace(announceRaw.String)
+		result.SubscriptionAnnounceURL = strings.TrimSpace(announceURLRaw.String)
+	}
 	applySubscriptionDefaults(&result)
 	return result, nil
 }

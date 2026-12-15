@@ -620,6 +620,8 @@ const buildSubscriptionDefaults = (
 	singbox_settings_template: settings?.singbox_settings_template ?? "",
 	mux_template: settings?.mux_template ?? "",
 	template_defaults: settings?.template_defaults ?? {},
+	subscription_announce: settings?.subscription_announce ?? "",
+	subscription_announce_url: settings?.subscription_announce_url ?? "",
 	subscription_path: settings?.subscription_path ?? "sub",
 	subscription_aliases: settings?.subscription_aliases ?? [],
 	subscription_ports: settings?.subscription_ports ?? [],
@@ -749,6 +751,8 @@ const buildSubscriptionPayload = (
 	singbox_settings_template: values.singbox_settings_template.trim(),
 	mux_template: values.mux_template.trim(),
 	template_defaults: values.template_defaults,
+	subscription_announce: values.subscription_announce?.trim() ?? "",
+	subscription_announce_url: values.subscription_announce_url?.trim() ?? "",
 	subscription_path: values.subscription_path?.trim() || "sub",
 	subscription_aliases: (values.subscription_aliases_text || "")
 		.split(/\r?\n/)
@@ -1936,6 +1940,19 @@ export const IntegrationSettingsPage = () => {
 										<UiInput
 											placeholder="https://t.me/support"
 											{...subscriptionRegister("subscription_support_url")}
+										/>
+									</FormField>
+									<FormField label={t("settings.subscriptions.announce")} description={t("settings.subscriptions.announceHint")}>
+										<UiInput
+											maxLength={128}
+											placeholder={t("settings.subscriptions.announcePlaceholder")}
+											{...subscriptionRegister("subscription_announce")}
+										/>
+									</FormField>
+									<FormField label={t("settings.subscriptions.announceUrl")} description={t("settings.subscriptions.announceUrlHint")}>
+										<UiInput
+											placeholder="https://status.example.com"
+											{...subscriptionRegister("subscription_announce_url")}
 										/>
 									</FormField>
 									<FormField label={t("settings.subscriptions.updateInterval")} description={t("settings.subscriptions.updateIntervalHint")}>

@@ -41,6 +41,8 @@ func newTemplateTestDB(t *testing.T) *sql.DB {
 		mux_template TEXT NULL,
 		client_routing_rules TEXT NULL,
 		template_defaults TEXT NULL,
+		subscription_announce TEXT NULL,
+		subscription_announce_url TEXT NULL,
 		subscription_placeholder_enabled INTEGER NULL,
 		subscription_placeholder_remark TEXT NULL,
 		subscription_web_push_enabled INTEGER NULL,
@@ -232,5 +234,26 @@ func TestReadTemplateContentAdminDefaultOverride(t *testing.T) {
 	}
 	if !global.UseDefault {
 		t.Fatal("global scope must stay on the embedded default")
+	}
+}
+
+func TestSubscriptionAnnounceRoundTripAndLimit(t *testing.T) {
+	db := newTemplateTestDB(t)
+	defer db.Close()
+	repo := NewRepository(db, "sqlite")
+	ctx := context.Background()
+	updated, err := repo.UpdateSubscriptionSettings(ctx, map[string]json.RawMessage{
+		"subscription_announce":     json.RawMessage(`"  Maintenance at 02:00  "`),
+		"subscription_announce_url": json.RawMessage(`"https://status.example.com"`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SubscriptionAnnounce != "Maintenance at 02:00" || updated.SubscriptionAnnounceURL != "https://status.example.com" {
+		t.Fatalf("unexpected announce %q %q", updated.SubscriptionAnnounce, updated.SubscriptionAnnounceURL)
+	}
+	tooLong, _ := json.Marshal(strings.Repeat("x", 129))
+	if _, err := repo.UpdateSubscriptionSettings(ctx, map[string]json.RawMessage{"subscription_announce": tooLong}); err == nil {
+		t.Fatal("expected an error for an announcement longer than 128 characters")
 	}
 }
