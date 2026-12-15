@@ -398,7 +398,9 @@ func buildWGURI(remark string, address string, port string, privateKey string, c
 	values := url.Values{}
 	values.Set("address", clientAddress)
 	values.Set("publickey", serverPublicKey)
-	values.Set("reserved", wgReservedBytes(settings))
+	if reserved := wgReservedBytes(settings); reserved != "" {
+		values.Set("reserved", reserved)
+	}
 	if allowed := stringList(settings["allowed_ips"]); len(allowed) > 0 {
 		values.Set("allowedips", strings.Join(allowed, ","))
 	}
@@ -433,7 +435,7 @@ func wgReservedBytes(settings map[string]any) string {
 			return strings.Join(parts, ",")
 		}
 	}
-	return "0,0,0"
+	return ""
 }
 
 func wgServerPublicKey(settings map[string]any) (string, error) {

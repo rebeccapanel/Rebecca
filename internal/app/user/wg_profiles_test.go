@@ -236,8 +236,8 @@ func TestBuildWGProfileMaterialBuildsConfAndURI(t *testing.T) {
 	if local := query.Get("address"); !strings.HasSuffix(local, "/32") {
 		t.Fatalf("address should be a client /32, got %q", local)
 	}
-	if reserved := query.Get("reserved"); reserved != "0,0,0" {
-		t.Fatalf("reserved fallback should be set, got %q", reserved)
+	if reserved := query.Get("reserved"); reserved != "" {
+		t.Fatalf("reserved must be absent unless configured, got %q", reserved)
 	}
 	if dns := query.Get("dns"); dns != "9.9.9.9,149.112.112.112" {
 		t.Fatalf("DNS must come from host settings, got %q", dns)
@@ -290,9 +290,23 @@ func TestBuildConfigLinksEmitsWireGuardURI(t *testing.T) {
 	if !strings.HasPrefix(links.Links[0], "wireguard://") || !strings.Contains(links.Links[0], "@vpn.example.com:51820?") {
 		t.Fatalf("unexpected WireGuard link: %s", links.Links[0])
 	}
-	for _, want := range []string{"address=", "publickey=", "reserved=0%2C0%2C0", "dns=1.1.1.1%2C8.8.8.8"} {
+	for _, want := range []string{"address=", "publickey=", "dns=1.1.1.1%2C8.8.8.8"} {
 		if !strings.Contains(links.Links[0], want) {
 			t.Fatalf("WireGuard link missing %q: %s", want, links.Links[0])
 		}
+	}
+	if strings.Contains(links.Links[0], "reserved=") {
+		t.Fatalf("WireGuard link must not carry reserved bytes unless configured: %s", links.Links[0])
+	}
+}
+
+func TestBuildWGURIReservedOnlyWhenConfigured(t *testing.T) {
+	plain := buildWGURI("r", "vpn.example.com", "51820", "priv", "10.0.0.2/32", "pub", map[string]any{})
+	if strings.Contains(plain, "reserved=") {
+		t.Fatalf("unexpected reserved in %s", plain)
+	}
+	configured := buildWGURI("r", "vpn.example.com", "51820", "priv", "10.0.0.2/32", "pub", map[string]any{"reserved": "1,2,3"})
+	if !strings.Contains(configured, "reserved=1%2C2%2C3") {
+		t.Fatalf("configured reserved missing in %s", configured)
 	}
 }

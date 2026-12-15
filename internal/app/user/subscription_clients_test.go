@@ -703,7 +703,7 @@ func TestSubscriptionInfoIncludesVPNDownloadMaterialAndProtocolEntries(t *testin
 	if !ok || len(wgLinks) != 1 || !strings.HasPrefix(wgLinks[0], "wireguard://") || !strings.Contains(wgLinks[0], "@wg.example.com:51820?") {
 		t.Fatalf("unexpected WG links: %#v", wireguard["links"])
 	}
-	for _, expected := range []string{"address=", "publickey=", "reserved=0%2C0%2C0"} {
+	for _, expected := range []string{"address=", "publickey="} {
 		if !strings.Contains(wgLinks[0], expected) {
 			t.Fatalf("WG link missing %q: %s", expected, wgLinks[0])
 		}
