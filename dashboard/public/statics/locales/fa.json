@@ -2240,7 +2240,6 @@
 	"nodes.installMode.label": "نوع نصب",
 	"nodes.note": "یادداشت",
 	"nodes.revisions": "نسخه اعمال‌شده / مورد انتظار",
-	"nodes.capabilities": "قابلیت‌ها",
 	"nodes.lastMessage": "آخرین پیام اجرا",
 	"settings.subscriptions.profileTitle": "عنوان پروفایل سابسکریپشن",
 	"settings.subscriptions.profileTitleHint": "در هدر `profile-title` و صفحه‌های سابسکریپشن نمایش داده می‌شود.",
@@ -4589,5 +4588,6 @@
 	"notifications.inbox.deleteTitle": "حذف نوتیفیکیشن‌ها",
 	"notifications.inbox.deleteConfirm": "{{count}} نوتیفیکیشن انتخاب‌شده حذف بشن؟ این کار برگشت‌پذیر نیست.",
 	"notifications.inbox.deleteAllConfirm": "همه‌ی نوتیفیکیشن‌هاتون حذف بشن؟ این کار برگشت‌پذیر نیست.",
-	"notifications.inbox.deleteFailed": "حذف نوتیفیکیشن‌ها انجام نشد"
+	"notifications.inbox.deleteFailed": "حذف نوتیفیکیشن‌ها انجام نشد",
+	"a11y.dragToReorder": "برای جابه‌جایی بکشید"
 }

@@ -1386,5 +1386,6 @@
 	"notifications.inbox.deleteTitle": "Delete notifications",
 	"notifications.inbox.deleteConfirm": "Delete {{count}} selected notifications? This cannot be undone.",
 	"notifications.inbox.deleteAllConfirm": "Delete all your notifications? This cannot be undone.",
-	"notifications.inbox.deleteFailed": "Could not delete notifications"
+	"notifications.inbox.deleteFailed": "Could not delete notifications",
+	"a11y.dragToReorder": "Drag to reorder"
 }

@@ -16,8 +16,6 @@ type myHost struct {
 	ID            int64  `json:"id"`
 	Remark        string `json:"remark"`
 	DefaultRemark string `json:"default_remark"`
-	InboundTag    string `json:"inbound_tag"`
-	Address       string `json:"address"`
 	Enabled       bool   `json:"enabled"`
 	Customized    bool   `json:"customized"`
 }
@@ -77,10 +75,10 @@ func (s *Server) myServiceHosts(ctx context.Context, serviceIDs []int64) ([]myHo
 	for i, id := range serviceIDs {
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT h.id, COALESCE(h.remark, ''), h.inbound_tag, COALESCE(h.address, '')
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT h.id, COALESCE(h.remark, '')
 		FROM hosts h JOIN service_hosts sh ON sh.host_id = h.id
 		WHERE sh.service_id IN (%s) AND COALESCE(h.is_disabled, 0) = 0 AND LOWER(h.inbound_tag) <> 'info'
-		GROUP BY h.id, h.remark, h.inbound_tag, h.address
+		GROUP BY h.id, h.remark
 		ORDER BY MIN(sh.sort), h.id`, strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")), args...)
 	if err != nil {
 		return nil, err
@@ -88,7 +86,7 @@ func (s *Server) myServiceHosts(ctx context.Context, serviceIDs []int64) ([]myHo
 	defer rows.Close()
 	for rows.Next() {
 		item := myHost{Enabled: true}
-		if err := rows.Scan(&item.ID, &item.DefaultRemark, &item.InboundTag, &item.Address); err != nil {
+		if err := rows.Scan(&item.ID, &item.DefaultRemark); err != nil {
 			return nil, err
 		}
 		item.Remark = item.DefaultRemark
