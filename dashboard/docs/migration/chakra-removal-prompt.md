@@ -37,7 +37,7 @@ Branch: work on a branch off `refactor/legacy-tailwind`. Never push.
 cd rebecca-new-dashboard/dashboard
 
 npm run dev                 # dev server, reads VITE_BASE_API from .env.local
-VITE_BASE_API=https://roverloom.com/api npx vite --port 3000   # real backend
+VITE_BASE_API=http://127.0.0.1:8000/api npx vite --port 3000   # real backend
 npx tsc --noEmit            # typecheck
 npm run build               # production build (must succeed)
 
