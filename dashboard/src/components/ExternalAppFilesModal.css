@@ -1,5 +1,6 @@
 .external-app-files-shell {
 	position: relative;
+	container-type: inline-size;
 }
 
 .external-app-files-shell > .external-app-files-new-file {
@@ -100,7 +101,7 @@
 	color: #edf2f7;
 }
 
-@media (max-width: 991px) {
+@container (max-width: 760px) {
 	.external-app-files.file-explorer .files-container .navigation-pane {
 		/* biome-ignore lint/complexity/noImportantStyles: the library controls this pane inline. */
 		display: none !important;
@@ -118,7 +119,7 @@
 	}
 }
 
-@media (max-width: 600px) {
+@container (max-width: 600px) {
 	.external-app-files-shell > .external-app-files-new-file {
 		width: 34px;
 		min-width: 34px;
@@ -166,11 +167,11 @@
 	}
 
 	.external-app-files .files.list .file-item .file-name {
-		max-width: calc(100vw - 120px);
+		max-width: calc(100cqw - 120px);
 	}
 
 	.external-app-files .fm-modal {
-		max-width: calc(100vw - 24px);
+		max-width: calc(100cqw - 24px);
 	}
 
 	.external-app-files .fm-upload-file {
