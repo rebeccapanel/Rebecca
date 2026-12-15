@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppleEmojiText } from "components/common/AppleEmojiText";
+import { ReorderItem } from "components/common/ReorderItem";
 import { PageHeader, PageLoadingSkeleton } from "components/ui";
 import { Alert } from "components/ui/alert";
 import { Button } from "components/ui/button";
 import { Input } from "components/ui/input";
 import { toast } from "components/ui/sonner";
 import { Switch } from "components/ui/switch";
+import { Reorder } from "framer-motion";
 import { cn } from "lib/cn";
 import { ArrowDown, ArrowUp, CircleAlert, RotateCcw, Server } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -16,8 +18,6 @@ type MyHost = {
 	id: number;
 	remark: string;
 	default_remark: string;
-	inbound_tag: string;
-	address: string;
 	enabled: boolean;
 	customized: boolean;
 };
@@ -116,38 +116,42 @@ const MyHostsPage = () => {
 					<p className="mt-4 font-semibold">{t("myhosts.empty")}</p>
 				</div>
 			) : (
-				<ul className="flex flex-col divide-y divide-panel-border rounded-xl border border-panel-border! bg-panel-surface">
+				<Reorder.Group axis="y" values={draft} onReorder={setEdited} className="flex flex-col divide-y divide-panel-border rounded-xl border border-panel-border! bg-panel-surface">
 					{draft.map((host, index) => (
-						<li key={host.id} className={cn("flex flex-wrap items-center gap-3 px-3 py-3 md:flex-nowrap", !host.enabled && "opacity-60")}>
-							<div className="flex shrink-0 items-center">
-								<Button aria-label={t("a11y.moveUp")} disabled={index === 0 || busy} onClick={() => move(index, -1)} variant="ghost" size="xs" className="size-8 p-0">
-									<ArrowUp className="size-4" />
-								</Button>
-								<Button aria-label={t("a11y.moveDown")} disabled={index === draft.length - 1 || busy} onClick={() => move(index, 1)} variant="ghost" size="xs" className="size-8 p-0">
-									<ArrowDown className="size-4" />
-								</Button>
-							</div>
-							<div className="min-w-0 flex-1 basis-[220px]">
-								<Input
-									aria-label={t("myhosts.name")}
-									value={host.remark}
-									placeholder={host.default_remark}
-									maxLength={256}
-									disabled={busy}
-									onChange={(event) => update(host.id, { remark: event.target.value })}
-								/>
-								<p className="mt-1 truncate text-xs text-panel-text-secondary" dir="ltr">
-									<AppleEmojiText>{host.default_remark}</AppleEmojiText> · {host.inbound_tag}
-									{host.address ? ` · ${host.address}` : ""}
-								</p>
-							</div>
-							<label className="flex shrink-0 items-center gap-2 text-sm">
-								{t("myhosts.visible")}
-								<Switch checked={host.enabled} disabled={busy} onCheckedChange={(enabled) => update(host.id, { enabled })} />
-							</label>
-						</li>
+						<ReorderItem key={host.id} value={host} disabled={busy} className={cn("relative flex flex-wrap items-center gap-3 bg-panel-surface px-3 py-3 first:rounded-t-xl last:rounded-b-xl md:flex-nowrap", !host.enabled && "opacity-60")}>
+							{(handle) => (
+								<>
+									<div className="flex shrink-0 items-center">
+										{handle}
+										<Button aria-label={t("a11y.moveUp")} disabled={index === 0 || busy} onClick={() => move(index, -1)} variant="ghost" size="xs" className="size-8 p-0">
+											<ArrowUp className="size-4" />
+										</Button>
+										<Button aria-label={t("a11y.moveDown")} disabled={index === draft.length - 1 || busy} onClick={() => move(index, 1)} variant="ghost" size="xs" className="size-8 p-0">
+											<ArrowDown className="size-4" />
+										</Button>
+									</div>
+									<div className="min-w-0 flex-1 basis-[220px]">
+										<Input
+											aria-label={t("myhosts.name")}
+											value={host.remark}
+											placeholder={host.default_remark}
+											maxLength={256}
+											disabled={busy}
+											onChange={(event) => update(host.id, { remark: event.target.value })}
+										/>
+										<p className="mt-1 truncate text-xs text-panel-text-secondary" dir="auto">
+											<AppleEmojiText>{host.default_remark}</AppleEmojiText>
+										</p>
+									</div>
+									<label className="flex shrink-0 items-center gap-2 text-sm">
+										{t("myhosts.visible")}
+										<Switch checked={host.enabled} disabled={busy} onCheckedChange={(enabled) => update(host.id, { enabled })} />
+									</label>
+								</>
+							)}
+						</ReorderItem>
 					))}
-				</ul>
+				</Reorder.Group>
 			)}
 			<p className="text-xs text-panel-text-secondary">{t("myhosts.hint")}</p>
 		</div>
