@@ -58,4 +58,10 @@ func TestSudoScopeAllowed(t *testing.T) {
 	if sudoScopeAllowed(scopes, "/api/core/restart") || sudoScopeAllowed(scopes, "/api/settings/phpmyadmin") {
 		t.Fatal("disabled sudo scopes were accepted")
 	}
+	if !sudoScopeAllowed(scopes, "/api/maintenance/info") {
+		t.Fatal("install mode must be readable by sudo admins who manage backups")
+	}
+	if sudoScopeAllowed(scopes, "/api/maintenance/update") || sudoScopeAllowed(adminapp.SudoPermissionSettings{Subscriptions: true}, "/api/maintenance/info") {
+		t.Fatal("maintenance actions must stay behind the maintenance scope")
+	}
 }

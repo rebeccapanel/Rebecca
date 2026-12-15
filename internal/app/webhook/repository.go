@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Repository persists webhook events in the webhook_events outbox table so they
@@ -28,17 +31,24 @@ func (r Repository) Enqueue(ctx context.Context, event Event) error {
 	if r.db == nil {
 		return nil
 	}
+	eventID, err := uuid.NewRandom()
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	unix := float64(now.UnixNano()) / float64(time.Second)
 	stored := storedEvent{
-		Action:     event.Action,
-		Username:   event.Username,
-		By:         event.By,
-		User:       event.User,
-		Admin:      event.Admin,
-		EnqueuedAt: unix,
-		SendAt:     unix,
-		Tries:      0,
+		EventID:          eventID.String(),
+		UserID:           event.UserID,
+		PreviousUsername: event.PreviousUsername,
+		Action:           event.Action,
+		Username:         event.Username,
+		By:               event.By,
+		User:             event.User,
+		Admin:            event.Admin,
+		EnqueuedAt:       unix,
+		SendAt:           unix,
+		Tries:            0,
 	}
 	body, err := marshalWithExtra(stored, event.Extra)
 	if err != nil {
@@ -133,17 +143,24 @@ func (r Repository) Reschedule(ctx context.Context, id int64, attempts int, next
 	return err
 }
 
-// updateBodyTries rewrites the persisted payload so the POSTed body reflects the
-// current retry count, matching the legacy "tries" field behaviour.
-func updateBodyTries(body []byte, tries int) []byte {
-	var generic map[string]any
-	if err := json.Unmarshal(body, &generic); err != nil {
-		return body
+// deliveryBody updates the legacy retry counter without decoding account
+// IDs as floating-point numbers. Older queued rows get a stable ID from
+// their row ID and original payload, which rescheduling leaves unchanged.
+func deliveryBody(event QueuedEvent) json.RawMessage {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(event.Body, &payload); err != nil || payload == nil {
+		return json.RawMessage(event.Body)
 	}
-	generic["tries"] = tries
-	updated, err := json.Marshal(generic)
+	payload["tries"] = json.RawMessage(strconv.Itoa(event.Attempts + 1))
+	var eventID string
+	if err := json.Unmarshal(payload["event_id"], &eventID); err != nil || eventID == "" {
+		name := append([]byte("rebecca:webhook:"+strconv.FormatInt(event.ID, 10)+":"), event.Body...)
+		id := uuid.NewSHA1(uuid.NameSpaceOID, name)
+		payload["event_id"] = json.RawMessage(strconv.Quote(id.String()))
+	}
+	updated, err := json.Marshal(payload)
 	if err != nil {
-		return body
+		return json.RawMessage(event.Body)
 	}
 	return updated
 }
@@ -156,13 +173,17 @@ func marshalWithExtra(stored storedEvent, extra map[string]any) ([]byte, error) 
 	if len(extra) == 0 {
 		return base, nil
 	}
-	var generic map[string]any
+	var generic map[string]json.RawMessage
 	if err := json.Unmarshal(base, &generic); err != nil {
 		return nil, err
 	}
 	for key, value := range extra {
 		if _, exists := generic[key]; !exists {
-			generic[key] = value
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				return nil, err
+			}
+			generic[key] = encoded
 		}
 	}
 	return json.Marshal(generic)

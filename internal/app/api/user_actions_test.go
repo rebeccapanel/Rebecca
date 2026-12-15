@@ -225,17 +225,20 @@ func TestBulkDeleteUsersConditionsAndPreview(t *testing.T) {
 	old := time.Now().UTC().Add(-120 * 24 * time.Hour)
 	recent := time.Now().UTC().Add(-24 * time.Hour)
 	if _, err := db.Exec(`
-INSERT INTO users (id, username, admin_id, status, credential_key, created_at, online_at, last_status_change, service_id)
+INSERT INTO users (id, username, admin_id, status, credential_key, created_at, last_status_change, service_id)
 VALUES
-	(70, 'old_expired', 1, 'expired', 'old-key', ?, ?, ?, 1),
-	(71, 'recent_expired', 1, 'expired', 'recent-key', ?, ?, ?, 1),
-	(72, 'named_target', 1, 'active', 'named-key', ?, ?, ?, 1),
-	(73, 'old_active', 1, 'active', 'active-key', ?, ?, ?, 1)`,
-		old, old, old,
-		recent, recent, recent,
-		recent, recent, recent,
-		old, old, old,
+	(70, 'old_expired', 1, 'expired', 'old-key', ?, ?, 1),
+	(71, 'recent_expired', 1, 'expired', 'recent-key', ?, ?, 1),
+	(72, 'named_target', 1, 'active', 'named-key', ?, ?, 1),
+	(73, 'old_active', 1, 'active', 'active-key', ?, ?, 1)`,
+		old, old,
+		recent, recent,
+		recent, recent,
+		old, old,
 	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_presence (user_id, online_at) VALUES (70, ?), (71, ?), (72, ?), (73, ?)`, old, recent, recent, old); err != nil {
 		t.Fatal(err)
 	}
 

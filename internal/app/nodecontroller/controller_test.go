@@ -65,3 +65,11 @@ func TestRemoteOperationIDIsNotReusedAcrossRows(t *testing.T) {
 		t.Fatalf("rows without a key keep the row id: %s", got)
 	}
 }
+
+func TestNodeGRPCAddressCandidatesWithBracketedIPv6AndLastAPIPort(t *testing.T) {
+	got := NodeGRPCAddressCandidates("[::1]", 62033, 65535)
+	want := []string{"[::1]:62033"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("address candidates = %v, want %v", got, want)
+	}
+}

@@ -189,6 +189,9 @@ func TestPhase9PerServiceUsedLimitDisablesAndRestoresOnlyMarkedUsers(t *testing.
 
 func TestPhase9AdminGlobalAndPerServiceLimitsRoundTrip(t *testing.T) {
 	server, db := testAdminServer(t)
+	if _, err := db.Exec(`INSERT INTO services (id, name) VALUES (7, 'vip')`); err != nil {
+		t.Fatal(err)
+	}
 	insertMasterAPIAdmin(t, db, 1, "root", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
 	token := adminBearerToken(t, server, "root", "pass123")
 
@@ -301,4 +304,20 @@ func TestPhase9APIKeyAuthRespectsAdminLimits(t *testing.T) {
 	if touched != nil {
 		t.Fatalf("limited API key should not be touched, got %#v", touched)
 	}
+}
+
+func TestAdminServicesRejectUnknownServiceID(t *testing.T) {
+	server, db := testAdminServer(t)
+	insertMasterAPIAdmin(t, db, 1, "root", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
+	token := adminBearerToken(t, server, "root", "pass123")
+	rec := adminJSONRequest(t, server, http.MethodPost, "/api/admin", token, `{
+		"username":"ghostadmin",
+		"password":"pass123",
+		"role":"standard",
+		"services":[987654]
+	}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown service status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	assertDBInt64(t, db, `SELECT COUNT(*) FROM admins WHERE username = 'ghostadmin'`, 0)
 }

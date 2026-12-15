@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+const maxSubscriptionAnnounceLength = 128
 
 const (
 	defaultSubscriptionType              = "key"
@@ -230,6 +232,27 @@ func (r Repository) UpdateSubscriptionSettings(ctx context.Context, raw map[stri
 				rules = []ClientRoutingRule{}
 			}
 			encoded, _ := json.Marshal(rules)
+			add(key, string(encoded))
+		case "subscription_announce":
+			announce := strings.TrimSpace(rawStringDefault(value, ""))
+			if utf8.RuneCountInString(announce) > maxSubscriptionAnnounceLength {
+				return SubscriptionSettings{}, fmt.Errorf("subscription_announce must be %d characters or less", maxSubscriptionAnnounceLength)
+			}
+			add(key, announce)
+		case "subscription_announce_url":
+			add(key, strings.TrimSpace(rawStringDefault(value, "")))
+		case templateDefaultsKey:
+			var incoming map[string]any
+			if err := json.Unmarshal(value, &incoming); err != nil || incoming == nil {
+				return SubscriptionSettings{}, fmt.Errorf("template_defaults must be an object")
+			}
+			var currentRaw sql.NullString
+			_ = r.db.QueryRowContext(ctx, `SELECT template_defaults FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&currentRaw)
+			merged := decodeTemplateDefaults(currentRaw.String)
+			for key, flag := range templateDefaultsFromMap(incoming) {
+				merged[key] = flag
+			}
+			encoded, _ := json.Marshal(merged)
 			add(key, string(encoded))
 		case "custom_templates_directory":
 			if string(value) == "null" {
@@ -522,6 +545,16 @@ FROM subscription_settings ORDER BY id DESC LIMIT 1`)
 	if clientRoutingRulesRaw.Valid && clientRoutingRulesRaw.String != "" {
 		_ = json.Unmarshal([]byte(clientRoutingRulesRaw.String), &result.ClientRoutingRules)
 	}
+	var defaultsRaw sql.NullString
+	if err := r.db.QueryRowContext(ctx, `SELECT template_defaults FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&defaultsRaw); err != nil {
+		defaultsRaw = sql.NullString{}
+	}
+	result.TemplateDefaults = completeTemplateDefaults(decodeTemplateDefaults(defaultsRaw.String))
+	var announceRaw, announceURLRaw sql.NullString
+	if err := r.db.QueryRowContext(ctx, `SELECT subscription_announce, subscription_announce_url FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&announceRaw, &announceURLRaw); err == nil {
+		result.SubscriptionAnnounce = strings.TrimSpace(announceRaw.String)
+		result.SubscriptionAnnounceURL = strings.TrimSpace(announceURLRaw.String)
+	}
 	applySubscriptionDefaults(&result)
 	return result, nil
 }
@@ -705,39 +738,31 @@ func (r Repository) ReadTemplateContent(ctx context.Context, templateKey string,
 	if err != nil {
 		return TemplateContent{}, err
 	}
+	globalSelection := selection
 	if adminID != nil {
-		if content, ok, err := r.readTemplateSelection(templateKey, adminID, selection, true); err != nil || ok {
-			return content, err
-		}
-		globalSelection, err := r.templateSelection(ctx, templateKey, nil)
+		globalSelection, err = r.templateSelection(ctx, templateKey, nil)
 		if err != nil {
 			return TemplateContent{}, err
 		}
-		if content, ok, err := r.readTemplateSelection(templateKey, nil, globalSelection, true); err != nil || ok {
+	}
+	if !selection.UseDefault {
+		if content, ok, err := r.readCustomTemplate(templateKey, adminID, selection); err != nil || ok {
 			return content, err
 		}
-		if content, ok, err := r.readTemplateSelection(templateKey, adminID, selection, false); err != nil || ok {
-			return content, err
+		if adminID != nil {
+			if content, ok, err := r.readCustomTemplate(templateKey, nil, globalSelection); err != nil || ok {
+				return content, err
+			}
 		}
-		return r.emptyTemplateContent(templateKey, globalSelection, nil), nil
 	}
-	if content, ok, err := r.readTemplateSelection(templateKey, adminID, selection, true); err != nil || ok {
-		return content, err
+	if content, ok := r.readEmbeddedTemplate(templateKey, adminID, selection, globalSelection); ok {
+		return content, nil
 	}
-	if content, ok, err := r.readTemplateSelection(templateKey, adminID, selection, false); err != nil || ok {
-		return content, err
-	}
-	return r.emptyTemplateContent(templateKey, selection, adminID), nil
+	return r.emptyTemplateContent(templateKey, globalSelection, adminID), nil
 }
 
-func (r Repository) readTemplateSelection(templateKey string, adminID *int64, selection templateSelection, customOnly bool) (TemplateContent, bool, error) {
-	var path string
-	var err error
-	if customOnly {
-		path, err = resolveCustomTemplatePath(selection.TemplateName, selection.CustomDirectory, adminID)
-	} else {
-		path, err = resolveAppTemplatePath(selection.TemplateName)
-	}
+func (r Repository) readCustomTemplate(templateKey string, adminID *int64, selection templateSelection) (TemplateContent, bool, error) {
+	path, err := resolveCustomTemplatePath(selection.TemplateName, selection.CustomDirectory, adminID)
 	if err != nil {
 		if errors.Is(err, ErrTemplateNotFound) {
 			return TemplateContent{}, false, nil
@@ -760,8 +785,24 @@ func (r Repository) readTemplateSelection(templateKey string, adminID *int64, se
 	}, true, nil
 }
 
+func (r Repository) readEmbeddedTemplate(templateKey string, adminID *int64, selection templateSelection, globalSelection templateSelection) (TemplateContent, bool) {
+	name, content, ok := embeddedTemplateContent(selection.TemplateName, globalSelection.TemplateName, templateDefaultNames[templateKey])
+	if !ok {
+		return TemplateContent{}, false
+	}
+	resolved := "templates/" + name
+	return TemplateContent{
+		TemplateKey:  templateKey,
+		TemplateName: name,
+		ResolvedPath: &resolved,
+		AdminID:      adminID,
+		Content:      content,
+		UseDefault:   true,
+	}, true
+}
+
 func (r Repository) emptyTemplateContent(templateKey string, selection templateSelection, adminID *int64) TemplateContent {
-	resolved := displayTemplatePath(filepath.Join(appTemplateBasePath(), selection.TemplateName), selection.TemplateName, selection.CustomDirectory)
+	resolved := displayTemplatePath("", selection.TemplateName, nil)
 	return TemplateContent{
 		TemplateKey:     templateKey,
 		TemplateName:    selection.TemplateName,
@@ -769,12 +810,14 @@ func (r Repository) emptyTemplateContent(templateKey string, selection templateS
 		ResolvedPath:    &resolved,
 		AdminID:         adminID,
 		Content:         "",
+		UseDefault:      selection.UseDefault,
 	}
 }
 
 type templateSelection struct {
 	TemplateName    string
 	CustomDirectory *string
+	UseDefault      bool
 }
 
 func (r Repository) templateSelection(ctx context.Context, templateKey string, adminID *int64) (templateSelection, error) {
@@ -840,7 +883,21 @@ func (r Repository) templateSelectionTx(ctx context.Context, tx *sql.Tx, templat
 			custom = &trimmed
 		}
 	}
-	return templateSelection{TemplateName: templateName, CustomDirectory: custom}, nil
+	var defaultsRaw sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT template_defaults FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&defaultsRaw); err != nil {
+		defaultsRaw = sql.NullString{}
+	}
+	useDefault := completeTemplateDefaults(decodeTemplateDefaults(defaultsRaw.String))[templateKey]
+	if adminID != nil {
+		overrides, err := r.adminSubscriptionSettingsMapTx(ctx, tx, *adminID)
+		if err != nil {
+			return templateSelection{}, err
+		}
+		if flag, exists := adminTemplateDefaults(overrides)[templateKey]; exists {
+			useDefault = flag
+		}
+	}
+	return templateSelection{TemplateName: templateName, CustomDirectory: custom, UseDefault: useDefault}, nil
 }
 
 type subscriptionTemplateColumns struct {

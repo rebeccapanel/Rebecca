@@ -7,10 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/rebeccapanel/rebecca/templates"
 )
 
-func TestHomeRouteServesHomeTemplateFromGo(t *testing.T) {
+func TestHomeRouteServesEmbeddedHomeTemplate(t *testing.T) {
 	server, db := testAdminServer(t)
 	createSettingsTables(t, db)
 
@@ -19,7 +22,11 @@ func TestHomeRouteServesHomeTemplateFromGo(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(templateRoot, "templates", "home"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(templateRoot, "templates", "home", "index.html"), []byte("<html>Rebecca Home</html>"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(templateRoot, "templates", "home", "index.html"), []byte("<html>Disk Home</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	embedded, err := templates.FS.ReadFile("home/index.html")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -33,7 +40,7 @@ func TestHomeRouteServesHomeTemplateFromGo(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
 		t.Fatalf("content-type = %q", got)
 	}
-	if rec.Body.String() != "<html>Rebecca Home</html>" {
+	if rec.Body.String() != strings.ReplaceAll(string(embedded), "\r\n", "\n") {
 		t.Fatalf("unexpected home body: %s", rec.Body.String())
 	}
 }

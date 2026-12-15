@@ -22,6 +22,7 @@ func TestAddUserWithoutMatchingServiceInboundIsNoOp(t *testing.T) {
 CREATE TABLE users (
 	id INTEGER PRIMARY KEY,
 	username TEXT,
+	runtime_username TEXT,
 	credential_key TEXT,
 	flow TEXT,
 	service_id INTEGER,

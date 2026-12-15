@@ -140,6 +140,7 @@ func (s *Server) registerMyAccountRoutes(r chi.Router) {
 	r.HandleFunc("/myaccount/api-keys", s.requireAdmin(s.handleMyAccountAPIKeys))
 	r.HandleFunc("/myaccount/nodes", s.requireAdmin(s.handleMyAccountNodes))
 	r.HandleFunc("/myaccount", s.requireAdmin(s.handleMyAccount))
+	r.HandleFunc("/myhosts", s.requireAdmin(s.handleMyHosts))
 }
 
 func (s *Server) registerCoreRoutes(r chi.Router) {
@@ -196,6 +197,7 @@ func (s *Server) registerSystemRoutes(r chi.Router) {
 
 func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.HandleFunc("/settings", s.requireAdmin(s.handleRuntimeSettings))
+	r.HandleFunc("/settings/node-connectivity", s.requireAdmin(s.handleNodeControlSettings))
 	r.HandleFunc("/settings/all", s.requireSudo(s.handleAllSettings))
 	r.HandleFunc("/settings/backup/export", s.requireSudo(s.handleBackupExport))
 	r.HandleFunc("/settings/backup/import", s.requireSudo(s.handleBackupImport))
@@ -230,6 +232,7 @@ func (s *Server) registerUserRoutes(r chi.Router) {
 	r.HandleFunc("/users/usage", s.requireAdmin(s.handleUsersUsage))
 	r.HandleFunc("/users/onlines", s.requireAdmin(s.handleOnlineUsers))
 	r.HandleFunc("/users", s.requireAdmin(s.handleUsers))
+	r.HandleFunc("/users/by-id/*", s.requireAdmin(s.handleUserByIDPath))
 	r.HandleFunc("/user/*", s.requireAdmin(s.handleUserPath))
 	r.HandleFunc("/user", s.requireAdmin(s.handleUserRoot))
 }
@@ -257,6 +260,7 @@ func (s *Server) registerSubscriptionRoutes(r chi.Router) {
 }
 
 func (s *Server) registerNodeRoutes(r chi.Router) {
+	registerInstallRoutes(r, s)
 	r.HandleFunc("/haproxy/*", s.requireSudo(s.handleHAProxyPath))
 	r.HandleFunc("/haproxy", s.requireSudo(s.handleHAProxyRoot))
 	r.HandleFunc("/nodes/service/update", s.requireSudo(s.handleNodesServiceUpdate))

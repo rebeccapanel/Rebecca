@@ -170,6 +170,9 @@ export interface SubscriptionTemplateSettings {
 	singbox_subscription_template: string;
 	singbox_settings_template: string;
 	mux_template: string;
+	template_defaults?: Record<string, boolean>;
+	subscription_announce?: string;
+	subscription_announce_url?: string;
 	subscription_path: string;
 	subscription_aliases: string[];
 	subscription_ports: number[];

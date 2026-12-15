@@ -181,6 +181,7 @@ CREATE TABLE xray_config (
 CREATE TABLE users (
 	id INTEGER PRIMARY KEY,
 	username TEXT,
+	runtime_username TEXT,
 	service_id INTEGER
 );
 CREATE TABLE services (

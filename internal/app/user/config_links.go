@@ -114,6 +114,9 @@ func BuildConfigLinks(
 		}
 	}
 
+	if len(item.HostPreferences) > 0 {
+		hosts, item.ServiceHostOrders = applyHostPreferences(hosts, item.ServiceHostOrders, item.HostPreferences)
+	}
 	selectedHosts := selectConfigHosts(hosts, item.ServiceID)
 	sortConfigHosts(selectedHosts, item.ServiceHostOrders, inboundIndex)
 	hostsByTag := make(map[string][]configHost)
@@ -160,7 +163,7 @@ func BuildConfigLinks(
 				perInbound := cloneJSONMap(settings)
 				delete(perInbound, "flow")
 				if protocol == "masque" {
-					perInbound["email"] = RuntimeInboundEmail(item.ID, item.Username, tag)
+					perInbound["email"] = RuntimeInboundEmail(item.ID, jsonvalue.FirstNonEmpty(item.RuntimeUsername, item.Username), tag)
 				}
 				if protocol == "vless" {
 					flow := item.Flow // Compatibility for unmigrated, conflicting legacy services only.

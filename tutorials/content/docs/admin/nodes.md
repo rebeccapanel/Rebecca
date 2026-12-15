@@ -59,6 +59,12 @@ If it stays on Connecting or Error, check these in order:
 | Service | `rebecca-node` is running; inspect its service logs for the first connection error. |
 | Time | Both servers have correct system time and NTP is active. |
 
+## Node-initiated connection (node to master) {#node-to-master}
+
+By default the master connects to the node. When the node cannot accept incoming connections, set **Connection direction** to **Node to master** in the node form. The node then opens an authenticated TLS tunnel to the master, which listens on TCP 62443 with the panel's hostname and certificate. Allow that port from the node (or its proxy). Use **Create install command** for a fresh node and **Test saved connection** to verify it.
+
+The listener's status and advanced settings are under **System → Settings → Nodes**. Each node has its own identity certificate, and a revoked identity cannot enroll again. The full guide covers proxies, certificates, backups, and recovery: [Per-node management connection](https://github.com/rebeccapanel/Rebecca/blob/dev/docs/node-control-transport.md) (English) and [اتصال مدیریتی هر نود](https://github.com/rebeccapanel/Rebecca/blob/dev/docs/node-control-transport.fa.md) (Persian).
+
 ## Reinstalling or replacing a node
 
 Use the existing node record when the host identity should stay the same. Generate a private certificate only when you are ready to reinstall the node with the new bundle; the old certificate will no longer match the panel. Create a separate node record when adding another server.

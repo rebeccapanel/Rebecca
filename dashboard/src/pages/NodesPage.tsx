@@ -264,15 +264,6 @@ const formatNodeUptime = (value?: number | null) => {
 	return parts.join(" ");
 };
 
-const nodeNameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-const formatNodeNamePreview = (value?: string | null) => {
-	const text = value?.trim();
-	if (!text) return "";
-	const graphemes = Array.from(nodeNameSegmenter.segment(text), ({ segment }) => segment);
-	return graphemes.length > 10 ? `${graphemes.slice(0, 10).join("")}...` : text;
-};
-
 const boundedPercent = (value?: number | null) =>
 	value !== null && value !== undefined && Number.isFinite(value)
 		? Math.max(0, Math.min(100, value))
@@ -526,6 +517,7 @@ export const NodesPage: FC = () => {
 	const { userData, getUserIsSuccess } = useGetUser();
 	const canManageNodes =
 		getUserIsSuccess && Boolean(userData.permissions?.sections.nodes);
+	const canConfigureConnectivity = userData?.role === "full_access";
 	const onEditingNodes = useDashboard((state) => state.onEditingNodes);
 	const {
 		data: nodes,
@@ -602,6 +594,7 @@ export const NodesPage: FC = () => {
 		string | null
 	>(null);
 	const [newNodeCertificate, setNewNodeCertificate] = useState<{
+		id?: number;
 		certificate: string;
 		certificate_key?: string | null;
 		name?: string | null;
@@ -1840,9 +1833,7 @@ export const NodesPage: FC = () => {
 				sortValue: (node) => node.name || "",
 				isPrimary: true,
 				priority: "primary",
-				width: { lg: "82px", xl: "92px" },
-				minWidth: "70px",
-				maxWidth: "112px",
+				minWidth: "110px",
 				truncate: true,
 				tooltip: true,
 				mobilePriority: 0,
@@ -1850,7 +1841,7 @@ export const NodesPage: FC = () => {
 				cell: (node) => (
 					<p dir="auto" className="font-semibold text-panel-text truncate max-w-full">
 						<AppleEmojiText>
-							{formatNodeNamePreview(node.name || t("nodes.unnamedNode"))}
+							{node.name || t("nodes.unnamedNode")}
 						</AppleEmojiText>
 					</p>
 				),
@@ -2157,6 +2148,8 @@ export const NodesPage: FC = () => {
 				id: "tags",
 				header: t("tags.title"),
 				priority: "low",
+				width: { lg: "132px", xl: "156px" },
+				minWidth: "110px",
 				mobileVisible: true,
 				mobilePriority: 9,
 				mobileMetaLabel: t("tags.title"),
@@ -2236,7 +2229,6 @@ export const NodesPage: FC = () => {
 					<ExpandedMeta label={t("nodes.columns.nodeRuntime")} value={getNodeRuntimeDisplayVersion(node) || "-"} />
 					<ExpandedMeta label={t("nodes.xrayProcess")} value={node.xray_pid ? `PID ${node.xray_pid}` : "-"} />
 					<ExpandedMeta label={t("nodes.xrayUptime")} value={formatNodeUptime(node.xray_uptime_seconds)} />
-					<ExpandedMeta label={t("nodes.capabilities")} value={node.capabilities?.join(", ") || "-"} wide />
 					<ExpandedMeta label={t("nodes.note")} value={node.note || "-"} />
 					<ExpandedMeta label={t("nodes.lastMessage")} value={node.message || "-"} />
 					{node.sync_error ? <ExpandedMeta label={t("nodes.syncError.title")} value={node.sync_error} wide /> : null}
@@ -2769,15 +2761,17 @@ export const NodesPage: FC = () => {
 			/>
 
 			<NodeFormModal
+				canConfigureConnectivity={canConfigureConnectivity}
 				open={isAddNodeOpen}
 				onClose={() => setAddNodeOpen(false)}
 				mutate={addNodeMutate}
 				loading={isAdding}
 				isAddMode
 				onSubmitSuccess={(createdNode) => {
-					if (createdNode?.node_certificate) {
+					if (createdNode?.id != null) {
 						setNewNodeCertificate({
-							certificate: createdNode.node_certificate,
+							id: createdNode.id ?? undefined,
+							certificate: createdNode.node_certificate ?? "",
 							certificate_key: createdNode.node_certificate_key,
 							name: createdNode.name,
 						});
@@ -2785,6 +2779,7 @@ export const NodesPage: FC = () => {
 				}}
 			/>
 			<NodeFormModal
+				canConfigureConnectivity={canConfigureConnectivity}
 				open={!!editingNode}
 				onClose={() => setEditingNode(null)}
 				node={editingNode || undefined}
@@ -2793,6 +2788,7 @@ export const NodesPage: FC = () => {
 			/>
 			{newNodeCertificate && (
 				<NodeInstallBundleDialog
+					nodeId={newNodeCertificate.id}
 					name={newNodeCertificate.name}
 					certificate={newNodeCertificate.certificate}
 					certificateKey={newNodeCertificate.certificate_key}

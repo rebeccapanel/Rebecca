@@ -296,28 +296,32 @@ server {
 # ارسال اعلان‌ها به آدرس وبهوک
 شما می‌توانید آدرسی را برای رِبِکا فراهم کنید تا تغییرات کاربران را به صورت اعلان برای شما ارسال کند.
 
-اعلان‌ها به صورت یک درخواست POST به آدرسی که در `WEBHOOK_ADDRESS` فراهم شده به همراه مقدار تعیین شده در `WEBHOOK_SECRET` به عنوان `x-webhook-secret` در header درخواست ارسال می‌شوند.
+رِبِکا اعلان‌ها را در قالب یک آرایهٔ JSON با درخواست `POST` به آدرس `WEBHOOK_ADDRESS` می‌فرستد. مقدار `WEBHOOK_SECRET` در هدر `x-webhook-secret` ارسال می‌شود.
 
-نمونه‌ای از درخواست ارسال شده توسط رِبِکا:
+بات‌ها می‌توانند کاربر را در اعلان‌های جدید با `user_id` عددی شناسایی کنند. این شناسه با تغییر نام کاربری ثابت می‌ماند. `event_id` شناسهٔ هر رویداد است و در ارسال‌های مجدد ثابت می‌ماند تا دریافت‌کننده بتواند تکرارها را شناسایی کند. اعلان‌های صف‌شده پیش از ارتقا هم هنگام ارسال `event_id` می‌گیرند و ممکن است `user_id` نداشته باشند.
 
+تغییر نام با همان `user_updated` ارسال می‌شود. در این رویداد، `username` نام جدید و `previous_username` نام قبلی است. فیلد `previous_username` فقط زمانی می‌آید که نام واقعاً تغییر کرده باشد، حتی اگر تغییر فقط در بزرگی یا کوچکی حروف باشد.
+
+نمونهٔ بدنهٔ درخواست برای تغییر نام کاربری
+
+```json
+[
+  {
+    "event_id": "458d3fa2-1104-44dd-8412-0cacbf4ccaba",
+    "user_id": 42,
+    "action": "user_updated",
+    "username": "new_name",
+    "previous_username": "old_name",
+    "by": "admin",
+    "user": { "username": "new_name", "status": "active" },
+    "enqueued_at": 1680506457.636369,
+    "send_at": 1680506457.636369,
+    "tries": 1
+  }
+]
 ```
-Headers:
-Host: 0.0.0.0:9000
-User-Agent: python-requests/2.28.1
-Accept-Encoding: gzip, deflate
-Accept: */*
-Connection: keep-alive
-x-webhook-secret: something-very-very-secret
-Content-Length: 107
-Content-Type: application/json
 
-
-
-Body:
-{"username": "rebecca_test_user", "action": "user_updated", "enqueued_at": 1680506457.636369, "tries": 0}
-```
-
-انواع مختلف actionهایی که رِبِکا ارسال می‌کند: `user_created`, `user_updated`, `user_deleted`, `user_limited`, `user_expired`, `user_disabled`, `user_enabled`
+عملیات کاربران می‌توانند رویدادهایی مانند `user_created`، `user_updated`، `user_deleted`، `user_limited`، `user_expired`، `user_disabled` و `user_enabled` ایجاد کنند.
 
 
 # کمک مالی

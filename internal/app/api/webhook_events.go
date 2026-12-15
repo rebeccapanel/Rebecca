@@ -9,7 +9,7 @@ import (
 
 // webhookUserEvent maps an already-assembled Telegram user report into a webhook
 // event, reusing the same data captured at the mutation boundary.
-func webhookUserEvent(action webhookapp.Action, report telegramapp.UserReport) webhookapp.Event {
+func webhookUserEvent(action webhookapp.Action, userID int64, report telegramapp.UserReport) webhookapp.Event {
 	user := map[string]any{
 		"username": report.Username,
 	}
@@ -30,6 +30,7 @@ func webhookUserEvent(action webhookapp.Action, report telegramapp.UserReport) w
 	}
 	return webhookapp.Event{
 		Action:   action,
+		UserID:   userID,
 		Username: report.Username,
 		By:       report.Actor,
 		User:     user,

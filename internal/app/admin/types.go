@@ -207,6 +207,10 @@ func (r AdminRole) IsGlobal() bool {
 	return r == RoleSudo || r == RoleFullAccess
 }
 
+func (a Admin) CanUseMyHosts() bool {
+	return !a.Role.IsGlobal() && a.Permissions.SelfPermissions["self_myhosts"]
+}
+
 func (a Admin) HasFullAccess() bool {
 	return a.Role == RoleFullAccess
 }

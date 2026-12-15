@@ -39,10 +39,10 @@ import { useUserServiceOptions, usersKeys } from "@/features/users/api"
 import { ApiError, api, errorMessage } from "@/lib/api"
 import { useFormat } from "@/lib/use-format"
 
-export type UserEditTarget = { username: string; mode: "create" | "edit" }
+export type UserEditTarget = { mode: "create" } | { mode: "edit"; id: number; username: string }
 
 // ---------------------------------------------------------------------------
-// Wire types — detail payload (`GET /api/user/{username}`), see
+// Wire types — detail payload (`GET /api/users/by-id/{id}`), see
 // docs/api-contract.md §2.6. Local to this dialog so it stays self-contained.
 // ---------------------------------------------------------------------------
 
@@ -62,6 +62,7 @@ type UserLinkData = {
 }
 
 type UserDetail = {
+  id: number
   username: string
   status: string
   used_traffic?: number
@@ -402,6 +403,8 @@ function buildEditPayload(form: UserFormState, initial: UserFormState): Record<s
   if (form.contactNumber !== initial.contactNumber) set("contact_number", form.contactNumber)
   if (form.flow !== initial.flow) set("flow", form.flow || null)
 
+  if (form.username.trim() !== initial.username) set("username", form.username.trim())
+
   const dataLimitTouched =
     form.unlimitedData !== initial.unlimitedData || form.dataLimitGb !== initial.dataLimitGb
   if (dataLimitTouched) {
@@ -458,13 +461,13 @@ export function UserEditDialog({
 }) {
   const { t } = useTranslation()
   const isEdit = target?.mode === "edit"
-  const username = target?.username ?? ""
+  const id = target?.mode === "edit" ? target.id : 0
 
   const detailQuery = useQuery({
-    queryKey: ["user", "detail", username],
+    queryKey: [...usersKeys.all, "detail", id],
     queryFn: ({ signal }) =>
-      api.get<UserDetail>(`/user/${encodeURIComponent(username)}`, { signal }),
-    enabled: open && isEdit && username.length > 0,
+      api.get<UserDetail>(`/users/by-id/${id}`, { signal }),
+    enabled: open && isEdit && id > 0,
     retry: false,
     staleTime: 0,
   })
@@ -511,18 +514,16 @@ export function UserEditDialog({
             </div>
           ) : (
             <UserEditForm
-              key={`edit:${target.username}`}
+              key={`edit:${id}`}
               mode="edit"
-              username={target.username}
               detail={detailQuery.data}
               onClose={() => onOpenChange(false)}
             />
           )
         ) : (
           <UserEditForm
-            key={`create:${target.username}:${open ? "open" : "closed"}`}
+            key={`create:${open ? "open" : "closed"}`}
             mode="create"
-            username={target.username}
             detail={undefined}
             onClose={() => onOpenChange(false)}
           />
@@ -538,12 +539,10 @@ export function UserEditDialog({
 
 function UserEditForm({
   mode,
-  username,
   detail,
   onClose,
 }: {
   mode: UserEditTarget["mode"]
-  username: string
   detail: UserDetail | undefined
   onClose: () => void
 }) {
@@ -609,15 +608,14 @@ function UserEditForm({
 
   const save = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
-      isEdit
-        ? api.put<UserDetail>(`/user/${encodeURIComponent(username)}`, payload)
+      detail
+        ? api.put<UserDetail>(`/users/by-id/${detail.id}`, payload)
         : api.post<UserDetail>("/user", payload),
-    onSuccess: (_data, payload) => {
+    onSuccess: (savedUser) => {
       void queryClient.invalidateQueries({ queryKey: usersKeys.all })
-      const savedUsername = String(payload.username ?? username)
       toast.success(
         t(isEdit ? "userDialog.userEdited" : "userDialog.userCreated", {
-          username: savedUsername,
+          username: savedUser.username,
         }),
       )
       onClose()
@@ -638,12 +636,14 @@ function UserEditForm({
     },
   })
 
-  const validate = (): Partial<Record<FieldKey, string>> => {
+  const validate = (editPayload: Record<string, unknown> | null): Partial<Record<FieldKey, string>> => {
     const errors: Partial<Record<FieldKey, string>> = {}
-    if (!isEdit && !USERNAME_RE.test(form.username.trim())) {
+    if ((!isEdit || form.username !== initial.current.username) && !USERNAME_RE.test(form.username.trim())) {
       errors.username = t("userDialog.usernameInvalid")
     }
-    if (!form.serviceId) errors.service = t("userDialog.selectService")
+    if (!form.serviceId && (!editPayload || Object.keys(editPayload).some((key) => key !== "username"))) {
+      errors.service = t("userDialog.selectService")
+    }
     if (form.note.length > NOTE_MAX_LENGTH) {
       errors.note = `Note must be ${NOTE_MAX_LENGTH} characters or fewer.`
     }
@@ -711,7 +711,8 @@ function UserEditForm({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setFormError(null)
-    const errors = validate()
+    const editPayload = isEdit ? buildEditPayload(form, initial.current) : null
+    const errors = validate(editPayload)
     setFieldErrors(errors)
     const firstError = Object.keys(errors)[0] as FieldKey | undefined
     if (firstError) {
@@ -719,13 +720,12 @@ function UserEditForm({
       return
     }
 
-    if (isEdit) {
-      const payload = buildEditPayload(form, initial.current)
-      if (Object.keys(payload).length === 0) {
+    if (editPayload) {
+      if (Object.keys(editPayload).length === 0) {
         onClose()
         return
       }
-      save.mutate(payload)
+      save.mutate(editPayload)
       return
     }
     save.mutate(buildCreatePayload(form))
@@ -837,7 +837,6 @@ function UserEditForm({
                 <InputGroupInput
                   {...inputProps("username")}
                   value={form.username}
-                  disabled={isEdit}
                   autoComplete="off"
                   maxLength={32}
                   onChange={(event) => patch({ username: event.target.value })}

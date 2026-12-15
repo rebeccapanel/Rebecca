@@ -53,8 +53,8 @@ func NewService(db *sql.DB, dialect string, version string) *Service {
 }
 
 func NewServiceWithProvider(db *sql.DB, dialect string, version string, provider MetricsProvider) *Service {
-	if version == "" {
-		version = DefaultVersion
+	if version == "" || version == DefaultVersion {
+		version = runningVersion()
 	}
 	if provider == nil {
 		provider = NewGopsutilMetricsProvider()
@@ -520,4 +520,16 @@ func cleanOS(platform, version string) string {
 		return name + " " + v
 	}
 	return name
+}
+
+func runningVersion() string {
+	tag := DefaultRuntimeDetector{}.Info().Tag
+	if tag == nil {
+		return DefaultVersion
+	}
+	value := strings.TrimPrefix(strings.TrimSpace(*tag), "v")
+	if value == "" {
+		return DefaultVersion
+	}
+	return value
 }

@@ -26,6 +26,9 @@ func friendlyNodeError(action string, nodeID int64, err error) error {
 		if detail == "" {
 			detail = st.Code().String()
 		}
+		if st.Code() == codes.Aborted && strings.HasPrefix(detail, "host operation ") {
+			return st.Err()
+		}
 		switch st.Code() {
 		case codes.Unavailable:
 			title = classifyNodeError(err, detail)

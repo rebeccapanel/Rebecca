@@ -25,10 +25,17 @@ func testUserReadServer(t *testing.T) (*Server, *sql.DB) {
 		`ALTER TABLE auth_secrets ADD COLUMN vmess_mask TEXT NULL`,
 		`ALTER TABLE auth_secrets ADD COLUMN vless_mask TEXT NULL`,
 		`ALTER TABLE users ADD COLUMN credential_key TEXT NULL`,
+		`ALTER TABLE users ADD COLUMN runtime_username TEXT NULL`,
+		`ALTER TABLE users ADD COLUMN username_claimed_at BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN subscription_revision BIGINT NOT NULL DEFAULT 0`,
+		`CREATE TABLE user_retired_subscription_keys (fingerprint BLOB PRIMARY KEY NOT NULL)`,
+		`CREATE TABLE user_username_locks (username TEXT PRIMARY KEY NOT NULL)`,
+		`CREATE TABLE user_username_history (username TEXT NOT NULL, user_id BIGINT NOT NULL, claimed_at BIGINT NOT NULL, released_at BIGINT NOT NULL, PRIMARY KEY (username, user_id, released_at))`,
 		`ALTER TABLE users ADD COLUMN subscription_token TEXT NULL`,
 		`ALTER TABLE users ADD COLUMN flow TEXT NULL`,
 		`ALTER TABLE users ADD COLUMN used_traffic BIGINT DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN created_at DATETIME NULL`,
+		`ALTER TABLE users ADD COLUMN online_at DATETIME NULL`,
 		`ALTER TABLE users ADD COLUMN expire BIGINT NULL`,
 		`ALTER TABLE users ADD COLUMN data_limit BIGINT NULL`,
 		`ALTER TABLE users ADD COLUMN data_limit_reset_strategy TEXT NULL`,
@@ -143,10 +150,16 @@ func TestOnlineUsersRouteUsesLiveSetAndAdminScope(t *testing.T) {
 	server, db := testUserReadServer(t)
 	insertMasterAPIAdmin(t, db, 1, "owner", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
 	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
-	if _, err := db.Exec(`INSERT INTO users (id, username, admin_id, status, online_at) VALUES
-		(10, 'alice', 2, 'active', CURRENT_TIMESTAMP),
-		(11, 'bob', 1, 'active', CURRENT_TIMESTAMP),
-		(12, 'stale', 2, 'active', datetime('now', '-10 minutes'))`); err != nil {
+	if _, err := db.Exec(`INSERT INTO users (id, username, admin_id, status) VALUES
+		(10, 'alice', 2, 'active'),
+		(11, 'bob', 1, 'active'),
+		(12, 'stale', 2, 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_online_ips (node_id, user_id, protocol, ip, last_seen_at) VALUES
+		(0, 10, 'xray', '192.0.2.10', CURRENT_TIMESTAMP),
+		(0, 11, 'xray', '192.0.2.11', CURRENT_TIMESTAMP),
+		(0, 12, 'xray', '192.0.2.12', datetime('now', '-10 minutes'))`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -169,8 +182,8 @@ func TestOnlineUsersRouteUsesLiveSetAndAdminScope(t *testing.T) {
 	assertOnlineUsers(adminBearerToken(t, server, "seller", "pass123"), "alice")
 
 	server.setLiveUserSpeeds([]nodecontroller.UserTrafficSpeed{
-		{Username: "alice", UploadSpeed: 100, DownloadSpeed: 200},
-		{Username: "bob", UploadSpeed: 300, DownloadSpeed: 400},
+		{UserID: 10, UploadSpeed: 100, DownloadSpeed: 200},
+		{UserID: 11, UploadSpeed: 300, DownloadSpeed: 400},
 	})
 	assertTopSpeedUser := func(token, want string) {
 		t.Helper()

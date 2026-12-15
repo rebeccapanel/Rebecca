@@ -59,7 +59,13 @@ func BuildSubscriptionLinks(req SubscriptionLinkRequest, base SubscriptionSettin
 		links.Set(subscriptionTypeKeyUsername, urlPrefix+"/"+credentialKey+"#"+username)
 	}
 
-	token := createSubscriptionToken(username, secret, time.Now())
+	now := time.Now()
+	var token string
+	if req.UserID > 0 {
+		token = createIDSubscriptionToken(req.UserID, req.subscriptionRevision, secret, now)
+	} else {
+		token = createSubscriptionToken(username, secret, now)
+	}
 	links.Set(subscriptionTypeToken, urlPrefix+"/"+token)
 
 	for _, extraPrefix := range prefixes[1:] {
@@ -91,6 +97,8 @@ func effectiveSubscriptionSettings(base SubscriptionSettings, admin AdminLinkSet
 		SubscriptionProfileTitle:       jsonvalue.FirstNonEmpty(base.SubscriptionProfileTitle, "Subscription"),
 		SubscriptionSupportURL:         jsonvalue.FirstNonEmpty(base.SubscriptionSupportURL, "https://t.me/"),
 		SubscriptionUpdateInterval:     jsonvalue.FirstNonEmpty(base.SubscriptionUpdateInterval, "12"),
+		SubscriptionAnnounce:           base.SubscriptionAnnounce,
+		SubscriptionAnnounceURL:        base.SubscriptionAnnounceURL,
 		SubscriptionPath:               normalizePath(base.SubscriptionPath),
 		SubscriptionPorts:              normalizePorts(base.SubscriptionPorts),
 		SubscriptionAliases:            append([]string{}, base.SubscriptionAliases...),
@@ -125,6 +133,14 @@ func effectiveSubscriptionSettings(base SubscriptionSettings, admin AdminLinkSet
 		case "subscription_update_interval":
 			if text, ok := coerceString(value); ok && text != "" {
 				effective.SubscriptionUpdateInterval = text
+			}
+		case "subscription_announce":
+			if text, ok := coerceString(value); ok && strings.TrimSpace(text) != "" {
+				effective.SubscriptionAnnounce = strings.TrimSpace(text)
+			}
+		case "subscription_announce_url":
+			if text, ok := coerceString(value); ok && strings.TrimSpace(text) != "" {
+				effective.SubscriptionAnnounceURL = strings.TrimSpace(text)
 			}
 		case "subscription_path":
 			if text, ok := coerceString(value); ok {
@@ -242,6 +258,14 @@ func buildSubscriptionBases(settings SubscriptionSettings, salt string, requestO
 		bases = append(bases, base)
 	}
 	return bases
+}
+
+func createIDSubscriptionToken(id, revision int64, secret string, now time.Time) string {
+	payload := fmt.Sprintf("v4,%d,%d,%d", id, now.Unix(), revision)
+	body := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(body))
+	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func createSubscriptionToken(username string, secret string, now time.Time) string {

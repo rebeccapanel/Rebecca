@@ -15,13 +15,13 @@ npm run dev          # http://127.0.0.1:3100
 ```
 
 In development the app never talks to the panel cross-origin: `/api/*` is proxied
-to the target in `VITE_API_TARGET` (default `https://roverloom.com`). The proxy
+to the target in `VITE_API_TARGET` (default `http://127.0.0.1:8000`). The proxy
 rewrites the `Origin` header to the target's origin, which is what the Go
 backend's same-origin guard on `POST /api/auth/*` expects. Session cookies stay
 first-party, so sign-in works exactly as it does in production.
 
 ```bash
-VITE_API_TARGET=https://roverloom.com npm run dev   # default
+VITE_API_TARGET=http://127.0.0.1:8000 npm run dev   # default
 npm run mock                                        # ui-only, no backend needed
 npm run build                                       # typecheck + production bundle
 npm run test                                        # vitest

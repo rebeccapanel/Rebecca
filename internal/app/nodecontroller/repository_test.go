@@ -906,6 +906,7 @@ CREATE TABLE node_operations (
 CREATE TABLE users (
 	id INTEGER PRIMARY KEY,
 	username TEXT,
+	runtime_username TEXT,
 	credential_key TEXT,
 	flow TEXT,
 	service_id INTEGER,
@@ -1044,6 +1045,7 @@ func TestControllerRetriesServiceRefreshWhenNodeUnavailable(t *testing.T) {
 CREATE TABLE users (
 	id INTEGER PRIMARY KEY,
 	username TEXT,
+	runtime_username TEXT,
 	credential_key TEXT,
 	flow TEXT,
 	service_id INTEGER,
@@ -1710,6 +1712,7 @@ func TestRepositoryRuntimeUsersExcludesUsersAtSessionLimit(t *testing.T) {
 CREATE TABLE users (
 	id INTEGER PRIMARY KEY,
 	username TEXT NOT NULL,
+	runtime_username TEXT,
 	credential_key TEXT,
 	flow TEXT,
 	service_id INTEGER,

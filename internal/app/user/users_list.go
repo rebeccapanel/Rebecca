@@ -25,6 +25,8 @@ const (
 )
 
 type usersListRow struct {
+	subscriptionRevision int64
+	runtimeUsername      string
 	item                 UserListItem
 	id                   int64
 	credentialKey        string
@@ -98,6 +100,7 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 	var serviceOrders map[int64]map[int64]int64
 	var masks map[string][]byte
 	var serverIP string
+	var hostPreferences map[int64]map[int64]AdminHostPreference
 	if req.IncludeLinks {
 		proxiesByUser, err = r.proxiesByUser(ctx, userIDs)
 		if err != nil {
@@ -120,6 +123,16 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 			return UsersResponse{}, err
 		}
 		serverIP = r.configServerIP(ctx)
+		adminIDs := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			if row.item.AdminID != nil {
+				adminIDs = append(adminIDs, *row.item.AdminID)
+			}
+		}
+		hostPreferences, err = r.AdminHostPreferences(ctx, adminIDs)
+		if err != nil {
+			return UsersResponse{}, err
+		}
 	}
 
 	userLabels, err := labels.NewStore(r.db, r.dialect).ForIDs(ctx, labels.TypeUser, userIDs)
@@ -142,11 +155,13 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 		}
 		subscription, err := BuildSubscriptionLinks(
 			SubscriptionLinkRequest{
-				Username:      item.Username,
-				CredentialKey: row.credentialKey,
-				Subadress:     row.subadress,
-				AdminID:       item.AdminID,
-				RequestOrigin: req.RequestOrigin,
+				UserID:               item.ID,
+				subscriptionRevision: row.subscriptionRevision,
+				Username:             item.Username,
+				CredentialKey:        row.credentialKey,
+				Subadress:            row.subadress,
+				AdminID:              item.AdminID,
+				RequestOrigin:        req.RequestOrigin,
 			},
 			settings,
 			admin,
@@ -160,6 +175,7 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 
 		if req.IncludeLinks {
 			configUser := ConfigLinkUser{
+				RuntimeUsername:      row.runtimeUsername,
 				ID:                   row.id,
 				Username:             item.Username,
 				Status:               item.Status,
@@ -178,6 +194,9 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 				configUser.ServiceHostOrders = serviceOrders[*item.ServiceID]
 			}
 			configUser.Hosts = hosts
+			if item.AdminID != nil {
+				configUser.HostPreferences = hostPreferences[*item.AdminID]
+			}
 			if err := r.populateWGAddresses(ctx, &configUser, inbounds); err != nil {
 				return UsersResponse{}, err
 			}
@@ -211,6 +230,9 @@ func (r Repository) usersFilter(req UsersListRequest) (usersFilter, error) {
 		args:  []any{"deleted"},
 	}
 
+	if len(req.UserIDs) > 0 {
+		filter.add("u.id IN ("+placeholders(len(req.UserIDs))+")", int64Args(req.UserIDs)...)
+	}
 	if len(req.Usernames) > 0 {
 		filter.add("u.username IN ("+placeholders(len(req.Usernames))+")", stringArgs(req.Usernames)...)
 	}
@@ -351,9 +373,14 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 	if err != nil {
 		return nil, err
 	}
+	runtimeUsername := "u.username"
+	if req.IncludeLinks {
+		runtimeUsername = "COALESCE(u.runtime_username, u.username)"
+	}
 	query := `SELECT
 	u.id,
 	u.username,
+	` + runtimeUsername + `,
 	u.status,
 	COALESCE(u.used_traffic, 0),
 	COALESCE(u.used_traffic, 0) + COALESCE((
@@ -373,6 +400,7 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 	a.username,
 	u.credential_key,
 	u.subscription_token,
+	u.subscription_revision,
 	u.flow,
 	u.on_hold_expire_duration` + usersRowsFromSQL() + filter.whereSQL() + " ORDER BY " + usersOrderSQL(req.Sort)
 	args := append([]any{cutoff, cutoff, cutoff, cutoff, cutoff, cutoff}, filter.args...)
@@ -405,6 +433,7 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 		if err := rows.Scan(
 			&row.id,
 			&row.item.Username,
+			&row.runtimeUsername,
 			&row.item.Status,
 			&row.item.UsedTraffic,
 			&row.item.LifetimeUsedTraffic,
@@ -420,6 +449,7 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 			&adminUsername,
 			&credentialKey,
 			&subadress,
+			&row.subscriptionRevision,
 			&flow,
 			&holdDuration,
 		); err != nil {
@@ -454,25 +484,25 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 	return result, rows.Err()
 }
 
-func (r Repository) OnlineUsernames(ctx context.Context, req UsersListRequest) ([]string, error) {
+func (r Repository) OnlineUsers(ctx context.Context, req UsersListRequest) ([]UserTarget, error) {
 	filter, err := r.usersFilter(req)
 	if err != nil {
 		return nil, err
 	}
 	cutoff := dbTime(online.Cutoff(time.Now()))
 	filter.add(online.UserPredicate, cutoff, cutoff, cutoff)
-	rows, err := r.db.QueryContext(ctx, `SELECT u.username`+usersBaseFromSQL()+filter.whereSQL()+` ORDER BY u.username`, filter.args...)
+	rows, err := r.db.QueryContext(ctx, `SELECT u.id, u.username`+usersBaseFromSQL()+filter.whereSQL()+` ORDER BY u.username`, filter.args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]string, 0)
+	result := make([]UserTarget, 0)
 	for rows.Next() {
-		var username string
-		if err := rows.Scan(&username); err != nil {
+		var user UserTarget
+		if err := rows.Scan(&user.ID, &user.Username); err != nil {
 			return nil, err
 		}
-		result = append(result, username)
+		result = append(result, user)
 	}
 	return result, rows.Err()
 }

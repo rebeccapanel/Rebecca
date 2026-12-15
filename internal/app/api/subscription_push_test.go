@@ -20,14 +20,7 @@ import (
 
 func newTestSubscriptionPushServer(t *testing.T) *Server {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "sub-push.sqlite3")
-	server, err := New(Config{
-		Database: "sqlite:///" + dbPath,
-	})
-	if err != nil {
-		t.Fatalf("new api server: %v", err)
-	}
-	t.Cleanup(func() { _ = server.db.Close() })
+	server := newMigratedAPIServer(t)
 
 	if _, err := server.db.Exec(`INSERT INTO admins (id, username, hashed_password, role, status) VALUES (1, 'owner', 'hash', 'full_access', 'active')`); err != nil {
 		t.Fatal(err)
@@ -298,12 +291,7 @@ func TestSubscriptionHTMLIncludesWebPushPublicKey(t *testing.T) {
 }
 
 func TestSubscriptionWebPushSettingDefaultOffAndLiveToggle(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "sub-push-toggle.sqlite3")
-	server, err := New(Config{Database: "sqlite:///" + dbPath})
-	if err != nil {
-		t.Fatalf("new api server: %v", err)
-	}
-	t.Cleanup(func() { _ = server.db.Close() })
+	server := newMigratedAPIServer(t)
 
 	// Off by default on fresh install.
 	if server.subPushEnabled.Load() {

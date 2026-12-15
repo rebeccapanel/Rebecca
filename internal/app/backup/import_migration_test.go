@@ -35,6 +35,10 @@ func TestImportOldBackupIsMigratedToCurrentSchema(t *testing.T) {
 	if err := migrations.RunMigrations(ctx, targetDB, "sqlite"); err != nil {
 		t.Fatal(err)
 	}
+	expected, err := migrations.Version(ctx, targetDB, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := NewService(targetDB, "sqlite", sqliteURL(targetPath)).Import(ctx, exported.Path); err != nil {
 		t.Fatalf("import v59 backup into current schema: %v", err)
 	}
@@ -49,7 +53,12 @@ func TestImportOldBackupIsMigratedToCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version.GooseVersion != 71 {
-		t.Fatalf("restored database schema version = %d, want 71", version.GooseVersion)
+	if version.GooseVersion != expected.GooseVersion {
+		t.Fatalf("restored database schema version = %d, want %d", version.GooseVersion, expected.GooseVersion)
+	}
+	var tables int
+	if err := targetDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+		AND name IN ('node_control_transports','node_revoked_control_identities','node_usage_receipts')`).Scan(&tables); err != nil || tables != 3 {
+		t.Fatalf("control transport tables missing after restore: %d %v", tables, err)
 	}
 }

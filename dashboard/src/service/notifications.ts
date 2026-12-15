@@ -32,6 +32,16 @@ export const markNotificationsRead = async (payload: {
 	});
 };
 
+export const deleteNotifications = async (payload: {
+	ids?: number[];
+	all?: boolean;
+}): Promise<{ deleted: number }> => {
+	return apiFetch("/notifications/delete", {
+		method: "POST",
+		body: JSON.stringify(payload),
+	});
+};
+
 export const sendNotification = async (
 	payload: SendNotificationPayload,
 ): Promise<{ id: number; recipients: number }> => {

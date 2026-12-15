@@ -64,6 +64,9 @@ type SubscriptionSettings struct {
 	SingBoxSubscriptionTemplate    string              `json:"singbox_subscription_template"`
 	SingBoxSettingsTemplate        string              `json:"singbox_settings_template"`
 	MuxTemplate                    string              `json:"mux_template"`
+	TemplateDefaults               map[string]bool     `json:"template_defaults"`
+	SubscriptionAnnounce           string              `json:"subscription_announce"`
+	SubscriptionAnnounceURL        string              `json:"subscription_announce_url"`
 	SubscriptionPath               string              `json:"subscription_path"`
 	SubscriptionAliases            []string            `json:"subscription_aliases"`
 	SubscriptionPorts              []int               `json:"subscription_ports"`
@@ -90,6 +93,9 @@ type SubscriptionSettingsUpdate struct {
 	SingBoxSubscriptionTemplate    *string              `json:"singbox_subscription_template,omitempty"`
 	SingBoxSettingsTemplate        *string              `json:"singbox_settings_template,omitempty"`
 	MuxTemplate                    *string              `json:"mux_template,omitempty"`
+	TemplateDefaults               *map[string]bool     `json:"template_defaults,omitempty"`
+	SubscriptionAnnounce           *string              `json:"subscription_announce,omitempty"`
+	SubscriptionAnnounceURL        *string              `json:"subscription_announce_url,omitempty"`
 	SubscriptionPath               *string              `json:"subscription_path,omitempty"`
 	SubscriptionAliases            *[]string            `json:"subscription_aliases,omitempty"`
 	SubscriptionPorts              *[]int               `json:"subscription_ports,omitempty"`
@@ -143,4 +149,5 @@ type TemplateContent struct {
 	ResolvedPath    *string `json:"resolved_path"`
 	AdminID         *int64  `json:"admin_id"`
 	Content         string  `json:"content"`
+	UseDefault      bool    `json:"use_default"`
 }

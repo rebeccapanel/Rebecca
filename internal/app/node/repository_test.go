@@ -155,6 +155,10 @@ func TestNodeRepositoryDoesNotSyncForNonConnectionEdits(t *testing.T) {
 	}
 	assertNodeTestCount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config'`, 1)
 
+	if _, err := db.Exec(`INSERT INTO node_control_transports (node_id, desired_direction, install_digest, install_expiry)
+		VALUES (?, 'master_to_node', 'fixture-digest', 12345)`, created.ID); err != nil {
+		t.Fatal(err)
+	}
 	name := "quiet-node-renamed"
 	note := "does not reconnect"
 	coefficient := 2.0
@@ -195,12 +199,14 @@ func TestNodeRepositoryDoesNotSyncForNonConnectionEdits(t *testing.T) {
 	assertNodeTestCount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config'`, 1)
 	assertNodeRepositoryString(t, db, `SELECT xray_config_mode FROM nodes WHERE id = 1`, XrayConfigModeCustom)
 	assertNodeTestCount(t, db, `SELECT COUNT(*) FROM nodes WHERE id = 1 AND xray_config IS NOT NULL`, 1)
+	assertNodeTestCount(t, db, `SELECT COUNT(*) FROM node_control_transports WHERE install_digest = 'fixture-digest' AND install_expiry = 12345`, 1)
 
 	address := "198.51.100.10"
 	if _, err := repo.UpdateNode(ctx, created.ID, NodeModify{Address: &address}); err != nil {
 		t.Fatalf("UpdateNode connection field error: %v", err)
 	}
 	assertNodeTestCount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config'`, 2)
+	assertNodeTestCount(t, db, `SELECT COUNT(*) FROM node_control_transports WHERE install_digest IS NULL AND install_expiry = 0`, 1)
 }
 
 func TestNodeCreateRollsBackWhenNodeOperationFails(t *testing.T) {
@@ -269,11 +275,13 @@ func newNodeTestDB(t *testing.T) *sql.DB {
 			proxy_port INTEGER NULL,
 			proxy_username TEXT NULL,
 			proxy_password TEXT NULL,
+			proxy_password_sealed TEXT NULL,
 			certificate TEXT NULL,
 			certificate_key TEXT NULL,
 			xray_config_mode TEXT NOT NULL DEFAULT 'default',
 			xray_config TEXT NULL
 		)`,
+		`CREATE TABLE node_control_transports (node_id INTEGER PRIMARY KEY, desired_direction TEXT NOT NULL, install_digest TEXT NULL, install_expiry INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE pending_node_certificates (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			token TEXT NOT NULL UNIQUE,

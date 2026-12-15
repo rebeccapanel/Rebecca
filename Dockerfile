@@ -7,7 +7,7 @@ COPY dashboard/ ./
 RUN VITE_BASE_API=/api/ npm run build \
     && cp ./build/index.html ./build/404.html
 
-FROM golang:1.25-bookworm AS tutorials
+FROM golang:1.26-bookworm AS tutorials
 
 ARG HUGO_VERSION=0.147.7
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget \
@@ -19,7 +19,7 @@ WORKDIR /src
 COPY tutorials ./tutorials
 RUN hugo --source ./tutorials --destination /out --cleanDestinationDir --gc --minify
 
-FROM golang:1.25-bookworm AS builder
+FROM golang:1.26-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \

@@ -59,7 +59,8 @@ type botUserService struct {
 
 func (b botUserService) Get(ctx context.Context, username string) (telegrambot.UserView, error) {
 	detail, err := b.server.userService.UserGet(ctx, userapp.UserGetRequest{
-		Username: username,
+		Username:              username,
+		ResolveLegacyUsername: true,
 		Admin: userapp.AdminContext{
 			Username:       "telegram-bot",
 			Role:           string(adminapp.RoleFullAccess),

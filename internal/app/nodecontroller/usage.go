@@ -89,7 +89,7 @@ func (c Controller) CollectUsage(ctx context.Context, req CollectUsageRequest) (
 		}()
 	}
 	wg.Wait()
-	if collectUsers {
+	if collectUsers && reset {
 		result.Errors = append(result.Errors, c.applyIPLimitBlocks(ctx, nodes)...)
 	}
 	result.Speeds = mergeUserTrafficSpeeds(result.Speeds)
@@ -140,6 +140,11 @@ func (c Controller) collectUsageForNode(
 		return result
 	}
 
+	// Older nodes add non-reset Xray totals to their billable queue.
+	if !reset && !client.Supports("usage_buffered_preview") {
+		result.Errors = append(result.Errors, fmt.Sprintf("node %d: upgrade Rebecca-node for a non-reset usage preview", node.ID))
+		return result
+	}
 	var userDeltas []UserUsageDelta
 	var outboundDeltas []OutboundUsageDelta
 	var inboundDeltas []InboundUsageDelta
@@ -194,8 +199,10 @@ func (c Controller) collectUsageForNode(
 				DownloadSpeed: sample.GetDownload(),
 			})
 		}
-		if err := c.storeNodeOnlineIPsWithRetry(ctx, node.ID, onlineIPSamplesFromBatch(userBatch.GetOnlineIps())); err != nil {
-			result.Errors = append(result.Errors, fmt.Sprintf("node %d online IPs: %s", node.ID, err.Error()))
+		if reset {
+			if err := c.storeNodeOnlineIPsWithRetry(ctx, node.ID, onlineIPSamplesFromBatch(userBatch.GetOnlineIps())); err != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("node %d online IPs: %s", node.ID, err.Error()))
+			}
 		}
 	}
 
@@ -232,6 +239,9 @@ func (c Controller) collectUsageForNode(
 		}
 	}
 
+	if !reset {
+		return result
+	}
 	userBatchID := ""
 	if userBatch != nil {
 		userBatchID = userBatch.GetBatchId()

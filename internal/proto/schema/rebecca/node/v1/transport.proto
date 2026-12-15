@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package rebecca.node.v1;
+
+option go_package = "github.com/rebeccapanel/rebecca/internal/proto/node/v1;nodev1";
+
+// TransportService configures the connection that carries the existing node RPCs.
+service TransportService {
+  rpc Prepare(TransportProfile) returns (TransportStatus);
+  rpc Inspect(TransportActivation) returns (TransportStatus);
+  rpc Activate(TransportActivation) returns (TransportStatus);
+}
+
+message TransportProfile {
+  uint64 generation = 1;
+  string direction = 2;
+  string master_endpoint = 3;
+  string master_trust_pem = 4;
+  TransportProxy proxy = 5;
+}
+
+message TransportProxy {
+  string type = 1;
+  string host = 2;
+  uint32 port = 3;
+  string username = 4;
+  string password = 5;
+}
+
+message TransportActivation {
+  uint64 generation = 1;
+  string direction = 2;
+}
+
+message TransportStatus {
+  uint64 applied_generation = 1;
+  string applied_direction = 2;
+  uint64 prepared_generation = 3;
+  string certificate_pem = 4;
+  string pending_error = 5;
+}

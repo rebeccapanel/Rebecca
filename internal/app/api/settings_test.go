@@ -30,6 +30,7 @@ func createSettingsTables(t *testing.T, db *sql.DB) {
 			record_node_user_usages INTEGER NOT NULL DEFAULT 1,
 			subscription_read_only INTEGER NOT NULL DEFAULT 0,
 			api_docs_enabled INTEGER NOT NULL DEFAULT 0,
+			user_speed_limit_enabled INTEGER NOT NULL DEFAULT 1,
 			phpmyadmin_enabled INTEGER NOT NULL DEFAULT 0,
 			phpmyadmin_port INTEGER NOT NULL DEFAULT 8080,
 			phpmyadmin_path TEXT NOT NULL DEFAULT '/phpmyadmin/',
@@ -262,8 +263,8 @@ func TestSettingsPanelRoutes(t *testing.T) {
 }
 
 func TestRuntimeSettingsRoutes(t *testing.T) {
-	server, db := testAdminServer(t)
-	createSettingsTables(t, db)
+	server := newMigratedAPIServer(t)
+	db := server.db
 	insertMasterAPIAdmin(t, db, 1, "pouria", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
 	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
 
@@ -347,7 +348,7 @@ func TestSubscriptionSettingsRoutes(t *testing.T) {
 		"subscription_support_url":"support.example.com",
 		"subscription_path":"/custom-sub/",
 		"subscription_aliases":["/a/{identifier}","/a/","//b//"],
-		"subscription_ports":[443,443,0,65536,8443],
+		"subscription_ports":[443,443,0,65536,8443]
 	}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update subscriptions status = %d body=%s", rec.Code, rec.Body.String())
@@ -362,7 +363,7 @@ func TestSubscriptionSettingsRoutes(t *testing.T) {
 		t.Fatalf("unexpected updated settings: %#v", updated)
 	}
 	aliases := updated["subscription_aliases"].([]any)
-	if len(aliases) != 2 || aliases[0] != "/a" || aliases[1] != "/b/" {
+	if len(aliases) != 2 || aliases[0] != "/a/" || aliases[1] != "/b/" {
 		t.Fatalf("unexpected aliases: %#v", aliases)
 	}
 	ports := updated["subscription_ports"].([]any)

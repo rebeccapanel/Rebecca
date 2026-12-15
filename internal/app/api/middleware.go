@@ -145,6 +145,8 @@ func sudoScopeAllowed(scopes adminapp.SudoPermissionSettings, path string) bool 
 		return scopes.Subscriptions
 	case strings.HasPrefix(path, "/api/settings/phpmyadmin"):
 		return scopes.PHPMyAdmin
+	case path == "/api/maintenance/info":
+		return scopes.Maintenance || scopes.Backups || scopes.Settings || scopes.PHPMyAdmin || scopes.Nodes || scopes.Xray
 	case strings.HasPrefix(path, "/api/maintenance"):
 		return scopes.Maintenance
 	case strings.HasPrefix(path, "/api/settings"):

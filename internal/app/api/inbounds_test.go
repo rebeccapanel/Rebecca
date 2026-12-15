@@ -246,8 +246,8 @@ func TestInboundDeleteRemovesHostsAndRefreshesUsers(t *testing.T) {
 	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM inbounds WHERE tag = 'delete-me'`, 0)
 	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM hosts WHERE inbound_tag = 'delete-me'`, 0)
 	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM service_hosts WHERE service_id = 4`, 0)
-	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config' AND node_id IS NULL`, 1)
-	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'update_user' AND user_id = 20`, 1)
+	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config' AND node_id IS NULL AND json_extract(payload, '$.target') = 'master'`, 1)
+	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM node_operations WHERE operation_type = 'sync_config' AND node_id IS NULL AND json_extract(payload, '$.source') = 'inbounds' AND json_extract(payload, '$.service_ids[0]') = 4`, 1)
 
 	rec = adminJSONRequest(t, server, http.MethodGet, "/api/inbounds/delete-me", token, "")
 	if rec.Code != http.StatusNotFound {

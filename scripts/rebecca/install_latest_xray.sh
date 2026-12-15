@@ -91,10 +91,27 @@ download_xray() {
     fi
     
     echo "Downloading Xray archive: $DOWNLOAD_LINK"
-    if ! curl -RL -H 'Cache-Control: no-cache' -o "$ZIP_FILE" "$DOWNLOAD_LINK"; then
+    if ! curl -q --proto "=https" --proto-redir "=https" -fRL -H 'Cache-Control: no-cache' -o "$ZIP_FILE" "$DOWNLOAD_LINK"; then
         echo 'error: Download failed! Please check your network or try again.'
         return 1
     fi
+}
+
+# SHA-256 digests published for the v26.5.9 XTLS/Xray-core release assets.
+verify_quick_install_archive() {
+    local digest
+    [[ "$RELEASE_TAG" == v26.5.9 ]] || { echo "Unsupported quick-install Xray release." >&2; return 1; }
+    case "$ARCH" in
+        32) digest=05c981b55c903f03e05fb795c213cb413d515b1aea4a5cd38fa9285b1556690c ;;
+        64) digest=f56c106b7c0159ad386bccd340faa5bbf55fd5c15821ec9e63e6a6ba11d3d1c7 ;;
+        arm32-v5) digest=64be869fc6ccd363715af1faf48a94595d4a9e1e020e5075c865e43fa744d642 ;;
+        arm32-v6) digest=462c2ae672adbaf0097273108ecbe181996eebad8accd2cbb95a2a0e80339b49 ;;
+        arm32-v7a) digest=06df8861fe0ba46c4a8c871594f423617a814d5617df6fa9b3bc53eca9c4df8e ;;
+        arm64-v8a) digest=7bc1da606e26e4ac2d7831181745bb3bcf4dca0fd7825f41388ae032e1247d15 ;;
+        s390x) digest=d44e0db97406601a4883b889c31eef1a7d75962cdbceacea6ee5363199d00aa1 ;;
+        *) echo "Unsupported quick-install Xray architecture." >&2; return 1 ;;
+    esac
+    printf '%s  %s\n' "$digest" "$ZIP_FILE" | sha256sum --check --status
 }
 
 extract_xray() {
@@ -115,6 +132,7 @@ place_xray() {
     install -m 644 "${TMP_DIRECTORY}/geosite.dat" "${ASSETS_DIR}/geosite.dat"
 
     # Backward-compatible links for tools that still look under /usr/local.
+    if [[ "${REBECCA_XRAY_SKIP_GLOBAL_LINKS:-}" == 1 ]]; then return; fi
     install -d "/usr/local/bin" "/usr/local/share"
     ln -sf "${INSTALL_DIR}/xray" "/usr/local/bin/xray" || true
     ln -sfn "${ASSETS_DIR}" "/usr/local/share/xray" || true
@@ -128,7 +146,10 @@ identify_the_operating_system_and_architecture
 TMP_DIRECTORY="$(mktemp -d)"
 ZIP_FILE="${TMP_DIRECTORY}/Xray-linux-$ARCH.zip"
 
+set -e
+trap 'rm -rf -- "$TMP_DIRECTORY"' EXIT
 download_xray
+if [[ "${REBECCA_XRAY_VERIFY_ARCHIVE:-}" == 1 ]]; then verify_quick_install_archive; fi
 extract_xray
 place_xray
 

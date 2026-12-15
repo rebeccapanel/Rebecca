@@ -101,24 +101,24 @@ export type BulkUsersResponse = { detail: string; count: number }
 export function useBulkUsersAction() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ action, usernames }: { action: BulkUsersAction; usernames: string[] }) =>
-      api.post<BulkUsersResponse>("/users/actions", { action, usernames }),
+    mutationFn: ({ action, userIds }: { action: BulkUsersAction; userIds: number[] }) =>
+      api.post<BulkUsersResponse>("/users/actions", { action, user_ids: userIds }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
 
 /**
  * Reset is not one of the bulk actions in `POST /users/actions`, so it loops the
- * single-user endpoint once per selected username. The caller caps the list at
+ * single-user endpoint once per selected user ID. The caller caps the list at
  * the current selection.
  */
 export function useResetUsersUsage() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (usernames: string[]) =>
+    mutationFn: (userIds: number[]) =>
       Promise.all(
-        usernames.map((username) =>
-          api.post<void>(`/user/${encodeURIComponent(username)}/reset`),
+        userIds.map((id) =>
+          api.post<void>(`/users/by-id/${id}/reset`),
         ),
       ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
@@ -128,7 +128,7 @@ export function useResetUsersUsage() {
 export function useResetUserUsage() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (username: string) => api.post<void>(`/user/${encodeURIComponent(username)}/reset`),
+    mutationFn: (id: number) => api.post<void>(`/users/by-id/${id}/reset`),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
@@ -136,21 +136,21 @@ export function useResetUserUsage() {
 export function useSetUserStatus() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ username, status }: { username: string; status: "active" | "disabled" }) =>
-      api.put<void>(`/user/${encodeURIComponent(username)}`, { status }),
+    mutationFn: ({ id, status }: { id: number; status: "active" | "disabled" }) =>
+      api.put<void>(`/users/by-id/${id}`, { status }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
 
 /**
- * `PUT /user/{username}` accepts a partial body, so data-limit and expiry
+ * `PUT /users/by-id/{id}` accepts a partial body, so data-limit and expiry
  * changes are their own mutations instead of a full user update.
  */
 export function useSetUserDataLimit() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ username, dataLimit }: { username: string; dataLimit: number }) =>
-      api.put<void>(`/user/${encodeURIComponent(username)}`, { data_limit: dataLimit }),
+    mutationFn: ({ id, dataLimit }: { id: number; dataLimit: number }) =>
+      api.put<void>(`/users/by-id/${id}`, { data_limit: dataLimit }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
@@ -158,18 +158,18 @@ export function useSetUserDataLimit() {
 export function useSetUserExpiry() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ username, expire }: { username: string; expire: number }) =>
-      api.put<void>(`/user/${encodeURIComponent(username)}`, { expire }),
+    mutationFn: ({ id, expire }: { id: number; expire: number }) =>
+      api.put<void>(`/users/by-id/${id}`, { expire }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
 
-/** `POST /user/{username}/revoke_sub` — rotates the subscription token. */
+/** `POST /users/by-id/{id}/revoke_sub` — rotates the subscription token. */
 export function useRevokeUserSubscription() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (username: string) =>
-      api.post<void>(`/user/${encodeURIComponent(username)}/revoke_sub`),
+    mutationFn: (id: number) =>
+      api.post<void>(`/users/by-id/${id}/revoke_sub`),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
@@ -177,13 +177,13 @@ export function useRevokeUserSubscription() {
 export function useDeleteUser() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (username: string) => api.delete<void>(`/user/${encodeURIComponent(username)}`),
+    mutationFn: (id: number) => api.delete<void>(`/users/by-id/${id}`),
     onSettled: () => queryClient.invalidateQueries({ queryKey: usersKeys.all }),
   })
 }
 
 /**
- * Online IP record from `GET /user/{username}/ips`. The contract documents
+ * Online IP record from `GET /users/by-id/{id}/ips`. The contract documents
  * `{username, ips: UserOnlineIPRecord[]}`, but older panel builds answer with a
  * bare list of address strings, so readers accept both shapes.
  */
@@ -200,18 +200,18 @@ export type UserIPsResponse = {
 
 const userIpsKeys = {
   all: ["users", "ips"] as const,
-  one: (username: string) => [...userIpsKeys.all, username] as const,
+  one: (id: number) => [...userIpsKeys.all, id] as const,
 }
 
 /**
- * `GET /user/{username}/ips` — fetched only while the IPs dialog is open.
+ * `GET /users/by-id/{id}/ips` — fetched only while the IPs dialog is open.
  * `staleTime: 0` makes every open a fresh read of the live connection list.
  */
-export function useUserIps(username: string, enabled: boolean) {
+export function useUserIps(id: number, enabled: boolean) {
   return useQuery({
-    queryKey: userIpsKeys.one(username),
+    queryKey: userIpsKeys.one(id),
     queryFn: ({ signal }) =>
-      api.get<UserIPsResponse>(`/user/${encodeURIComponent(username)}/ips`, { signal }),
+      api.get<UserIPsResponse>(`/users/by-id/${id}/ips`, { signal }),
     enabled,
     retry: false,
     staleTime: 0,

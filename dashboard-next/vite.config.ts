@@ -10,7 +10,7 @@ import { defineConfig, loadEnv } from "vite"
 // header to the target's own origin.
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "")
-  const apiTarget = (env.VITE_API_TARGET || "https://roverloom.com").replace(/\/+$/, "")
+  const apiTarget = (env.VITE_API_TARGET || "http://127.0.0.1:8000").replace(/\/+$/, "")
   const targetOrigin = new URL(apiTarget).origin
 
   return {

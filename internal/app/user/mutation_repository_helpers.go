@@ -303,12 +303,14 @@ type nextPlanRow struct {
 	TriggerOn           string
 }
 
-func (r Repository) ensureUsernameAvailableTx(ctx context.Context, tx *sql.Tx, username string) error {
-	var id int64
-	err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ? AND status != ? LIMIT 1`, username, string(UserStatusDeleted)).Scan(&id)
-	if err == sql.ErrNoRows {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE LOWER(username) = LOWER(?) AND status != ? LIMIT 1`, username, string(UserStatusDeleted)).Scan(&id)
+func (r Repository) ensureUsernameAvailableTx(ctx context.Context, tx *sql.Tx, username string, exceptID int64) error {
+	if err := r.lockUsernameTx(ctx, tx, username); err != nil {
+		return err
 	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM users
+WHERE LOWER(username) = LOWER(?) AND status != ? AND id != ? LIMIT 1`,
+		username, string(UserStatusDeleted), exceptID).Scan(&id)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -332,21 +334,32 @@ func isDuplicateUserInsertError(err error) bool {
 		strings.Contains(lower, "constraint failed")
 }
 
-func (r Repository) existingUserTx(ctx context.Context, tx *sql.Tx, username string) (existingUserRow, error) {
+func (r Repository) existingUserTx(ctx context.Context, tx *sql.Tx, target UserTarget) (existingUserRow, error) {
 	row := existingUserRow{}
+	id := target.ID
+	if id == 0 {
+		var err error
+		id, err = legacyUserID(ctx, tx, target.Username)
+		if err != nil {
+			return row, err
+		}
+	}
+	if id == 0 {
+		return row, clientError(404, "User not found")
+	}
+
 	var dataLimit, expire, serviceID, adminID, holdDuration sql.NullInt64
 	var credentialKey sql.NullString
 	var onlineAt any
-	err := tx.QueryRowContext(
-		ctx,
-		`SELECT id, username, status, COALESCE(used_traffic, 0), data_limit, expire, service_id, admin_id, credential_key, on_hold_expire_duration,
+	query := `SELECT id, username, status, COALESCE(used_traffic, 0), data_limit, expire, service_id, admin_id, credential_key, on_hold_expire_duration,
 (SELECT up.online_at FROM user_presence up WHERE up.user_id = users.id),
 COALESCE(speed_limit_kbps, 0),
 COALESCE(ip_limit, 0)
-FROM users WHERE LOWER(username) = LOWER(?) AND status != ? LIMIT 1`,
-		username,
-		string(UserStatusDeleted),
-	).Scan(
+FROM users WHERE id = ? AND status != ?`
+	if r.dialect == "mysql" || r.dialect == "mariadb" {
+		query += " FOR UPDATE"
+	}
+	err := tx.QueryRowContext(ctx, query, id, string(UserStatusDeleted)).Scan(
 		&row.ID,
 		&row.Username,
 		&row.Status,
@@ -816,7 +829,7 @@ func (r Repository) runtimeUserEmailTx(ctx context.Context, tx *sql.Tx, userID i
 		return "", nil
 	}
 	var username string
-	err := tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id = ? LIMIT 1`, userID).Scan(&username)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(runtime_username, username) FROM users WHERE id = ? LIMIT 1`, userID).Scan(&username)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

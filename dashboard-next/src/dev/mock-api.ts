@@ -269,9 +269,19 @@ async function handle(url: URL, init?: RequestInit): Promise<Response | null> {
   if (path === "/api/auth/logout") return new Response(null, { status: 204 })
 
   if (path === "/api/users") return json(usersResponse(url))
-  if (path.startsWith("/api/user/") && method === "GET") {
-    const username = decodeURIComponent(path.replace("/api/user/", ""))
-    const base = USERS.find((user) => user.username === username) ?? USERS[0]
+  const userRoute = path.match(/^\/api\/users\/by-id\/(\d+)(?:\/(.+))?$/)
+  if (userRoute) {
+    const [, id, action] = userRoute
+    const base = USERS.find((user) => user.id === Number(id))
+    if (!base) return json({ detail: "User not found" }, 404)
+    if (action) return action === "ips" ? json({ ips: [] }) : json(base)
+    if (method === "PUT" || method === "PATCH") {
+      const body = JSON.parse(String(init?.body ?? "{}"))
+      if (typeof body.username === "string" && USERS.some((user) => user.id !== base.id && user.username.toLowerCase() === body.username.toLowerCase())) {
+        return json({ detail: "User username already exists" }, 409)
+      }
+      Object.assign(base, body)
+    }
     return json({
       ...base,
       note: "Imported from the reseller migration.",

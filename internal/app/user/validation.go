@@ -227,6 +227,17 @@ func ValidateBulkUsersAction(payload *BulkUsersActionRequest) error {
 	if payload.ServiceIDIsNull != nil && *payload.ServiceIDIsNull && payload.ServiceID != nil {
 		return ValidationError{Detail: "service_id and service_id_is_null cannot both be set"}
 	}
+	if len(payload.UserIDs) > 500 {
+		return ValidationError{Detail: "at most 500 user IDs can be targeted per bulk action"}
+	}
+	for _, id := range payload.UserIDs {
+		if id <= 0 {
+			return ValidationError{Detail: "user_ids must contain positive integers"}
+		}
+	}
+	if len(payload.UserIDs) > 0 && len(payload.Usernames) > 0 {
+		return ValidationError{Detail: "provide either user_ids or usernames"}
+	}
 	if len(payload.Usernames) > 500 {
 		return ValidationError{Detail: "at most 500 usernames can be targeted per bulk action"}
 	}
@@ -266,7 +277,7 @@ func ValidateBulkUsersAction(payload *BulkUsersActionRequest) error {
 		return ValidationError{Detail: "dry_run is only supported for delete_users"}
 	}
 	if payload.Action == AdvancedUserActionDeleteUsers {
-		hasTarget := len(payload.Usernames) > 0 || payload.LastOnlineDays != nil || payload.StatusAgeDays != nil || payload.CreatedBeforeDays != nil
+		hasTarget := len(payload.UserIDs) > 0 || len(payload.Usernames) > 0 || payload.LastOnlineDays != nil || payload.StatusAgeDays != nil || payload.CreatedBeforeDays != nil
 		if !hasTarget {
 			return ValidationError{Detail: "delete_users requires usernames or at least one time-based condition"}
 		}

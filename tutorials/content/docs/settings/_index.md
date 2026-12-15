@@ -100,12 +100,33 @@ Notification groups cover user, admin, node, login, and error events. Enable onl
 Global subscription settings apply to every admin unless that admin has an override.
 
 - **Subscription URL prefix** sets the public base domain for generated links. Leave it empty for relative URLs.
-- **Custom templates directory** changes where Jinja templates are loaded from.
+- **Custom templates directory** is a directory on the server that holds your own template files. It is used only by templates whose **Use built-in default** switch is off.
 - **Subscription profile title**, **Support URL**, and **Profile update interval** are sent to compatible clients and shown on subscription pages.
-- Client template fields choose the files used for the subscription page, home page, Clash, V2Ray, Happ, Incy, Sing-box, and Mux outputs.
+- **Announcement** and **Announcement link** show a short note in supported clients such as v2box and Throne. See [Announcement](#announcement).
+- Template fields cover the subscription page, home page, Clash, V2Ray, Happ, Incy, Sing-box, and Mux outputs. Each one has its own **Use built-in default** switch. See [Templates](#templates).
 - **Subscription alias URLs** adds compatible route aliases, one per line.
 - **Subscription ports** adds extra ports to generated subscription URLs.
 - Client JSON switches choose whether Rebecca uses custom JSON behavior for supported clients.
+
+### Templates {#templates}
+
+Rebecca ships its default templates inside the panel binary instead of installing them as files next to it.
+
+- **Use built-in default** on (the default for every template): the panel serves the template from the binary and reads nothing from disk. Every panel update brings the newest default template, including changes to the subscription page, with no manual step.
+- **Use built-in default** off: the panel reads the file named in the template field from the **Custom templates directory**. If the file is missing, it falls back to the built-in template.
+- Files already on disk are never deleted by an update. After updating from an older version every template starts on the built-in default; your directory and file names stay saved, so turning a switch off again returns to your own file.
+- A custom template is not updated automatically. When a new release changes a default template, compare your copy with it.
+- An admin override can set its own switch and file names. An admin without an override inherits the global choice.
+
+### Announcement {#announcement}
+
+Some clients (v2box, Throne, and others) show a short note that comes with the subscription.
+
+1. Enter the text in **Announcement** (up to 128 characters). **Announcement link** is an optional URL the client can open from the note.
+2. Save Settings. Clients receive it on their next subscription update.
+3. Leave both fields empty to send nothing.
+
+The text and link can use user variables such as `{USERNAME}`, `{DAYS_LEFT}`, `{DATA_LEFT}`, `{DATA_USAGE}`, `{DATA_LIMIT}`, `{EXPIRE_DATE}`, and `{TIME_LEFT}`. Unknown variables are sent as written. Whether and how the note appears depends on the client.
 
 Admin overrides should be the exception. Keep common values global, override only the admin that needs a different domain or template, and use **Reset overrides** to return it to global defaults.
 

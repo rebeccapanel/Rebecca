@@ -12,29 +12,21 @@ import (
 )
 
 func TestNodeSessionEventTracksSessionsWithoutRuntimeUserOps(t *testing.T) {
-	server, db := testAdminServer(t)
-	_, err := db.Exec(`
-CREATE TABLE vpn_user_sessions (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	node_id INTEGER NOT NULL,
-	user_id INTEGER NOT NULL,
-	protocol TEXT NOT NULL,
-	inbound_tag TEXT NULL,
-	session_id TEXT NOT NULL,
-	assigned_ip TEXT NULL,
-	client_ip TEXT NULL,
-	started_at DATETIME NOT NULL,
-	last_seen_at DATETIME NOT NULL,
-	ended_at DATETIME NULL,
-	UNIQUE(node_id, session_id)
-)`)
-	if err != nil {
+	server := newMigratedAPIServer(t)
+	db := server.db
+	if _, err := db.Exec(`INSERT INTO auth_secrets(id, admin_secret_key, subscription_secret_key) VALUES (1, 'admin-secret', 'sub-secret')
+ON CONFLICT(id) DO UPDATE SET admin_secret_key = excluded.admin_secret_key`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO nodes (id, name, status, certificate) VALUES (7, 'node-7', 'connected', 'node-cert'), (8, 'node-8', 'connected', 'other-cert')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO nodes (id, name, address, port, api_port, status, certificate) VALUES
+(7, 'node-7', '127.0.0.1', 62050, 62051, 'connected', 'node-cert'),
+(8, 'node-8', '127.0.0.1', 62050, 62051, 'connected', 'other-cert')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO users (id, username, status, service_id, ip_limit) VALUES (42, 'pool-user', 'active', 1, 2)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO services (id, name) VALUES (7, 'pool-service')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (id, username, status, service_id, ip_limit) VALUES (42, 'pool-user', 'active', 7, 2)`); err != nil {
 		t.Fatal(err)
 	}
 

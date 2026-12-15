@@ -69,6 +69,13 @@ func (r Repository) bulkUsersActionMutation(ctx context.Context, requester admin
 		}
 	}
 
+	if len(payload.Usernames) > 0 {
+		payload.UserIDs, err = legacyUserIDs(ctx, tx, payload.Usernames)
+		if err != nil {
+			return BulkUsersActionResult{}, err
+		}
+	}
+
 	if err := r.ensureBulkActionAllowedTx(ctx, tx, requester, targetAdmin, payload); err != nil {
 		return BulkUsersActionResult{}, err
 	}
@@ -681,13 +688,13 @@ func (r Repository) bulkFilter(targetAdmin *adminapp.Admin, payload BulkUsersAct
 		filter.where = append(filter.where, clause)
 		filter.args = append(filter.args, args...)
 	}
-	if len(payload.Usernames) > 0 {
-		placeholders := make([]string, 0, len(payload.Usernames))
-		for _, username := range payload.Usernames {
+	if len(payload.UserIDs) > 0 {
+		placeholders := make([]string, 0, len(payload.UserIDs))
+		for _, id := range payload.UserIDs {
 			placeholders = append(placeholders, "?")
-			filter.args = append(filter.args, strings.ToLower(username))
+			filter.args = append(filter.args, id)
 		}
-		filter.where = append(filter.where, "LOWER(username) IN ("+strings.Join(placeholders, ",")+")")
+		filter.where = append(filter.where, "id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	now := time.Now().UTC()
 	if payload.LastOnlineDays != nil {

@@ -107,7 +107,7 @@ export function UserRowActions({
   const [confirmRevoke, setConfirmRevoke] = useState(false)
   const [ipsOpen, setIpsOpen] = useState(false)
 
-  const ips = useUserIps(user.username, ipsOpen)
+  const ips = useUserIps(user.id, ipsOpen)
   const addresses = useMemo(() => ipAddresses(ips.data), [ips.data])
 
   const userDisabled = user.status === "disabled"
@@ -141,22 +141,22 @@ export function UserRowActions({
   const toggleStatus = () => {
     const status = userDisabled ? "active" : "disabled"
     const label = userDisabled ? t("next.users.enable") : t("next.users.disable")
-    run(setStatus.mutateAsync({ username: user.username, status }), label)
+    run(setStatus.mutateAsync({ id: user.id, status }), label)
   }
 
   const resetUsage = () => {
-    run(reset.mutateAsync(user.username), t("next.users.resetUsage"))
+    run(reset.mutateAsync(user.id), t("next.users.resetUsage"))
   }
 
   const revokeSubscription = () => {
-    run(revoke.mutateAsync(user.username), t("next.actions.revokeSub"))
+    run(revoke.mutateAsync(user.id), t("next.actions.revokeSub"))
   }
 
   const addTraffic = (gigabytes: number) => {
     const label = `${t("next.actions.addTraffic")} +${t("next.actions.gbCount", { count: gigabytes })}`
     run(
       setDataLimit.mutateAsync({
-        username: user.username,
+        id: user.id,
         dataLimit: (user.data_limit ?? 0) + gigabytes * BYTES_PER_GB,
       }),
       label,
@@ -167,7 +167,7 @@ export function UserRowActions({
     const label = `${t("next.actions.addDays")} +${t("next.actions.daysCount", { count: days })}`
     run(
       setExpiry.mutateAsync({
-        username: user.username,
+        id: user.id,
         expire: (user.expire ?? 0) + days * SECONDS_PER_DAY,
       }),
       label,

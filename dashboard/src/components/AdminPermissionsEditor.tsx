@@ -144,6 +144,10 @@ const selfPermissionKeys: Array<{ key: SelfPermissionToggle; label: string }> =
 			key: SelfPermissionToggle.SelfPlaceholders,
 			label: "admins.self.placeholders",
 		},
+		{
+			key: SelfPermissionToggle.SelfMyHosts,
+			label: "admins.self.myhosts",
+		},
 	];
 
 const sudoPermissionKeys: Array<{ key: AdminSudoScope; label: string }> = [

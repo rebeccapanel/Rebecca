@@ -766,7 +766,7 @@ func (r Repository) prepareInboundPayload(payload map[string]any, enforceTag str
 		return nil, err
 	}
 	if err := validateStreamCertificateFiles(inbound); err != nil {
-		return nil, fmt.Errorf("inbound %q TLS certificate: %w", tag, err)
+		return nil, fmt.Errorf("%w: inbound %q TLS certificate: %w", ErrInvalidInbound, tag, err)
 	}
 	return inbound, nil
 }
@@ -1398,6 +1398,9 @@ func (r Repository) removeHostsForInboundTx(ctx context.Context, tx *sql.Tx, tag
 		if _, err := tx.ExecContext(ctx, `DELETE FROM service_hosts WHERE host_id IN (`+placeholders+`)`, args...); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM admin_host_preferences WHERE host_id IN (SELECT id FROM hosts WHERE inbound_tag = ?)`, tag); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hosts WHERE inbound_tag = ?`, tag); err != nil {
 		return nil, err

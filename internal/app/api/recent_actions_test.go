@@ -175,10 +175,13 @@ func TestListRecentActionsGroupsNodeBatches(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE recent_actions SET created_at = ? WHERE resource_key = 'fr-1'`, "2026-08-02 12:01:00.000000"); err != nil {
+	if _, err := db.Exec(`UPDATE recent_actions SET created_at = ? WHERE resource_key LIKE 'de-%'`, "2026-08-02 11:00:00.000000"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE recent_actions SET created_at = ? WHERE resource_key = 'fr-2'`, "2026-08-02 12:00:00.000000"); err != nil {
+	if _, err := db.Exec(`UPDATE recent_actions SET created_at = ? WHERE resource_key = 'fr-1'`, "2026-08-02 12:00:00.000000"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE recent_actions SET created_at = ? WHERE resource_key = 'fr-2'`, "2026-08-02 12:01:00.000000"); err != nil {
 		t.Fatal(err)
 	}
 
