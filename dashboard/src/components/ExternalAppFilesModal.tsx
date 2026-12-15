@@ -112,7 +112,6 @@ export const ExternalAppFilesModal = ({
 }: Props) => {
 	const { t, i18n } = useTranslation();
 	const { colorMode } = useColorMode();
-	const modalBg = "bg-white dark:bg-gray-900";
 	
 	const [folder, setFolder] = useState("/");
 	const [document, setDocument] = useState<EditorDocument | null>(null);
@@ -264,9 +263,8 @@ export const ExternalAppFilesModal = ({
 
 	return (
 		<Dialog open={Boolean(app)} onOpenChange={(open) => { if (!open) (close)(); }}>
-			
-			<DialogContent className={cn("h-[100dvh] max-h-[100dvh]", modalBg)}>
-				<DialogHeader className="px-3 md:px-6 py-3 md:py-4">
+			<DialogContent className="flex h-dvh max-w-none flex-col gap-0 overflow-hidden rounded-none bg-white p-0 sm:h-[calc(100dvh-2rem)] sm:max-w-[calc(100%-2rem)] sm:rounded-lg dark:bg-gray-900">
+				<DialogHeader className="shrink-0 px-3 md:px-6 py-3 md:py-4">
 					<div className="flex items-center gap-3 pe-10 min-w-0!">
 						{isPHPConfigView ? (
 							<Code className="w-[22px]" />
@@ -289,7 +287,7 @@ export const ExternalAppFilesModal = ({
 					</div>
 				</DialogHeader>
 				
-				<div className={cn("px-5 py-4 overflow-y-auto", "flex min-h-0 overflow-hidden px-2 md:px-4 pb-2 md:pb-4")}>
+				<div className="flex min-h-0 flex-1 overflow-hidden px-2 pb-2 md:px-4 md:pb-4">
 					<div className="flex gap-4 flex-1 min-h-0 min-w-0! w-full">
 						{!isPHPConfigView ? (
 							<div className={cn("flex-1 min-w-0! min-h-0 lg:flex flex-col", document ? "hidden" : "flex")}>
@@ -299,7 +297,7 @@ export const ExternalAppFilesModal = ({
 											{t("externalApps.files.newFile")}
 										</span>
 									</Button>
-									<FileManager files={filesQuery.data?.files ?? []} collapsibleNav enableFilePreview={false} fileUploadConfig={{
+									<FileManager height="100%" files={filesQuery.data?.files ?? []} collapsibleNav enableFilePreview={false} fileUploadConfig={{
 											url: externalAppFileUploadURL(appID),
 											method: "POST",
 											withCredentials: true,
@@ -393,7 +391,7 @@ export const ExternalAppFilesModal = ({
 											enableLiveAutocompletion: true,
 											showPrintMargin: false,
 											useWorker: false,
-										}} className="w-full h-full text-[14px]" />
+										}} width="100%" height="100%" fontSize={14} />
 								) : (
 									<div className="flex h-full items-center justify-center px-6">
 										<p className="text-panel-text-secondary text-center">
