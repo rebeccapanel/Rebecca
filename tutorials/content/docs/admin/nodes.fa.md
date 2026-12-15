@@ -59,6 +59,12 @@ curl -sL https://raw.githubusercontent.com/rebeccapanel/Rebecca/master/scripts/r
 | سرویس | سرویس `rebecca-node` اجرا باشد؛ اولین خطای اتصال را در log سرویس بخوانید. |
 | زمان سرورها | ساعت هر دو سرور درست و NTP فعال باشد. |
 
+## اتصال از سمت نود (Node to master) {#node-to-master}
+
+به‌طور پیش‌فرض مستر به نود وصل می‌شود. اگر نود نمی‌تواند اتصال ورودی بپذیرد، در فرم نود **Connection direction** را روی **Node to master** بگذارید. در این حالت نود یک تونل TLS احرازهویت‌شده به مستر باز می‌کند و مستر روی TCP 62443 با هاست‌نام و گواهی پنل گوش می‌دهد. دسترسی به این پورت را از نود (یا پروکسی آن) باز کنید. برای نود تازه از **Create install command** و برای بررسی اتصال از **Test saved connection** استفاده کنید.
+
+وضعیت شنونده و تنظیمات پیشرفته‌ی آن در **System → Settings → Nodes** است. هر نود گواهی هویت جدا دارد و هویت ابطال‌شده دوباره enroll نمی‌شود. راهنمای کامل پروکسی، گواهی، بکاپ و بازیابی: [اتصال مدیریتی هر نود](https://github.com/rebeccapanel/Rebecca/blob/dev/docs/node-control-transport.fa.md) (فارسی) و [Per-node management connection](https://github.com/rebeccapanel/Rebecca/blob/dev/docs/node-control-transport.md) (انگلیسی).
+
 ## نصب دوباره یا جایگزینی نود
 
 اگر هویت نود باید حفظ شود، از همان رکورد استفاده کنید. فقط زمانی گواهی خصوصی تازه بسازید که آماده نصب دوباره نود با Bundle جدید هستید؛ گواهی قبلی دیگر با پنل تطبیق نخواهد داشت. برای اضافه‌کردن یک سرور مستقل، رکورد نود جدا بسازید.

@@ -1,5 +1,7 @@
 # Per-node management connection
 
+[فارسی](node-control-transport.fa.md)
+
 Rebecca can initiate gRPC to a node, or Rebecca-node can open an authenticated tunnel to the master. The master uses the existing node RPCs in both modes. Traffic from users continues to use the node's configured Xray and VPN endpoints.
 
 Each node can keep a master-to-node proxy and a separate node-to-master proxy. Each path supports a direct connection, HTTP CONNECT and SOCKS5. The host initiating each path connects to its configured proxy. Enter a hostname or an IPv4 or IPv6 address in the proxy host field and supply the port separately. Both bare and bracketed IPv6 addresses are accepted. An explicitly configured proxy is required to work for that path to activate.
