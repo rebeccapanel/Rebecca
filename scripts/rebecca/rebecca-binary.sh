@@ -3234,7 +3234,7 @@ get_binary_release_asset_metadata() {
     local cli_asset_name
 
     if [ "$rebecca_version" = "latest" ]; then
-        release_api="https://api.github.com/repos/${REBECCA_RELEASE_REPO}/releases/latest"
+        release_api="https://api.github.com/repos/${REBECCA_RELEASE_REPO}/releases?per_page=10"
     else
         release_api="https://api.github.com/repos/${REBECCA_RELEASE_REPO}/releases/tags/${rebecca_version}"
     fi
@@ -3243,6 +3243,9 @@ get_binary_release_asset_metadata() {
         colorized_echo red "Unable to read Rebecca release metadata: $release_api" >&2
         exit 1
     }
+    if [ "$rebecca_version" = "latest" ]; then
+        release_payload=$(echo "$release_payload" | jq -c '[.[]? | select(.draft == false and .prerelease == false and (.assets | length) > 0)][0] // empty') || release_payload=""
+    fi
 
     resolved_tag=$(echo "$release_payload" | jq -r '.tag_name // empty')
     package_asset_name="rebecca-linux-${binary_arch}.tar.gz"
