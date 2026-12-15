@@ -1063,7 +1063,7 @@ get_node_binary_release_asset_metadata() {
     local node_asset_url
 
     if [ "$node_version" = "latest" ]; then
-        release_api="https://api.github.com/repos/${REBECCA_NODE_RELEASE_REPO}/releases/latest"
+        release_api="https://api.github.com/repos/${REBECCA_NODE_RELEASE_REPO}/releases?per_page=10"
     else
         release_api="https://api.github.com/repos/${REBECCA_NODE_RELEASE_REPO}/releases/tags/${node_version}"
     fi
@@ -1075,6 +1075,9 @@ get_node_binary_release_asset_metadata() {
     fi
     for attempt in $(seq 1 "$attempts"); do
         release_payload=$(curl -fsSL "$release_api" 2>/dev/null) || release_payload=""
+        if [ "$node_version" = "latest" ]; then
+            release_payload=$(echo "$release_payload" | jq -c '[.[]? | select(.draft == false and .prerelease == false and (.assets | length) > 0)][0] // empty' 2>/dev/null) || release_payload=""
+        fi
         resolved_tag=$(echo "$release_payload" | jq -r '.tag_name // empty')
         node_asset_name="rebecca-node-${resolved_tag}-linux-${binary_arch}"
         IFS='|' read -r node_asset_url node_asset_api_url < <(echo "$release_payload" | jq -r --arg name "$node_asset_name" --arg arch "$binary_arch" '
