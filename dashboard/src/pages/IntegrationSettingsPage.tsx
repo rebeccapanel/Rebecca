@@ -557,6 +557,49 @@ const parseSubscriptionPortsInput = (raw: string): number[] => {
 
 const formatSubscriptionPorts = (ports: number[]): string => ports.join(", ");
 
+const SUBSCRIPTION_TEMPLATE_FIELDS: {
+	key: keyof SubscriptionTemplateSettings;
+	label: string;
+}[] = [
+	{ key: "subscription_page_template", label: "settings.subscriptions.subscriptionPageTemplate" },
+	{ key: "home_page_template", label: "settings.subscriptions.homePageTemplate" },
+	{ key: "clash_subscription_template", label: "settings.subscriptions.clashTemplate" },
+	{ key: "clash_settings_template", label: "settings.subscriptions.clashSettingsTemplate" },
+	{ key: "v2ray_subscription_template", label: "settings.subscriptions.v2rayTemplate" },
+	{ key: "v2ray_settings_template", label: "settings.subscriptions.v2raySettingsTemplate" },
+	{ key: "happ_subscription_template", label: "settings.subscriptions.happTemplate" },
+	{ key: "incy_subscription_template", label: "settings.subscriptions.incyTemplate" },
+	{ key: "singbox_subscription_template", label: "settings.subscriptions.singboxTemplate" },
+	{ key: "singbox_settings_template", label: "settings.subscriptions.singboxSettingsTemplate" },
+	{ key: "mux_template", label: "settings.subscriptions.muxTemplate" },
+];
+
+type TemplateFieldRowProps = {
+	label: string;
+	useDefault: boolean;
+	onUseDefaultChange: (checked: boolean) => void;
+	switchLabel: string;
+	children: React.ReactNode;
+};
+
+const TemplateFieldRow = ({
+	label,
+	useDefault,
+	onUseDefaultChange,
+	switchLabel,
+	children,
+}: TemplateFieldRowProps) => (
+	<FormField label={label}>
+		<div className="flex flex-col gap-2">
+			{children}
+			<label className="flex items-center gap-2 text-sm text-panel-text-muted">
+				<Switch checked={useDefault} onCheckedChange={onUseDefaultChange} />
+				<span>{switchLabel}</span>
+			</label>
+		</div>
+	</FormField>
+);
+
 const buildSubscriptionDefaults = (
 	settings?: SubscriptionTemplateSettings,
 ): SubscriptionFormValues => ({
@@ -576,6 +619,7 @@ const buildSubscriptionDefaults = (
 	singbox_subscription_template: settings?.singbox_subscription_template ?? "",
 	singbox_settings_template: settings?.singbox_settings_template ?? "",
 	mux_template: settings?.mux_template ?? "",
+	template_defaults: settings?.template_defaults ?? {},
 	subscription_path: settings?.subscription_path ?? "sub",
 	subscription_aliases: settings?.subscription_aliases ?? [],
 	subscription_ports: settings?.subscription_ports ?? [],
@@ -704,6 +748,7 @@ const buildSubscriptionPayload = (
 	singbox_subscription_template: values.singbox_subscription_template.trim(),
 	singbox_settings_template: values.singbox_settings_template.trim(),
 	mux_template: values.mux_template.trim(),
+	template_defaults: values.template_defaults,
 	subscription_path: values.subscription_path?.trim() || "sub",
 	subscription_aliases: (values.subscription_aliases_text || "")
 		.split(/\r?\n/)
@@ -1128,6 +1173,35 @@ export const IntegrationSettingsPage = () => {
 					subscription_settings: {
 						...(current.subscription_settings || {}),
 						[key]: value,
+					},
+				},
+			};
+		});
+	};
+
+	const handleAdminTemplateDefaultChange = (
+		adminId: number,
+		key: keyof SubscriptionTemplateSettings,
+		checked: boolean,
+	) => {
+		setAdminOverrides((prev) => {
+			const current = prev[adminId] || {
+				id: adminId,
+				username: "",
+				subscription_settings: {},
+				subscription_domain: null,
+			};
+			const currentSettings = current.subscription_settings || {};
+			return {
+				...prev,
+				[adminId]: {
+					...current,
+					subscription_settings: {
+						...currentSettings,
+						template_defaults: {
+							...((currentSettings.template_defaults as Record<string, boolean> | undefined) || {}),
+							[key]: checked,
+						},
 					},
 				},
 			};
@@ -1873,39 +1947,28 @@ export const IntegrationSettingsPage = () => {
 								</div>
 
 								<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-									<FormField label={t("settings.subscriptions.subscriptionPageTemplate")}>
-										<UiInput {...subscriptionRegister("subscription_page_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.homePageTemplate")}>
-										<UiInput {...subscriptionRegister("home_page_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.clashTemplate")}>
-										<UiInput {...subscriptionRegister("clash_subscription_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.clashSettingsTemplate")}>
-										<UiInput {...subscriptionRegister("clash_settings_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.v2rayTemplate")}>
-										<UiInput {...subscriptionRegister("v2ray_subscription_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.v2raySettingsTemplate")}>
-										<UiInput {...subscriptionRegister("v2ray_settings_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.happTemplate")}>
-										<UiInput {...subscriptionRegister("happ_subscription_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.incyTemplate")}>
-										<UiInput {...subscriptionRegister("incy_subscription_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.singboxTemplate")}>
-										<UiInput {...subscriptionRegister("singbox_subscription_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.singboxSettingsTemplate")}>
-										<UiInput {...subscriptionRegister("singbox_settings_template")} />
-									</FormField>
-									<FormField label={t("settings.subscriptions.muxTemplate")}>
-										<UiInput {...subscriptionRegister("mux_template")} />
-									</FormField>
+									{SUBSCRIPTION_TEMPLATE_FIELDS.map(({ key, label }) => (
+										<Controller
+											key={key}
+											control={subscriptionControl}
+											name="template_defaults"
+											render={({ field }) => {
+												const useDefault = field.value?.[key] !== false;
+												return (
+													<TemplateFieldRow
+														label={t(label)}
+														useDefault={useDefault}
+														switchLabel={t("settings.subscriptions.templateUseDefault")}
+														onUseDefaultChange={(checked) =>
+															field.onChange({ ...(field.value || {}), [key]: checked })
+														}
+													>
+														<UiInput disabled={useDefault} {...subscriptionRegister(key as "mux_template")} />
+													</TemplateFieldRow>
+												);
+											}}
+										/>
+									))}
 								</div>
 
 								<div className="border-t border-panel-border! pt-4">
@@ -2183,162 +2246,31 @@ export const IntegrationSettingsPage = () => {
 															</div>
 
 															<div className="grid grid-cols-1 gap-4 md:grid-cols-2 border-t border-panel-border! pt-4">
-																<FormField label={t("settings.subscriptions.subscriptionPageTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.subscription_page_template || ""
-																		} value={
-																			settings.subscription_page_template ??
-																			""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"subscription_page_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.homePageTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.home_page_template || ""
-																		} value={settings.home_page_template ?? ""} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"home_page_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.clashTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.clash_subscription_template || ""
-																		} value={
-																			settings.clash_subscription_template ??
-																			""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"clash_subscription_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.clashSettingsTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.clash_settings_template || ""
-																		} value={
-																			settings.clash_settings_template ?? ""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"clash_settings_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.v2rayTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.v2ray_subscription_template || ""
-																		} value={
-																			settings.v2ray_subscription_template ??
-																			""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"v2ray_subscription_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.v2raySettingsTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.v2ray_settings_template || ""
-																		} value={
-																			settings.v2ray_settings_template ?? ""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"v2ray_settings_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.happTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.happ_subscription_template || ""
-																		} value={
-																			settings.happ_subscription_template ??
-																			""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"happ_subscription_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.incyTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.incy_subscription_template || ""
-																		} value={
-																			settings.incy_subscription_template ??
-																			""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"incy_subscription_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.singboxTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.singbox_subscription_template || ""
-																		} value={
-																			settings.singbox_subscription_template ??
-																			""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"singbox_subscription_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.singboxSettingsTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.singbox_settings_template || ""
-																		} value={
-																			settings.singbox_settings_template ?? ""
-																		} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"singbox_settings_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
-																<FormField label={t("settings.subscriptions.muxTemplate")}>
-																	<UiInput placeholder={
-																			subscriptionBundle?.settings
-																				.mux_template || ""
-																		} value={settings.mux_template ?? ""} onChange={(event) =>
-																			handleAdminTemplateChange(
-																				admin.id,
-																				"mux_template",
-																				event.target.value,
-																			)
-																		} />
-																</FormField>
+																{SUBSCRIPTION_TEMPLATE_FIELDS.map(({ key, label }) => {
+																	const adminDefaults = (settings.template_defaults ?? {}) as Record<string, boolean>;
+																	const globalDefaults = subscriptionBundle?.settings.template_defaults ?? {};
+																	const useDefault = (adminDefaults[key] ?? globalDefaults[key]) !== false;
+																	return (
+																		<TemplateFieldRow
+																			key={key}
+																			label={t(label)}
+																			useDefault={useDefault}
+																			switchLabel={t("settings.subscriptions.templateUseDefault")}
+																			onUseDefaultChange={(checked) =>
+																				handleAdminTemplateDefaultChange(admin.id, key, checked)
+																			}
+																		>
+																			<UiInput
+																				disabled={useDefault}
+																				placeholder={String(subscriptionBundle?.settings[key] || "")}
+																				value={String(settings[key] ?? "")}
+																				onChange={(event) =>
+																					handleAdminTemplateChange(admin.id, key, event.target.value)
+																				}
+																			/>
+																		</TemplateFieldRow>
+																	);
+																})}
 															</div>
 
 															<div className="flex">

@@ -339,39 +339,6 @@ func certificatePath(domain string) string {
 	return filepath.Join(base, domain) + string(os.PathSeparator)
 }
 
-func appTemplateBasePath() string {
-	candidates := []string{}
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(cwd, "templates"))
-		candidates = append(candidates, filepath.Join(filepath.Dir(cwd), "templates"))
-		candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(cwd)), "templates"))
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates, filepath.Join(dir, "templates"))
-		candidates = append(candidates, filepath.Join(filepath.Dir(dir), "templates"))
-		candidates = append(candidates, filepath.Join(filepath.Dir(filepath.Dir(dir)), "templates"))
-	}
-	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-			if abs, err := filepath.Abs(candidate); err == nil {
-				return abs
-			}
-			return candidate
-		}
-	}
-	return "templates"
-}
-
-func resolveExistingTemplatePath(templateName string, customDirectory *string) (string, error) {
-	if path, err := resolveCustomTemplatePath(templateName, customDirectory, nil); err == nil {
-		return path, nil
-	} else if !errors.Is(err, ErrTemplateNotFound) {
-		return "", err
-	}
-	return resolveAppTemplatePath(templateName)
-}
-
 func resolveCustomTemplatePath(templateName string, customDirectory *string, adminID *int64) (string, error) {
 	baseDir := ""
 	if customDirectory != nil {
@@ -381,17 +348,6 @@ func resolveCustomTemplatePath(templateName string, customDirectory *string, adm
 		return "", fmt.Errorf("%w: %s", ErrTemplateNotFound, templateName)
 	}
 	path, err := safeJoin(baseDir, templateName)
-	if err != nil {
-		return "", err
-	}
-	if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() {
-		return path, nil
-	}
-	return "", fmt.Errorf("%w: %s", ErrTemplateNotFound, templateName)
-}
-
-func resolveAppTemplatePath(templateName string) (string, error) {
-	path, err := safeJoin(appTemplateBasePath(), templateName)
 	if err != nil {
 		return "", err
 	}
@@ -419,6 +375,9 @@ func normalizeTemplateName(value string) (string, error) {
 func displayTemplatePath(path string, templateName string, customDirectory *string) string {
 	if customDirectory == nil || strings.TrimSpace(*customDirectory) == "" {
 		return filepath.ToSlash(filepath.Join("templates", filepath.Clean(templateName)))
+	}
+	if path == "" {
+		return filepath.ToSlash(filepath.Join(strings.TrimSpace(*customDirectory), filepath.Clean(templateName)))
 	}
 	return path
 }
