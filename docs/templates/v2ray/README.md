@@ -33,25 +33,15 @@ For example, you can change these values for gRPC configs (you can change anythi
 | splithttp   |       ✅ |
 
 ## How To Use
-First of all, you need to set a directory for all of your templates (home, subscription page, etc.).
-```shell
-CUSTOM_TEMPLATES_DIRECTORY="/var/lib/rebecca/templates/"
-```
-Make sure you put all of your templates in this folder.\
-If you are using Docker, make sure Docker has access to this folder.\
-Then, we need to make a directory for our V2ray template.
-```shell
-mkdir /var/lib/rebecca/templates/v2ray
-```
-After that, put your templates (config and settings) in the directory.\
-Now, change these variables with your files' names.
-```shell
-V2RAY_SUBSCRIPTION_TEMPLATE="v2ray/default.json"
-V2RAY_SETTINGS_TEMPLATE="v2ray/settings.json"
-```
-Now, restart your Rebecca and enjoy.
+Rebecca ships its default templates inside the panel binary. A panel update always brings the newest default V2ray templates with it, and nothing is read from disk while a template uses the built-in default.
 
-If you have already changed your env variables, and you want to just update the template files, there is no need to restart Rebecca.
+To use your own files:
+1. Create a directory for your templates, for example `/var/lib/rebecca/templates/`, and put your V2ray files in `v2ray/` inside it. If you are using Docker, make sure the container can read this folder.
+2. Open **Settings > Subscriptions** in the dashboard and set **Custom templates directory** to that directory.
+3. For each V2ray template, turn off **Use built-in default** and enter the file name relative to the directory, for example `v2ray/default.json` and `v2ray/settings.json`.
+4. Save. Template files are read on every request, so later edits to the files do not need a restart.
+
+Templates whose **Use built-in default** switch stays on keep using the version inside the binary. If a custom file is missing, Rebecca falls back to the built-in one. Admin overrides can set their own switch and file names.
 
 ## Docs
 you can use these docs to find out how to modify template files
