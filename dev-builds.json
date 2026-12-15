@@ -1,9 +1,33 @@
 {
   "schema_version": 1,
   "project": "Rebecca",
-  "latest": "dev-3cc339f",
-  "updated_at": "2026-12-15T18:05:32Z",
+  "latest": "dev-4b69880",
+  "updated_at": "2026-12-15T18:08:32Z",
   "builds": [
+    {
+      "tag": "dev-4b69880",
+      "sha": "4b6988099d69a74745ba47b4042c6ff9778a6989",
+      "branch": "dev",
+      "workflow": "Binary Build",
+      "run_id": "49610601304",
+      "run_number": "1198",
+      "created_at": "2026-12-15T18:08:32Z",
+      "release_tag": "dev-builds",
+      "assets": {
+        "windows-amd64": {
+          "name": "rebecca-windows-amd64-dev-4b69880.zip",
+          "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-windows-amd64-dev-4b69880.zip"
+        },
+        "linux-arm64": {
+          "name": "rebecca-linux-arm64-dev-4b69880.tar.gz",
+          "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-linux-arm64-dev-4b69880.tar.gz"
+        },
+        "linux-amd64": {
+          "name": "rebecca-linux-amd64-dev-4b69880.tar.gz",
+          "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-linux-amd64-dev-4b69880.tar.gz"
+        }
+      }
+    },
     {
       "tag": "dev-3cc339f",
       "sha": "3cc339fb117a6f4e80ada4922641c2af5bcc1157",
@@ -1177,30 +1201,6 @@
         "linux-amd64": {
           "name": "rebecca-linux-amd64-dev-8350bfb.tar.gz",
           "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-linux-amd64-dev-8350bfb.tar.gz"
-        }
-      }
-    },
-    {
-      "tag": "dev-0d102ec",
-      "sha": "0d102ec8f6e052184b3e5b495648ee757b91f5bf",
-      "branch": "dev",
-      "workflow": "Binary Build",
-      "run_id": "42772653056",
-      "run_number": "1079",
-      "created_at": "2026-11-10T07:06:51Z",
-      "release_tag": "dev-builds",
-      "assets": {
-        "linux-arm64": {
-          "name": "rebecca-linux-arm64-dev-0d102ec.tar.gz",
-          "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-linux-arm64-dev-0d102ec.tar.gz"
-        },
-        "windows-amd64": {
-          "name": "rebecca-windows-amd64-dev-0d102ec.zip",
-          "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-windows-amd64-dev-0d102ec.zip"
-        },
-        "linux-amd64": {
-          "name": "rebecca-linux-amd64-dev-0d102ec.tar.gz",
-          "url": "https://github.com/rebeccapanel/Rebecca/releases/download/dev-builds/rebecca-linux-amd64-dev-0d102ec.tar.gz"
         }
       }
     }
