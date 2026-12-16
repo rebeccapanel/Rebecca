@@ -80,6 +80,7 @@ func (s Service) wgProfiles(ctx context.Context, userID int64, hostTag string, i
 		}
 		item.ServiceHostOrders = orders[*item.ServiceID]
 	}
+	hosts = s.repo.personalizeConfigHosts(ctx, &item, hosts)
 	if strings.TrimSpace(item.ServerIP) == "" {
 		item.ServerIP = s.repo.configServerIP(ctx)
 	}

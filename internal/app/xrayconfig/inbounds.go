@@ -683,7 +683,7 @@ func (r Repository) prepareInboundPayload(payload map[string]any, enforceTag str
 	if enforceTag != "" && tag != enforceTag {
 		return nil, fmt.Errorf("%w: inbound tag cannot be changed", ErrInvalidInbound)
 	}
-	if r.isReservedInboundTag(tag) {
+	if enforceTag == "" && r.isReservedInboundTag(tag) {
 		return nil, fmt.Errorf("%w: %s", ErrReservedInboundTag, tag)
 	}
 	protocol := strings.TrimSpace(jsonvalue.String(inbound["protocol"]))
@@ -772,7 +772,7 @@ func (r Repository) prepareInboundPayload(payload map[string]any, enforceTag str
 }
 
 func (r Repository) isReservedInboundTag(tag string) bool {
-	return false
+	return strings.EqualFold(strings.TrimSpace(tag), "API_INBOUND")
 }
 
 func (r Repository) isManageableInbound(inbound map[string]any) bool {

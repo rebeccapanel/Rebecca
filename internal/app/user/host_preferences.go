@@ -75,3 +75,22 @@ func applyHostPreferences(hosts []Host, orders map[int64]int64, prefs map[int64]
 	}
 	return personalized, merged
 }
+
+func (r Repository) personalizeConfigHosts(ctx context.Context, item *ConfigLinkUser, hosts []Host) []Host {
+	if item == nil || item.AdminID == nil {
+		return hosts
+	}
+	if item.HostPreferences == nil {
+		prefs, err := r.AdminHostPreferences(ctx, []int64{*item.AdminID})
+		if err != nil {
+			return hosts
+		}
+		item.HostPreferences = prefs[*item.AdminID]
+	}
+	if len(item.HostPreferences) == 0 {
+		return hosts
+	}
+	hosts, item.ServiceHostOrders = applyHostPreferences(hosts, item.ServiceHostOrders, item.HostPreferences)
+	item.Hosts = hosts
+	return hosts
+}

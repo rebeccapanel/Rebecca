@@ -1962,7 +1962,7 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 
 	stream := mapValue(inbound["streamSettings"])
 	if finalMask := mapValue(stream["finalmask"]); len(finalMask) > 0 {
-		resolved["finalmask"] = finalMask
+		resolved["finalmask"] = sanitizeInboundFinalMask(finalMask)
 	}
 	if network := normalizeNetwork(jsonvalue.String(stream["network"])); network != "" {
 		resolved["network"] = network
@@ -2747,4 +2747,32 @@ func pythonJSONDumpsValue(value any, sortKeys bool) string {
 func hexToBytes(value string) ([]byte, error) {
 	cleaned := strings.TrimSpace(strings.ReplaceAll(value, "-", ""))
 	return hex.DecodeString(cleaned)
+}
+
+func sanitizeInboundFinalMask(finalMask map[string]any) map[string]any {
+	cleaned := cloneJSONMap(finalMask)
+	stripFinalMaskServerSecrets(cleaned)
+	return cleaned
+}
+
+func stripFinalMaskServerSecrets(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		delete(typed, "echServerKeys")
+		if certificates, ok := typed["certificates"].([]any); ok {
+			for _, item := range certificates {
+				if certificate, ok := item.(map[string]any); ok {
+					delete(certificate, "key")
+					delete(certificate, "keyFile")
+				}
+			}
+		}
+		for _, child := range typed {
+			stripFinalMaskServerSecrets(child)
+		}
+	case []any:
+		for _, child := range typed {
+			stripFinalMaskServerSecrets(child)
+		}
+	}
 }

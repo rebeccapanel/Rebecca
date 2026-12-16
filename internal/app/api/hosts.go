@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
@@ -148,8 +149,14 @@ func (s *Server) handleHostCertificateFingerprint(w http.ResponseWriter, r *http
 		return
 	}
 
-	fingerprint, err := fetchCertificateFingerprint(r.Context(), request.Address, request.Port, strings.TrimSpace(request.ServerName))
+	principal, _ := r.Context().Value(adminContextKey).(adminPrincipal)
+	restricted := !principal.Context.Admin.Role.IsGlobal()
+	fingerprint, err := fetchCertificateFingerprintWith(r.Context(), request.Address, request.Port, strings.TrimSpace(request.ServerName), restricted)
 	if err != nil {
+		if restricted {
+			writeError(w, http.StatusBadGateway, "Failed to read the host certificate")
+			return
+		}
 		writeError(w, http.StatusBadGateway, "Failed to read the host certificate: "+err.Error())
 		return
 	}
@@ -157,10 +164,35 @@ func (s *Server) handleHostCertificateFingerprint(w http.ResponseWriter, r *http
 }
 
 func fetchCertificateFingerprint(ctx context.Context, address string, port int, serverName string) (string, error) {
+	return fetchCertificateFingerprintWith(ctx, address, port, serverName, false)
+}
+
+var errHostAddressNotAllowed = errors.New("host address is not allowed")
+
+func publicProbeAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errHostAddressNotAllowed
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return errHostAddressNotAllowed
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
+		return errHostAddressNotAllowed
+	}
+	return nil
+}
+
+func fetchCertificateFingerprintWith(ctx context.Context, address string, port int, serverName string, restricted bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	connection, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(address, strconv.Itoa(port)))
+	dialer := &net.Dialer{}
+	if restricted {
+		dialer.Control = func(_, target string, _ syscall.RawConn) error { return publicProbeAddress(target) }
+	}
+	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(address, strconv.Itoa(port)))
 	if err != nil {
 		return "", err
 	}

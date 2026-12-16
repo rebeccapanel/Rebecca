@@ -48,6 +48,7 @@ func (s Service) L2TPInfos(ctx context.Context, user UserDetail, subscriptionURL
 		}
 		item.ServiceHostOrders = orders[*item.ServiceID]
 	}
+	hosts = s.repo.personalizeConfigHosts(ctx, &item, hosts)
 	if strings.TrimSpace(item.ServerIP) == "" {
 		item.ServerIP = s.repo.configServerIP(ctx)
 	}

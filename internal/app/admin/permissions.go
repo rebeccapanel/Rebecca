@@ -24,7 +24,7 @@ func RoleDefaultPermissions(role AdminRole) AdminPermissions {
 	}
 	baseAdminManagement := AdminManagementPermissions{}
 	baseSections := SectionPermissionSettings{
-		Hosts: true,
+		Hosts: false,
 	}
 	baseSudo := SudoPermissionSettings{}
 

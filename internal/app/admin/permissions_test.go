@@ -12,7 +12,7 @@ func TestRoleDefaultPermissions(t *testing.T) {
 	if !standard.Users.Create || standard.Users.Delete || !standard.Users.AdvancedActions || !standard.Users.PeriodicUsageReset {
 		t.Fatalf("unexpected standard user permissions: %#v", standard.Users)
 	}
-	if standard.Sections.Nodes || !standard.Sections.Hosts {
+	if standard.Sections.Nodes || standard.Sections.Hosts {
 		t.Fatalf("unexpected standard section permissions: %#v", standard.Sections)
 	}
 	if standard.SelfPermissions["self_placeholders"] {
@@ -56,7 +56,7 @@ func TestBuildPermissionsMergesOverrides(t *testing.T) {
 	if perms.Users.MaxDataLimitPerUser == nil || *perms.Users.MaxDataLimitPerUser != max {
 		t.Fatalf("max data limit was not applied: %#v", perms.Users.MaxDataLimitPerUser)
 	}
-	if !perms.Users.Create || !perms.Sections.Nodes || !perms.Sections.Hosts {
+	if !perms.Users.Create || !perms.Sections.Nodes || perms.Sections.Hosts {
 		t.Fatalf("defaults were not preserved: %#v", perms)
 	}
 }

@@ -32,6 +32,9 @@ func (s *Server) handleInboundsRoot(w http.ResponseWriter, r *http.Request) {
 			writeInboundError(w, err)
 			return
 		}
+		if !canReadInboundSecrets(r) {
+			grouped = redactGroupedInbounds(grouped)
+		}
 		writeJSON(w, http.StatusOK, grouped)
 	case http.MethodPost:
 		var payload map[string]any
