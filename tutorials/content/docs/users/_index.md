@@ -16,6 +16,7 @@ The Users page is the daily workspace for creating accounts, checking access, an
 - [Renew a user](renew-user/) — add time or traffic, rename the user, reset usage, or revoke the subscription while keeping the existing account.
 - [On-hold user](on-hold/) — create the account now and start its validity timer on the first connection.
 - [Bulk actions](bulk-actions/) — create, edit, or delete many users, and change standard admin permissions.
+- [Subscription page](subscription-page/) — what users see when they open their subscription link in a browser.
 
 ## A reliable daily flow
 

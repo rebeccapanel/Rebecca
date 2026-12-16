@@ -70,7 +70,7 @@ The **Links** tab shows the subscription link in four forms — **Username + Key
 | --- | --- | --- |
 | Create / edit admin | Username, password, **Role** (standard, reseller, sudo, full access), traffic limit mode and data limit, users limit, expiry, assigned services, group/tags. Opens pre-filled from Settings → Defaults when set. | [Admins](../../admin/admins/), [Admin roles](../../admin/roles/) |
 | Permissions | The detailed permission switches for one admin: user capabilities, admin management, section access, self permissions (including MyHosts and placeholders), and sudo access. Changing the role resets the switches to that role's template. | [Admins](../../admin/admins/) |
-| API keys | Create, list, and delete an admin's `rk_` API keys, with lifetime. A key acts with that admin's permissions; keys cannot create new keys, and each admin is capped at 20 keys. | [Admins](../../admin/admins/), [My account](../../account/my-account/) |
+| API keys | Create, list, and delete an admin's `rk_` API keys, with lifetime. A key acts with that admin's permissions; keys cannot create new keys, and each admin is capped at 20 keys. | [Admins](../../admin/admins/), [My account](../../admin/my-account/) |
 | Security | Sessions and two-factor authentication for an admin: revoke sessions, reset or require 2FA (needs the matching permission for 2FA-protected admins). | [Admins](../../admin/admins/) |
 | Edit limits (per service) | One admin's limits inside one service: traffic mode, data limit, users limit, delete cap, usage coefficient, show-user-traffic. | [Services](../../admin/services/) |
 

@@ -5,7 +5,7 @@ description: "What each Diagnostics check examines, how severity is assigned, wh
 adminOnly: true
 ---
 
-The **Diagnostics** page, under **Monitoring & Logs** in the sidebar, lists the panel's and nodes' current problems by severity. The short workflow — filter, open the controlling section, fix, refresh — is in [Diagnostics](../errors-and-diagnostics/); this page explains what is actually checked, what each result means, and where each row leads, so a row is not mistaken for more (or less) than it proves. Live core output for following a failure as it happens is on the [Logs](../logs/) page.
+The **Diagnostics** page, under **Monitoring & Logs** in the sidebar, lists the panel's and nodes' current problems by severity. The short workflow — filter, open the controlling section, fix, refresh — is in [Errors and diagnostics](../errors-and-diagnostics/); this page explains what is actually checked, what each result means, and where each row leads, so a row is not mistaken for more (or less) than it proves. Live core output for following a failure as it happens is on the [Logs](../logs/) page.
 
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/errors">Open Diagnostics</a></p>
 

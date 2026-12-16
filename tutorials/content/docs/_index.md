@@ -11,7 +11,7 @@ The Rebecca panel is for creating, managing, and troubleshooting users, admins, 
 
 - [Dashboard](dashboard/) — system overview, resource and bandwidth cards, users/admins overviews, history charts, critical failures, update, backup, and restart.
 - [Users](users/) — create, search, renew, and troubleshoot accounts, on-hold users, single configs, and bulk actions.
-- [Account](account/) — your own usage and limits, password, two-factor authentication, API keys, and notifications.
+- [Account](account/) — admin messages and automatic alerts in your notifications inbox; your own usage, password, two-factor authentication, and API keys are under Administration.
 - [Settings](settings/) — shared panel behavior, Telegram, subscriptions, and node settings. SSL certificates have their own page under Administration.
 - [Reference](reference/) — the user dialog guide, status guide, sample user rows, and frequently asked questions.
 

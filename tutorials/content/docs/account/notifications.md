@@ -1,6 +1,6 @@
 ---
 title: "Notifications"
-weight: 2
+weight: 1
 description: "Read admin messages and automatic alerts, send messages to admins, and configure the automatic alert rules."
 ---
 

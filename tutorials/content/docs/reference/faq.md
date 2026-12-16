@@ -226,7 +226,7 @@ By design: self-editing is limited to your password, Telegram ID, and 2FA requir
 
 <span id="faq-api-keys"></span>
 
-An API key (`rk_…`) authenticates as its admin, with exactly that admin's role, permissions, services, and limits — no more. Keys cannot create new keys, creating a key requires a normal signed-in session (not another key), and each admin can hold at most 20 keys; delete an unused one when you hit the cap. Treat a key like a password: anyone holding it can do everything the admin can do through the API. See [My account](../../account/my-account/) and [API Docs](../../admin/api-docs/).
+An API key (`rk_…`) authenticates as its admin, with exactly that admin's role, permissions, services, and limits — no more. Keys cannot create new keys, creating a key requires a normal signed-in session (not another key), and each admin can hold at most 20 keys; delete an unused one when you hit the cap. Treat a key like a password: anyone holding it can do everything the admin can do through the API. See [My account](../../admin/my-account/) and [API Docs](../../admin/api-docs/).
 
 {{< /details >}}
 

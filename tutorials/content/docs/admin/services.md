@@ -125,7 +125,7 @@ Every user must be assigned to a service when created; an admin can only place u
 3. The service's host assignments are removed; the hosts themselves, and their place in other services, are untouched.
 
 {{< callout type="warning" >}}
-Deleting a service does not delete its service inbound. If you created the `setservice-<service_id>` inbound, delete it in the edit dialog (Step 5) before deleting the service, or remove the tag from the Xray inbounds afterwards; otherwise it stays in the configuration as an unused Shadowsocks inbound.
+Deleting a service also tries to delete its `setservice-<service_id>` service inbound automatically. If that cleanup fails it is only logged and the service deletion still succeeds, so check Xray inbounds afterwards and remove any leftover marker tag manually.
 {{< /callout >}}
 
 ## How services affect other features

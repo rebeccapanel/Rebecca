@@ -129,3 +129,4 @@ Key points about keys:
 - If your account is disabled or expires, its keys stop working too, and undeleted keys work again when the account is re-enabled.
 - A senior admin (Sudo and Full access) can create keys for other admins or delete their keys under [Admins](../admins/); keys for a Full access admin cannot be created that way — that admin creates their own here.
 - Create a separate key per use with the shortest practical lifetime, avoid **Forever**, and find unused keys by **Last used** and delete them.
+- Each admin can hold at most 20 keys; delete an unused one when you hit the cap. Keys cannot create new keys — creating one requires a normal signed-in session, and the new-device rule from Step 3 also blocks creating a key during a session's first 24 hours while another active session exists.
