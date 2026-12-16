@@ -20,6 +20,7 @@ Administration contains system-wide tasks that can change infrastructure, permis
 - [Telegram bot and notifications](telegram-bot/) — connect the admin bot and choose notification events (bot commands are Coming Soon).
 - [External apps](external-apps/) — deploy PHP or static applications such as MirzaBot or Faoxima with their own certificate and database.
 - [SSL certificates](ssl-certificates/) — issue, import, renew, and serve TLS certificates by domain.
+- [Inbounds](inbounds/) — create the protocol endpoints on the master and nodes, then expose them through hosts.
 - [Hosts](hosts/) — turn each inbound into the addresses and options clients receive.
 - [Errors and diagnostics](errors-and-diagnostics/) — read problems by severity and open the section that fixes each one.
 - [Xray core settings and logs](xray-core/) — edit the core configuration, routing, and logs with care.
