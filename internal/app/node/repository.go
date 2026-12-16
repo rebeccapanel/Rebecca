@@ -139,7 +139,7 @@ INSERT INTO nodes (
 	)
 	if err != nil {
 		if isUniqueConstraint(err) {
-			return NodeResponse{}, typedError(ErrorConflict, fmt.Sprintf(`Node "%s" already exists`, payload.Name))
+			return NodeResponse{}, typedError(ErrorConflict, fmt.Sprintf("Node %q already exists", payload.Name))
 		}
 		return NodeResponse{}, err
 	}
@@ -734,7 +734,7 @@ func (r Repository) ensureNodeNameAvailableTx(ctx context.Context, tx *sql.Tx, n
 	if exceptID > 0 && existing == exceptID {
 		return nil
 	}
-	return typedError(ErrorConflict, fmt.Sprintf(`Node "%s" already exists`, name))
+	return typedError(ErrorConflict, fmt.Sprintf("Node %q already exists", name))
 }
 
 func (r Repository) enqueueNodeOperationTx(ctx context.Context, tx *sql.Tx, operationType string, nodeID *int64, userID *int64, payload any, now time.Time) error {

@@ -537,7 +537,7 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 }
 
 func mergeHostFinalMask(inherited any, override map[string]any) map[string]any {
-	merged := make(map[string]any, len(mapValue(inherited))+len(override))
+	merged := make(map[string]any)
 	for key, value := range mapValue(inherited) {
 		merged[key] = value
 	}
