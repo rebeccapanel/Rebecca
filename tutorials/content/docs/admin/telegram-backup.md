@@ -1,71 +1,46 @@
 ---
 title: "Telegram backup activation"
 weight: 2
-description: "Set up automatic panel backups by creating a Telegram bot, adding it to a private group, and enabling Backup from the panel."
+description: "Send scheduled panel backups to a private chat through the Telegram bot."
 adminOnly: true
 ---
 
 <span id="section-telegram-backup"></span>
 
-Set up automatic panel backups by creating a Telegram bot, adding it to a private group, and enabling Backup from the panel.
+**Periodic backup** sends panel backups on a schedule through the Telegram bot. It is available on binary installations only, and its card is disabled while the Telegram bot is disabled, so enable the bot first as described in [Telegram bot and notifications](../telegram-bot/).
 
-## Steps
+<p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/settings#telegram">Open Telegram tab</a></p>
 
-1. Create a Telegram bot with BotFather and keep the token private.
-2. Create a private Telegram group for backup messages and add the bot to it.
-3. Activate the bot in the panel first, then enable the Backup option.
-4. Run a manual backup test once so you know the group receives files correctly.
+## Step 1: Create the bot with BotFather {#section-telegram-backup-botfather}
 
-{{< callout type="info" >}}
-**Good to know**
+If you do not have a bot yet, create one with BotFather, Telegram's official tool for creating bots:
 
-- Use a private group with only trusted admins.
-- Never send the bot token to users or public chats.
-- If the panel has a Telegram test button, use it before turning on scheduled backups.
-{{< /callout >}}
+1. In Telegram, search for `@BotFather` and open the chat.
+2. Send `/newbot` and enter a display name for the bot, such as Rebecca Backup.
+3. Enter a unique username that ends with `bot`, for example `rebecca_backup_bot`.
+4. Keep the token BotFather gives you somewhere safe, and enter it on the **Telegram** card.
 
-## Create the bot with BotFather {#section-telegram-backup-botfather}
+The bot token is like a password: anyone who has it can control the bot, so never share it publicly.
 
-BotFather is Telegram's official tool for creating and managing bots.
+## Step 2: Prepare the backup chat {#section-telegram-backup-group}
 
-1. Open Telegram and search for @BotFather.
-2. Start the chat and send /newbot.
-3. Enter a display name for the bot, such as Rebecca Backup.
-4. Enter a unique username that ends with bot, for example rebecca_backup_bot.
-5. Copy the token BotFather gives you and store it somewhere private.
+1. Create a private group for the backups and add only trusted admins.
+2. Add the bot to the group, and promote it to admin if that is needed to send files.
+3. Enabling forum mode on the group is optional; it is needed only when backups should land in a specific topic.
 
-{{< callout type="info" >}}
-**Good to know**
+## Step 3: Configure Periodic backup in the panel {#section-telegram-backup-panel}
 
-- The token is the bot password. Anyone who has it can control the bot.
-{{< /callout >}}
+In **Settings → Telegram**, complete the **Periodic backup** card:
 
-## Create the backup group {#section-telegram-backup-group}
+{{< panel-shot "telegram-backup-card" "Step 3: Configure Periodic backup in the panel {#section-telegram-backup-panel}" >}}
 
-1. In Telegram, create a new group and give it a clear name like Panel Backups.
-2. Open the group settings and enable Forum; the backup group must be forum-enabled.
-3. Add your new bot to the group.
-4. Promote the bot to admin if the panel needs permission to send files or messages.
-5. Send one normal message in the group before testing the panel connection.
+1. Enter the **Backup Chat ID**; leave it empty and backups go to the admin chats.
+2. If the destination chat is a forum, turn on **Backup chat is a forum** so backup files go into the configured topic.
+3. Choose the **Backup scope**: **Database only** or **Database + Rebecca files**.
+4. Set the interval with the **Every** value and its unit (**Minutes**, **Hours**, or **Days**).
+5. **Last sent** shows when the last backup was sent, and the last error if one occurred.
+6. Click the shared **Save Settings** button, then verify delivery with **Send backup now**.
 
 {{< callout type="info" >}}
-**Good to know**
-
-- Keep the group private so backup files stay protected.
-- If the panel asks for a chat or group ID, use the panel's Telegram test/detect flow if available.
-{{< /callout >}}
-
-## Enable Backup in the panel {#section-telegram-backup-panel}
-
-1. Open the panel's Telegram/Bot settings and activate the bot with the BotFather token.
-2. Confirm the bot can send a test message to the backup group.
-3. Go to Settings -> Telegram -> <a href="#" data-panel-route="/settings#telegram">Periodic backup</a> and enable Telegram backup.
-4. Click the shared **Save Settings** button, then run **Send backup now** to verify the file arrives in the group.
-5. After the test succeeds, leave scheduled backup enabled.
-
-{{< callout type="info" >}}
-**Good to know**
-
-- Activate the bot first; the Backup option should be enabled only after the bot connection is working.
-- If nothing arrives, check bot admin permissions, the group ID, and whether the token was copied correctly.
+Order matters: enable the Telegram bot and check it with a test message first, then leave scheduled backups on. If nothing arrives, check the bot's permissions in the group, the chat ID, and whether the token was copied correctly.
 {{< /callout >}}

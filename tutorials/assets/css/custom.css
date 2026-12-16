@@ -147,3 +147,21 @@ html[data-rb-admin-page="true"]:not([data-rb-privileged="true"]) main {
 		transform: none;
 	}
 }
+
+@font-face {
+	font-family: "Arad";
+	src: url("/statics/fonts/AradVF.woff2") format("woff2-variations");
+	font-weight: 100 900;
+	font-display: swap;
+}
+/* Panel screenshots (panel-shot shortcode): real panel UI captured as PNG
+   from the rendered frontend with sample data (panel-mock/screenshots.js). */
+.rb-panel-shot {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	margin-block: 1.25rem;
+	border: 1px solid #2a2a2e;
+	border-radius: 1rem;
+	background: #101012;
+}

@@ -1,0 +1,9 @@
+{{- /* Embeds a lossless WebP screenshot of real panel UI (assets/screenshots/<name>.webp),
+       captured from the rendered panel with sample data by
+       panel-mock/screenshots.js; do not hand-edit the images. Usage:
+       {{< panel-shot "external-apps-deploy-mirzabot" "Deploy MirzaBot" >}} */ -}}
+{{- $name := .Get 0 -}}
+{{- $alt := .Get 1 | default (printf "Panel UI: %s" $name) -}}
+{{- $img := resources.Get (printf "screenshots/%s.webp" $name) -}}
+{{- if not $img }}{{ errorf "panel-shot: screenshot %q not found in assets/screenshots/" $name }}{{ end -}}
+<img class="rb-panel-shot" src="{{ $img.RelPermalink }}" alt="{{ $alt }}" loading="lazy" dir="ltr">

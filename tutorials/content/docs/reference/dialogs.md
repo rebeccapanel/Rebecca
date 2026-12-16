@@ -5,96 +5,62 @@ weight: 1
 
 <span id="dialog-guide"></span>
 
-## Basics & status {#dialog-dialog-basics}
+This page explains the fields of the create and edit user dialog. The current form has no status field and no inbound or protocol picker; **Service** is required, and the shared connection settings come from the service.
 
-Top of the form: identity, status, time and quota.
+## Details and limits {#dialog-dialog-basics}
 
-### Username
+{{< panel-shot "users-create-dialog" "Details and limits {#dialog-dialog-basics}" >}}
 
-3–32 chars; keep it simple and readable.
+1. **Username**: the account username; the button next to it generates a random name.
 
-- Use trial/guest suffix for tests so they stand out.
+2. **Data Limit**: the quota cap, with an **MB**, **GB**, or **TB** unit.
 
-### Status
+3. **IP limit**: the maximum number of unique IPs allowed for the user; empty means unlimited.
 
-active for normal use, on hold to start after first connect, limited/expired/disabled to pause or cap access.
+4. **Speed limit**: the maximum download and upload speed in Mbps; empty means unlimited.
 
-- On hold holds expiry and quota until the first successful connection.
+5. **Expiry Date**: when access ends. The **On Hold** toggle sits next to this field; turning it on changes the field to **Expires in (days)**: the validity after the first connection, not a deadline to connect by.
 
-### Expire
+6. **Service**: the user's service, and it is required. A summary of the selected service (such as its host and user counts) appears under the field so you can confirm the choice before saving.
 
-End date; leave empty for no expiry.
+## Edit dialog fields {#dialog-dialog-edit}
 
-- Quick add buttons (+30 days, etc.) sit above the table.
+{{< panel-shot "users-edit-details" "Edit dialog fields {#dialog-dialog-edit}" >}}
 
-### Data limit (GB)
+1. The edit dialog has three tabs: **Details**, **Usage**, and **Links**. If the user is tied to a service, a service notice appears at the top of the form, and shared settings are changed by updating the service itself.
 
-Quota in GB; leave empty for unlimited.
+2. The current **Status** is shown, and the switch next to the username enables or disables the user; there is no status dropdown. See the [Status guide](../statuses/) for what each status means. The **Username** itself can be edited to rename the user: it stays the same account, an old token-style subscription link still resolves to it, and a fresh link shows the new name.
 
-- For trials, 10–50 GB is usually enough.
+3. **Periodic Usage Reset**: resets usage automatically **Daily**, **Weekly**, **Monthly**, or **Annually**; **No** means no periodic reset.
 
-### IP limit
+4. **Custom key**: with the matching permission, you can enter the user's credential key yourself; otherwise it is generated.
 
-Simultaneous IPs allowed; set to 1–2 to reduce sharing.
-
-## Service & inbounds {#dialog-dialog-service}
-
-Pick how links are generated and which inbound/protocol to use.
-
-### Service
-
-If you use predefined plans, select one so settings auto-fill.
-
-### Inbounds / protocols
-
-Choose an inbound per protocol (vless/vmess/trojan/ss) so the user link is built.
-
-- If the list is empty, add an inbound first under Hosts/Nodes.
-- If you use setservice-* inbound, select it alone; it auto-selects the linked service.
-- When service is selected manually, inbound selections are ignored.
-
-### Flow / TLS
-
-Optional flow (e.g., xtls-rprx-vision) or custom credential; leave blank if unsure.
-
-## Access keys & links {#dialog-dialog-access}
-
-Subscription link and optional manual credential key.
-
-### Manual credential key
-
-Tick Manual to paste a custom 32-char key.
-
-### Subscription link / QR
-
-After saving, copy a fresh link or QR from the users table.
+5. **Reset Usage** zeroes the usage counters, and **Revoke Subscription** invalidates the old links so a fresh link is issued.
 
 ## Auto Renew {#dialog-dialog-auto-renew}
 
-Keep accounts alive without manual edits.
+The **Auto Renew** collapsible holds the renewal rule that starts a new period automatically when time or quota runs out:
 
-### Data limit
+1. **Data limit (GB)**: the quota of the new period after renewal.
 
-Quota to apply when the cap is reached.
+2. **Time limit (days)**: the length of the new period in days.
 
-- Use add remaining to carry leftover traffic into the next cycle.
+3. **Reset usage**: when on, usage is zeroed at renewal.
 
-### Time limit (days)
+4. **Carry over remaining traffic**: unused traffic from the previous period moves into the new one.
 
-Days to add to expiry; zero means no time cap.
+5. The **On hold** button in the renewal rule makes the new period on-hold as well, so its timer starts on the first connection after renewal.
 
-### Fire on either
+## Other info {#dialog-dialog-other}
 
-If enabled, renews when either time or quota hits first.
+The **Other info** collapsible is for management and support and does not affect the user's connection:
 
-## Notes & contact {#dialog-dialog-other}
+1. **Group** and **Tags**: categorize the user for filtering and bulk actions.
 
-Support details so you remember who’s who.
+2. **Note**: a short note about the plan type, account owner, or support history.
 
-### Note
+3. **Telegram ID** and **Contact number**: contact details for quick follow-up.
 
-Short context about the user or deal; helps searching later.
+## Links {#dialog-dialog-access}
 
-### Telegram ID / Contact number
-
-Contact info for support follow-up.
+The **Links** tab shows the subscription link in four forms — **Username + Key**, **Key** (**Recommended**), **Key + Username**, and **Token** — plus the list of individual configs and **Copy all configs**; see [Get a single config](../../users/single-config/).

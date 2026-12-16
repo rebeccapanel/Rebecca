@@ -2,17 +2,17 @@
 title: "Settings"
 weight: 4
 adminOnly: true
-description: "Understand the Panel, Telegram, Subscriptions, and SSL tabs, plus Dashboard backup and maintenance controls."
+description: "The Panel, Telegram, Subscriptions, and Nodes tabs: license, runtime options, bot and backups, subscription defaults, and node usage recording."
 ---
 
-Settings controls shared panel behavior and integrations. Available tabs and actions depend on your administrator permissions and installation mode.
+Settings controls shared panel behaviour and integrations. It has four tabs — **Panel**, **Telegram**, **Subscriptions**, and **Nodes** — but the **Nodes** tab is shown only to **full_access** admins and to **sudo** admins with the settings permission, and the Node-to-Master listener card on it is **full_access** only. Other available actions depend on your administrator permissions and installation mode. SSL certificates are not a Settings tab; they have their own page, covered in [SSL certificates](../admin/ssl-certificates/).
 
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/settings#panel">Open settings</a></p>
 
 ## Before you change anything
 
 - Settings are shared. A change can affect other admins, generated subscriptions, usage history, or node operations.
-- The single **Save Settings** button applies every pending change across all Settings tabs. It stays disabled until something changes, and switching tabs does not discard edits.
+- The single **Save Settings** button applies every pending change across all Settings tabs, including admin subscription overrides. It stays disabled until something changes, and switching tabs does not discard edits. A few actions are separate and take effect immediately instead: **Apply listener settings** on the Nodes tab, the phpMyAdmin **Install and enable** / **Disable** buttons, and the license **Save and check** / **Remove key** buttons.
 - Take a current backup from the Dashboard before importing data, changing subscription templates, or running maintenance actions.
 - Options marked as binary-only are unavailable on Docker installations.
 
@@ -20,14 +20,31 @@ Settings controls shared panel behavior and integrations. Available tabs and act
 
 <p class="rb-panel-actions"><a class="rb-panel-button" href="#" data-panel-route="/settings#panel">Open Panel tab</a></p>
 
+The Panel tab holds the license, runtime options, and phpMyAdmin:
+
+{{< panel-shot "settings-panel" "Panel tab {#panel-tab}" >}}
+
+### License
+
+Premium features — such as the [Wallet](../admin/wallet/) and [Resellers](../admin/resellers/) — work only while a valid license key is active.
+
+{{< panel-shot "settings-license-card" "License" >}}
+
+1. The card shows the license status, the masked key with the features it unlocks, and the expiry date with the days left. A license may also never expire.
+
+2. **License key**: paste a new key and click **Save and check** to validate and activate it.
+
+3. **Remove key** deactivates the license on this panel; premium features lock again until a valid key is entered.
+
 ### Default subscription link format
 
-This chooses the link shown by default in the dashboard. It does not invalidate the other supported formats.
+This chooses which subscription link format is shown by default in the dashboard. All formats remain valid; changing the default does not invalidate existing links.
 
 | Format | When to use it |
 | --- | --- |
 | `username/key` | A readable path that identifies the user and includes the key. |
 | `key only` | A shorter path that does not expose the username. |
+| `key#username` | The key in the path with the username after `#`, so the username stays readable without being part of the path. |
 | `token` | A token-based link for integrations or existing client workflows. |
 
 ### Runtime settings
@@ -35,24 +52,27 @@ This chooses the link shown by default in the dashboard. It does not invalidate 
 | Option | What it changes | Trade-off |
 | --- | --- | --- |
 | **Dashboard path** | Changes the path served by the Rebecca binary, such as `/dashboard/`. | Update the reverse proxy and bookmarks at the same time or the dashboard may appear unavailable. |
-| **Subscription read-only mode** | Serves subscriptions without updating their last-used metadata. | Useful behind external caches, monitors, or probes; last-use information will no longer reflect every fetch. |
-| **Record node usage** | Stores node traffic history used by the Usage page. | Enables historical node reports and adds database writes and storage. |
-| **Record user usage samples** | Stores per-user, admin, and service usage samples. | Enables more detailed history and adds more frequent database writes. |
-| **Enable API docs** | Serves the embedded OpenAPI/Swagger interface at `/docs`. | Enable it when admins or integrations need to inspect the API. API authentication and permissions still apply. |
+| **Do not update subscription last-used metadata** (subscription read-only mode) | Serves subscriptions without updating their last-used metadata. | Useful behind external caches, monitors, or probes; last-use information will no longer reflect every fetch. |
+| **User speed limits** | Master switch for per-user speed limits. | When off, speed limit fields are disabled for everyone, even admins who have permission. |
+| **Enable API docs** | Serves the embedded OpenAPI/Swagger UI from `/docs`. | Enable it when admins or integrations need to inspect the API; see [API Docs](../admin/api-docs/). API authentication and permissions still apply. |
 
-{{< callout type="info" >}}
-Leave both usage-recording options enabled when you need historical charts. If database write volume matters more than history, disable only the samples you do not use.
-{{< /callout >}}
+Usage recording switches live on the [Nodes tab](#nodes-tab), not here.
 
 ### phpMyAdmin
 
-The phpMyAdmin section is available for MySQL and MariaDB installations. It can install or enable phpMyAdmin, open it inside the panel, choose its route, and use either Rebecca's database account or custom credentials. Keep the route private and do not expose database credentials to other admins.
+The phpMyAdmin section installs phpMyAdmin on the host and opens it from its dedicated panel page. It is available for MySQL and MariaDB binary installations, not for SQLite.
+
+1. **Install and enable** installs and enables phpMyAdmin; once it is enabled the same button becomes **Disable**. **Open phpMyAdmin page** and **Open external link** open it inside the panel or directly, and stay disabled until phpMyAdmin is enabled and supported. On an unsupported installation the card warns that phpMyAdmin is available only for MySQL or MariaDB installations.
+
+2. **Path** sets its route, such as `/phpmyadmin/`. Keep the route private. Path and login changes are saved with **Save Settings**.
+
+3. **Login credentials** chooses **Login with Rebecca database account** or **Login with custom username password**. **Username** and **Password** are editable only in custom mode, and custom credentials are used only for the embedded phpMyAdmin login; the external endpoint still requires a phpMyAdmin login. Do not expose database credentials to other admins.
 
 ## Dashboard maintenance and backup {#dashboard-maintenance}
 
 <p class="rb-panel-actions"><a class="rb-panel-button" href="#" data-panel-route="/">Open Dashboard</a></p>
 
-The panel version, **Restart panel**, **Backup**, and **Update panel** controls are now in the **System overview** header on the Dashboard. These host-level actions require the matching admin permission and a binary installation.
+The panel version, **Restart panel**, **Backup**, and **Update panel** controls are in the **System overview** header on the Dashboard, not in Settings. These host-level actions require the matching admin permission and a binary installation.
 
 ### Maintenance
 
@@ -77,75 +97,96 @@ Open **Backup** beside **Restart panel**, then choose **Export backup** or **Imp
 
 <p class="rb-panel-actions"><a class="rb-panel-button" href="#" data-panel-route="/settings#telegram">Open Telegram tab</a></p>
 
-1. Create a bot and paste its **Bot API Token**. Treat the token as a password.
-2. Add numeric **Admin Chat IDs**. Use **Logs Chat ID** when logs should go to a different chat or channel.
-3. If the destination is a forum, enable the matching forum option and map topic IDs.
-4. Configure a proxy only when the panel host cannot reach Telegram directly.
-5. Send a test message before enabling notifications or scheduled backups.
+The Telegram tab connects the admin bot, schedules backups, and chooses notification events:
 
-The [Telegram bot and notifications](../admin/telegram-bot/) guide explains event routing, forum topics, and bot commands.
+{{< panel-shot "settings-telegram" "Telegram tab {#telegram-tab}" >}}
 
-### Periodic backup
+1. **Enable Telegram bot** turns the bot on or off without clearing the API token. Paste the **Bot API Token** from BotFather and treat it as a password.
 
-Scheduled Telegram backup is available only on binary installations. Choose database-only or full scope, select the interval, and optionally set a dedicated backup chat. **Send backup now** is the quickest way to verify permissions and file delivery.
+2. **Admin Chat IDs** lists the comma-separated numeric chat IDs that receive admin messages. **Logs Chat ID** sends logs to a different chat or channel; if that destination is a forum, enable **Logs chat is a forum** so report messages go into a forum topic, and map the topics in the **Forum Topics** card: each topic has a **Topic Title** and a **Topic ID**, and an empty topic ID lets the bot (re)create the topic.
 
-### Notifications
+3. **Proxy URL** is only needed when the panel host cannot reach Telegram directly. **Default VLESS Flow** sets the flow the bot uses when creating users.
 
-Notification groups cover user, admin, node, login, and error events. Enable only events that require action; sending every event to one chat makes operational alerts harder to notice.
+4. **Send test message** verifies the token and chat IDs before you enable notifications or scheduled backups.
+
+5. **Periodic backup** sends Rebecca backups to Telegram on a schedule. Turn on the switch in the card header, then choose the **Backup scope** (**Database only** or **Database + Rebecca files**), **Every** plus the **Interval unit** (minutes, hours, or days), and optionally a dedicated **Backup Chat ID** — leave it empty to use the admin chat IDs. Enable **Backup chat is a forum** if backup files should go into the configured Telegram topic. **Send backup now** is the quickest way to verify delivery, and the card shows **Last sent** and, when a send failed, **Last error**. Periodic backup delivery is available only on binary installations, and the Telegram cards stay disabled while the bot itself is off.
+
+6. **Bot commands** is currently marked **Coming Soon** and is not usable yet; do not plan workflows around bot commands.
+
+7. **Notifications** groups events into user, admin, node, login, and error events. Enable only events that require action; sending every event to one chat makes operational alerts harder to notice.
+
+The full workflows are in [Telegram bot and notifications](../admin/telegram-bot/) and [Telegram backup activation](../admin/telegram-backup/).
 
 ## Subscriptions tab {#subscriptions-tab}
 
 <p class="rb-panel-actions"><a class="rb-panel-button" href="#" data-panel-route="/settings#subscriptions">Open Subscriptions tab</a></p>
 
-Global subscription settings apply to every admin unless that admin has an override.
+Global subscription settings are defaults applied to every admin unless that admin has an override:
 
-- **Subscription URL prefix** sets the public base domain for generated links. Leave it empty for relative URLs.
-- **Custom templates directory** is a directory on the server that holds your own template files. It is used only by templates whose **Use built-in default** switch is off.
-- **Subscription profile title**, **Support URL**, and **Profile update interval** are sent to compatible clients and shown on subscription pages.
-- **Announcement** and **Announcement link** show a short note in supported clients such as v2box and Throne. See [Announcement](#announcement).
-- Template fields cover the subscription page, home page, Clash, V2Ray, Happ, Incy, Sing-box, and Mux outputs. Each one has its own **Use built-in default** switch. See [Templates](#templates).
-- **Subscription alias URLs** adds compatible route aliases, one per line.
-- **Subscription ports** adds extra ports to generated subscription URLs.
-- Client JSON switches choose whether Rebecca uses custom JSON behavior for supported clients.
+{{< panel-shot "settings-subscriptions" "Subscriptions tab {#subscriptions-tab}" >}}
+
+1. **Subscription URL prefix** is the public base domain for generated links; leave it empty for relative URLs. **Custom templates directory** is the directory on disk used by templates whose **Use built-in default** switch is off; built-in defaults are served from the panel binary and never read from disk (see [Templates](#templates)).
+
+2. **Subscription profile title**, **Support URL**, and **Profile update interval (hours)** are sent to compatible clients in the `profile-title`, `support-url`, and `profile-update-interval` headers and shown on subscription pages. Leave **Support URL** empty to rely on the admin's Telegram instead.
+
+3. **Announcement** is a short note (max 128 characters) shown in clients such as v2box and Throne; variables like `{USERNAME}`, `{DAYS_LEFT}`, and `{DATA_LEFT}` are supported. **Announcement link** is an optional link opened from the announcement. See [Announcement](#announcement).
+
+4. The eleven template fields choose the output for the subscription page, home page, Clash, V2Ray, Happ, Incy, Sing-box, and Mux. Clash, V2Ray, and Sing-box each have a subscription template and a settings template. Each template can stay on **Use built-in default** or point at a file in the custom templates directory. See [Templates](#templates).
+
+5. **Subscription web push alerts** let users opt into browser push alerts on subscription pages for usage thresholds (80% / 95%), expiry warnings (24h), depletion, and expiration. Zero background work runs when it is disabled.
+
+6. **Subscription alias URLs** adds compatible route aliases, one per line (for example `/mypath/`). **Subscription ports** adds extra ports to generated subscription URLs, separated by comma or space; the parsed **Active ports** are shown under the field.
+
+7. **Subscription Rules** are client-detection rules in order of priority: each rule pairs a **Pattern** (regex matched against the client) with a **Result** (client type, including the `v2ray-json` and `xray-json` results). **Add Rule** appends a rule, the arrow buttons move a rule up or down in priority, the trash button deletes it, and **Reset to Default** restores the built-in set.
 
 ### Templates {#templates}
 
-Rebecca ships its default templates inside the panel binary instead of installing them as files next to it.
+Rebecca ships its default templates inside the panel binary instead of installing them as files next to it. Every template field has its own **Use built-in default** switch:
 
-- **Use built-in default** on (the default for every template): the panel serves the template from the binary and reads nothing from disk. Every panel update brings the newest default template, including changes to the subscription page, with no manual step.
-- **Use built-in default** off: the panel reads the file named in the template field from the **Custom templates directory**. If the file is missing, it falls back to the built-in template.
+- Switch **on** (the default for every template): the file field is disabled, the panel serves the template from the binary, and nothing is read from disk. Every panel update brings the newest default template, including changes to the subscription page, with no manual step.
+- Switch **off**: the file field becomes editable and the panel reads the named file from the **Custom templates directory**. If that file is missing, it falls back to the built-in template.
 - Files already on disk are never deleted by an update. After updating from an older version every template starts on the built-in default; your directory and file names stay saved, so turning a switch off again returns to your own file.
 - A custom template is not updated automatically. When a new release changes a default template, compare your copy with it.
-- An admin override can set its own switch and file names. An admin without an override inherits the global choice.
+- An admin override can set its own switch and file names; an admin without an override inherits the global choice.
+
+To use a custom template, set **Custom templates directory** to a directory on the server, turn that template's switch off, enter the file name, and click **Save Settings**.
 
 ### Announcement {#announcement}
 
-Some clients (v2box, Throne, and others) show a short note that comes with the subscription.
+Some clients (v2box, Throne, and others) show a short note that arrives with the subscription, sent as the `announce` and `announce-url` headers.
 
 1. Enter the text in **Announcement** (up to 128 characters). **Announcement link** is an optional URL the client can open from the note.
-2. Save Settings. Clients receive it on their next subscription update.
-3. Leave both fields empty to send nothing.
+2. Click **Save Settings**. Clients receive it on their next subscription update.
+3. Leave a field empty to omit its header; leave both empty to send nothing.
 
-The text and link can use user variables such as `{USERNAME}`, `{DAYS_LEFT}`, `{DATA_LEFT}`, `{DATA_USAGE}`, `{DATA_LIMIT}`, `{EXPIRE_DATE}`, and `{TIME_LEFT}`. Unknown variables are sent as written. Whether and how the note appears depends on the client.
+The text and link can use user variables such as `{USERNAME}`, `{DAYS_LEFT}`, `{DATA_LEFT}`, `{DATA_USAGE}`, `{DATA_LIMIT}`, `{EXPIRE_DATE}`, `{JALALI_EXPIRE_DATE}`, `{TIME_LEFT}`, `{STATUS_TEXT}`, and `{REMAINING_DATA}`. Unknown variables are sent as written. Whether and how the note appears depends on the client.
 
-Admin overrides should be the exception. Keep common values global, override only the admin that needs a different domain or template, and use **Reset overrides** to return it to global defaults.
+### Admin overrides
 
-## SSL tab {#ssl-tab}
+Below the global settings, **Admin-specific overrides** assign a dedicated domain and templates to each admin. Choose the admin under **Choose admin** (search by name or domain), set only the fields that differ — **Custom domain**, **Custom templates directory**, **Profile update interval (hours)**, **Subscription profile title**, **Support URL**, and the template fields with their **Use built-in default** switches — and save with the global **Save Settings** button; there is no separate save button for overrides. Empty fields inherit the panel defaults. **Reset** at the top of the admin's card and **Use panel defaults** at the bottom both clear that admin's overrides back to the global values, again taking effect on **Save Settings**. Keep overrides the exception: common values belong in the global settings.
 
-<p class="rb-panel-actions"><a class="rb-panel-button" href="#" data-panel-route="/settings#ssl">Open SSL tab</a></p>
+## Nodes tab {#nodes-tab}
 
-The SSL tab lists saved certificates and supports search by domain, provider, or status. Use the expiry filter to find certificates that expire in the next seven days.
+<p class="rb-panel-actions"><a class="rb-panel-button" href="#" data-panel-route="/settings#nodes">Open Nodes tab</a></p>
 
-- **Get new SSL** opens one dialog for Let's Encrypt, ZeroSSL, or manual PEM import. Enter the email and one or more domains for ACME providers; manual import requires the domain, `fullchain.pem`, and `privkey.pem`.
-- ACME issuance requires public port 80. Enabled certificates are selected by SNI, while the certificate configured through ENV remains the fallback.
-- Row actions can renew eligible certificates, toggle TLS serving, revoke, or delete. Revoke and delete can interrupt TLS access for clients using that domain and do not change DNS.
+The Nodes tab holds the reverse-connection listener and the usage recording switches:
 
-For the full workflow, see [SSL certificates](../admin/ssl-certificates/).
+{{< panel-shot "settings-nodes" "Nodes tab {#nodes-tab}" >}}
+
+1. **Node-to-Master listener** (full_access only) is where reverse nodes connect back to the panel. Rebecca uses the panel hostname, its TLS certificate, and TCP port 62443 by default. The card shows whether it is **Listening locally**, **Disabled**, **Not configured**, or in **Configuration error**, plus the **Advertised endpoint** nodes dial, the **Local TCP port**, and the TLS certificate with its expiry and renewal mode. **Refresh** reloads the status and **Manage certificates** opens certificate management. **Listener options** holds **Enable Node-to-Master**, the **Configuration mode** (**Automatic (recommended)** with an optional **Primary panel domain**, or **Custom** with host/IP, certificate, public and local TCP ports, and bind address), and **Apply listener settings**; the step-by-step setup is in [Nodes](../admin/nodes/). If the listener is managed by environment variables, the options are not editable here, and while nodes depend on the route, disabling or changing it is blocked until they move to a verified **Master to node** connection.
+
+2. If nodes cannot connect, check the advertised TCP port in your firewall, NAT, or Docker port mapping from the node's network. **Listening locally** only proves the local socket is bound. Creating nodes and choosing direct or reverse mode is covered in [Nodes](../admin/nodes/).
+
+3. **Node usage recording**: **Record node usage** saves node traffic history for the Usage page, and **Record user usage samples** saves per-user, admin, and service usage samples. Leave both enabled when you need historical charts; disable only the samples you do not use if database write volume matters more than history. These switches are saved with **Save Settings**, unlike the listener's own **Apply listener settings**.
+
+## SSL certificates {#ssl-tab}
+
+There is no SSL tab in Settings. Certificates are issued, imported, renewed, and served from the SSL page; see [SSL certificates](../admin/ssl-certificates/) for the full workflow.
 
 ## Suggested order for a new panel
 
-1. Set the dashboard and default subscription behavior in **Panel**.
+1. Enter the license key and set the dashboard and default subscription behaviour in **Panel**.
 2. Export a baseline backup from the Dashboard **Backup** menu.
 3. Configure and test Telegram before enabling event notifications.
 4. Set global subscription values, then add only necessary admin overrides.
-5. Issue or import certificates in **SSL**, then verify the generated links with the clients you support.
+5. Check the Node-to-Master listener and usage recording in **Nodes**, then issue or import certificates on the SSL page and verify the generated links with the clients you support.

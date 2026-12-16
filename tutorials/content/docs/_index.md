@@ -1,39 +1,28 @@
 ---
 title: "Panel overview"
 weight: 1
-description: "Rebecca panel to create, manage, and troubleshoot users, admins, and nodes. Main areas: Dashboard, Users, Admins, Services, Hosts, Nodes, Integrations, My Account."
+description: "The Rebecca panel creates, manages, and troubleshoots users, admins, services, and nodes. Main areas: Users, Account, Settings, Administration, and Reference."
 cascade:
   params:
     noindex: true
 ---
 
-This page is a quick walk-through so you can ship accounts fast without touching the backend.
+The Rebecca panel is for creating, managing, and troubleshooting users, admins, services, and nodes. This guide is organized by the tasks you do in the panel; start with the section that matches your task.
 
-Rebecca panel to create, manage, and troubleshoot users, admins, and nodes. Main areas: Dashboard, Users, Admins, Services, Hosts, Nodes, Integrations, My Account.
+- [Users](users/) — create, search, renew, and troubleshoot accounts, on-hold users, single configs, and bulk actions.
+- [Account](account/) — your own usage and limits, password, two-factor authentication, API keys, and notifications.
+- [Settings](settings/) — shared panel behavior, Telegram, subscriptions, and node settings. SSL certificates have their own page under Administration.
+- [Reference](reference/) — the user dialog guide, status guide, sample user rows, and frequently asked questions.
 
-- Create/renew users, statuses (active/on hold/limited/expired), links/QR, Auto Renew.
-- Admins with roles and permissions, data limit and user limit.
-- Nodes with a dedicated certificate bundle; monitor connectivity and metrics from Node settings.
-- Dashboard controls for panel update, restart, and portable backup import/export.
-- Settings for runtime behavior, Telegram, subscriptions, and SSL certificates with one shared save action.
-- My Account: API keys, password change, daily and per-node usage charts.
-- Open source—if it helps you, please star the GitHub repo.
-
-- [GitHub](https://github.com/rebeccapanel/rebecca)
-- [Telegram](https://t.me/rebeccapanel)
-
-## Start with a task
-
-- [Manage users](users/) — create, search, renew, or troubleshoot an account.
-- [Review account settings](account/) — manage your password, API keys, and usage.
-- [Configure the panel](settings/) — understand each settings tab before changing shared behavior.
-
-<p class="rb-admin-only"><a href="admin/">Open administration guides</a> — nodes, admins, roles, and automation for privileged administrators.</p>
+<p class="rb-admin-only"><a href="admin/">Open administration guides</a> — admins and roles, services, groups, hosts and nodes, Wallet, Resellers, MyHosts, AI access (MCP), phpMyAdmin, external apps, SSL certificates, subscription placeholders, the Telegram bot, monitoring, and diagnostics, for privileged administrators.</p>
 
 ## Quick tips
 
-- When you create a fresh user, set the status to on hold so it only starts counting after the first connection.
-- Always leave a short note (monthly, test, VIP) so future-you remembers what this account is for.
-- If someone says the link is broken, copy the subscription URL or QR from the table to generate a clean link.
-- Before deleting an account, revoke the subscription so old links stop working.
-- Pro tip: the Users search box accepts subscription links, tokens, keys, UUIDs, and full config links.
+- To hand over an account in advance, turn on the **On Hold** toggle while creating it so validity counts from the user's first connection; **Expires in (days)** is the validity after that connection.
+- Leave a short note on each user about the plan type or account owner, so later searches and renewals are easier.
+- If a user has link trouble, take a fresh subscription link or QR code from their row icons.
+- Before deleting an account or handing it over again, revoke the subscription so old links stop working.
+- The Users search box accepts a username, key, token, UUID, config link, and subscription URL.
+
+- [GitHub](https://github.com/rebeccapanel/rebecca)
+- [Telegram](https://t.me/rebeccapanel)

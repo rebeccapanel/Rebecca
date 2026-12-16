@@ -15,6 +15,17 @@ Rebecca can run HAProxy on selected nodes and use one public TCP port for severa
 The public port belongs to HAProxy after the configuration is enabled. Do not leave Xray, Nginx, Apache, OpenVPN, or another process listening on the same address and port. Every selected Xray inbound also needs its own different backend port.
 {{< /callout >}}
 
+## Step 1: The configuration list
+
+The HAProxy page lists every configuration with a summary of configurations, nodes, listeners, and targets. Search by name, or click **Create HAProxy** to build a new configuration. Each row shows whether the configuration is enabled, how many targets and listeners it has, and which nodes and public ports it uses.
+
+{{< panel-shot "haproxy-list" "Step 1: The configuration list" >}}
+
+1. The summary cards count configurations, nodes, listeners, and targets, and how many configurations are enabled.
+2. **Create HAProxy** opens the configuration editor (step 2). **HAProxy tutorial** opens this guide.
+3. Each row shows the **Configuration name**, its enabled state, **Targets**, **Listeners**, and the **Nodes / public ports** it runs on.
+4. From a row you can enable or disable the configuration without opening it. Deleting takes two clicks: click delete, then confirm, so a configuration is not removed by a single accidental click.
+
 ## What Rebecca manages
 
 A configuration has four levels:
@@ -24,7 +35,7 @@ A configuration has four levels:
 3. A **listener** is one public TCP address and port on that target, such as `0.0.0.0:443`.
 4. A listener contains **routes** and optional **websites**. Routes point to Xray inbounds or external TCP services. Websites handle ordinary HTTP or TLS traffic.
 
-You can create several HAProxy configurations in the panel. A node can belong to only one of them at a time, but one configuration can contain many nodes. Each target can have up to 16 listeners, so a node can use ports `443`, `550`, and any other valid TCP port in the same configuration. Each port has its own routes and websites.
+You can create several HAProxy configurations in the panel. A node can belong to only one of them at a time, but one configuration can contain many nodes. A target can have several listeners, so a node can use ports `443`, `550`, and other valid TCP ports in the same configuration. Each port has its own routes and websites.
 
 Rebecca Node validates the generated file with `haproxy -c` before replacing the active configuration. Node installation and node update install HAProxy automatically. The Rebecca Node Docker image also contains HAProxy. If an older node reports that HAProxy is missing, update that node before enabling the configuration.
 
@@ -73,6 +84,8 @@ All generated listeners use TCP mode. HAProxy waits for the configured inspectio
 | `http_path` | The beginning of the HTTP request path | WebSocket, HTTPUpgrade, SplitHTTP, or another HTTP transport with a unique path |
 | `default` | No signature. It receives traffic not matched earlier | One raw encrypted protocol or one fallback service |
 
+Matchers are checked in a fixed priority order: **SNI** first, then **HTTP Path**, then **HTTP Host**, and finally the **Default** route, which receives whatever matched nothing else. For an external service you can also enter the SNI value manually as its detection value when the client sends a hostname that no Xray inbound provides.
+
 SNI inspection does not terminate TLS for Xray and external routes. HAProxy reads the ClientHello and passes the untouched connection to the backend. A website is different: the node website server terminates TLS using the certificate selected for that website.
 
 Matchers must be unique inside one listener. The same listener may have only one `default` route. A TLS website hostname cannot equal an SNI route on that listener because both would match the same connection.
@@ -108,17 +121,28 @@ Check these items on the same target node:
 5. The inbound has not already been added to this listener.
 6. The target card is open. Candidate data is loaded when **Show settings** is enabled.
 
+## Step 2: The configuration editor
+
+The editor has four tabs: **Form** for building the configuration, **Advanced** for shared HAProxy settings, **Editor** for the generated HAProxy file, and **JSON** for the same configuration as JSON. Changes in one tab are reflected in the others, so use whichever view fits the task and check the **Editor** output before enabling.
+
+{{< panel-shot "haproxy-form" "Step 2: The configuration editor" >}}
+
+1. The **Form**, **Advanced**, **Editor**, and **JSON** tabs switch between the four views of this configuration.
+2. **Configuration name** and **Enabled** are at the top; keep **Enabled** off while building the first draft.
+3. **Target node** and **Add target** add nodes to the configuration. Each target card holds its listeners, routes, and websites, and its **Clone** action copies it to destination nodes you choose.
+4. Inside a listener, **Compatible Xray inbound** with **Add inbound** adds Xray routes, **Add external service** adds a manual TCP backend, and **Websites** with **Add website** adds HTTP or TLS websites to the same port.
+
 ## Form tab field reference
 
 ### Configuration fields
 
 | Field | Meaning |
 | --- | --- |
-| **Configuration name** | Internal panel name. It does not change a hostname, Xray tag, or HAProxy frontend name. Maximum length is 128 characters. |
+| **Configuration name** | Internal panel name. It does not change a hostname, Xray tag, or HAProxy frontend name. |
 | **Enabled** | Applies the generated configuration to every selected target. Turn it off to keep the draft without running HAProxy for it. |
 | **Target node** | Selects a node for this configuration. Disabled nodes are labeled and cannot be selected. A node already owned by another HAProxy configuration is unavailable. |
-| **Add target** | Creates a target card with one initial listener. A configuration requires at least one target and supports up to 256 targets. |
-| **Template name**, **ZIP**, **Upload** | Adds a reusable static template to the panel. The ZIP must contain `index.html`, contain only safe static files, and be no larger than 32 MiB. Extracted content is limited to 128 MiB. |
+| **Add target** | Creates a target card with one initial listener. A configuration requires at least one target. |
+| **Template name**, **ZIP**, **Upload** | Adds a reusable static template to the panel. The ZIP must contain `index.html`, contain only safe static files, and be no larger than 32 MiB. |
 
 ### Target card controls
 
@@ -135,7 +159,7 @@ Clone is deliberately strict. For each Xray route, the destination node must hav
 
 | Field | Meaning |
 | --- | --- |
-| **Listener name** | An internal label, up to 64 characters. Listener names must be usable as single-line text. |
+| **Listener name** | An internal label. Listener names must be usable as single-line text. |
 | **Listen address** | Local address HAProxy binds on the node. `0.0.0.0` listens on all IPv4 addresses. `::` listens on IPv6. A specific IP limits the listener to that node address. |
 | **Public port** | TCP port clients connect to. Valid range is `1` to `65535`. The same address and port cannot be repeated on one target. |
 | **Show port settings** | Expands or collapses this listener card. Collapsing it changes only the form layout; the port stays in the saved configuration. |
@@ -146,7 +170,7 @@ Clone is deliberately strict. For each Xray route, the destination node must hav
 | **Add port / listener** | Adds another independent public address and port to this target. Routes and websites are not copied from the previous listener. |
 | **Remove listener** | Deletes this listener from the draft. Every target must keep at least one listener. |
 
-A target supports up to 16 listeners. A listener supports up to 32 routes and 16 websites. It must contain at least one route or one enabled website.
+A listener must contain at least one route or one enabled website.
 
 ### Xray route card
 
@@ -163,17 +187,32 @@ An Xray card is read only except for removal because its destination comes from 
 
 | Field | Meaning |
 | --- | --- |
-| **Route name** | A unique internal name, up to 64 characters. |
+| **Route name** | A unique internal name. |
 | **Backend host** | Destination IP or hostname reachable from the node. Use `127.0.0.1` for a service running on the same node. |
 | **Backend port** | Destination TCP port. It cannot point back to the same loopback port as the listener. |
 | **Detection method** | `sni`, `http_host`, `http_path`, or `default`. Choose only a value that the real client sends. |
-| **Detection value** | Hostname or path to match. It is disabled for `default`. Paths must begin with `/` and are limited to 512 characters. |
+| **Detection value** | Hostname or path to match. It is disabled for `default`. Paths must begin with `/`. |
 
 Route names and matcher pairs must be unique inside a listener. A backend hostname must be valid, and every backend port must be between `1` and `65535`.
 
 ## Websites on a shared port
 
 Websites are optional. They are useful when ordinary browser traffic should receive a real page while Xray or other TCP traffic continues to its own route. The node serves static files and HAProxy connects to that local site through a Unix socket, so no extra public website port is opened.
+
+{{< panel-shot "haproxy-website-card" "Websites on a shared port" >}}
+
+1. The listener card holds the **Listener name**, **Listen address**, and **Public port**, plus **Accept incoming PROXY protocol**.
+2. **Compatible Xray inbound** and **Add inbound** add Xray routes; **Add external service** adds a manual backend with its own detection method and value.
+3. The **Websites** block at the end of the listener adds HTTP or TLS websites to this port with **Add website**; TLS sites are routed by SNI.
+4. Each website card shows its mode, such as **HTTP + HTTPS**, the **Default HTTP/HTTPS website** option, **Website name**, **Hostname / SNI**, **TLS certificate**, **Template source**, and **Custom 404 HTML**.
+
+A website runs in one of three modes:
+
+| Mode | Behavior |
+| --- | --- |
+| **HTTP** | Serves plain HTTP only, matched by Host when a hostname is set. |
+| **HTTP + HTTPS** | Serves plain HTTP and HTTPS on the same port; the HTTPS side uses the selected TLS certificate. This is the mode of the default website. |
+| **TLS-SNI** | Serves HTTPS only and is selected by the SNI hostname, so several TLS websites can share one port. |
 
 ### Website fields
 
@@ -182,7 +221,7 @@ Websites are optional. They are useful when ordinary browser traffic should rece
 | Website switch | Enables or disables this website without deleting its fields. Disabled websites are not generated. |
 | **Default HTTP/HTTPS website** | Available on the first website only. Unmatched HTTP and HTTPS traffic goes to this site after all route and hostname rules. It cannot be enabled while the listener has a `default` Xray or external route. |
 | **Show settings** | Expands or collapses this website card without enabling or disabling the site. |
-| **Website name** | Internal label, up to 64 characters. If empty, Rebecca uses the hostname. |
+| **Website name** | Internal label. If empty, Rebecca uses the hostname. |
 | **Hostname / SNI** | Host used for HTTP Host matching or TLS SNI matching. It is optional for the default website and required for other TLS websites. Other websites also need a hostname when a default website is enabled. |
 | **TLS certificate** | Selects plain HTTP, an automatic self-signed certificate, a managed panel certificate, or certificate files already on the node. |
 | **Template source** | Selects the lightweight built-in page, TemplateMo, or an uploaded ZIP. |
@@ -190,7 +229,7 @@ Websites are optional. They are useful when ordinary browser traffic should rece
 | **Template** | Chooses a catalog or uploaded template. |
 | **TemplateMo page URL** | Accepts a page URL such as `https://templatemo.com/tm-632-machina`. Rebecca converts it to the matching download, and the node downloads and caches the ZIP. |
 | **Open template preview** | Opens the TemplateMo page or available preview. It does not publish or save the configuration. |
-| **Custom 404 HTML** | Replaces the not-found response for this website only. Maximum size is 64 KiB. Leave it empty to use the normal static file response. |
+| **Custom 404 HTML** | Replaces the not-found response for this website only. Leave it empty to use the normal static file response. |
 
 TemplateMo URLs must use HTTPS, the `templatemo.com` host, and the `/tm-NNN-name` page format. Uploaded archives must have an `index.html`. PHP, WordPress, databases, and other server-side code are not run; this website feature serves static files only.
 
@@ -209,25 +248,27 @@ Use a separate website entry for every hostname. The default website automatical
 
 The defaults work for ordinary deployments. Change one value at a time and verify the generated configuration and live traffic afterward.
 
-| Field | Default | Allowed range | Meaning |
-| --- | ---: | ---: | --- |
-| **Maximum connections** | `8192` | `128` to `1,000,000` | HAProxy `maxconn` limit for this configuration. Raising it also requires enough file descriptors, memory, and kernel capacity on every target. |
-| **Inspection delay (ms)** | `5000` | `100` to `30000` | Maximum time HAProxy waits for enough ClientHello or HTTP bytes to choose a route. Too short can miss slow clients; too long delays ambiguous connections. |
-| **Connect timeout (ms)** | `5000` | `100` to `60000` | Time allowed to establish a connection to the selected backend. |
-| **Client timeout (seconds)** | `3600` | `1` to `86400` | Inactivity timeout on the client side of the proxied TCP stream. |
-| **Server timeout (seconds)** | `3600` | `1` to `86400` | Inactivity timeout on the backend side. Long-lived tunnels may need a longer value. |
-| **Connection retries** | `3` | `0` to `10` | Number of backend connection retries. It does not replay an established user session. |
-| **Enable TCP health checks** | On | On or off | Adds TCP checks to route backends. A successful TCP connect marks the destination reachable; it does not perform a protocol login. |
-| **Check interval (ms)** | `2000` | `100` to `60000` | Time between backend TCP checks. |
-| **Healthy after successes** | `2` | `1` to `10` | Consecutive successful checks required before a backend is considered healthy again. |
-| **Down after failures** | `3` | `1` to `10` | Consecutive failed checks required before a backend is marked down. |
-| **Log level** | `info` | `silent`, `emerg`, `alert`, `crit`, `err`, `warning`, `notice`, `info`, `debug` | Amount of HAProxy output written to the Rebecca Node service logs. Use `debug` only while investigating because it can be noisy. |
-| **TCP keepalive** | On | On or off | Enables client-side and server-side TCP keepalive in HAProxy. |
-| **Do not log empty connections** | On | On or off | Suppresses connections that close without sending useful data. Turn it off temporarily when investigating scans or early disconnects. |
+| Field | Default | Meaning |
+| --- | ---: | --- |
+| **Maximum connections** | `8192` | HAProxy `maxconn` limit for this configuration. Raising it also requires enough file descriptors, memory, and kernel capacity on every target. |
+| **Inspection delay (ms)** | `5000` | Maximum time HAProxy waits for enough ClientHello or HTTP bytes to choose a route. Too short can miss slow clients; too long delays ambiguous connections. |
+| **Connect timeout (ms)** | `5000` | Time allowed to establish a connection to the selected backend. |
+| **Client timeout (seconds)** | `3600` | Inactivity timeout on the client side of the proxied TCP stream. |
+| **Server timeout (seconds)** | `3600` | Inactivity timeout on the backend side. Long-lived tunnels may need a longer value. |
+| **Connection retries** | `3` | Number of backend connection retries. It does not replay an established user session. |
+| **Enable TCP health checks** | On | Adds TCP checks to route backends. A successful TCP connect marks the destination reachable; it does not perform a protocol login. |
+| **Check interval (ms)** | `2000` | Time between backend TCP checks. |
+| **Healthy after successes** | `2` | Consecutive successful checks required before a backend is considered healthy again. |
+| **Down after failures** | `3` | Consecutive failed checks required before a backend is marked down. |
+| **Log level** | `info` | Amount of HAProxy output written to the Rebecca Node service logs. Use `debug` only while investigating because it can be noisy. |
+| **TCP keepalive** | On | Enables client-side and server-side TCP keepalive in HAProxy. |
+| **Do not log empty connections** | On | Suppresses connections that close without sending useful data. Turn it off temporarily when investigating scans or early disconnects. |
 
-## Editor tab and saving
+## Editor and JSON tabs, and saving
 
 Opening **Editor** sends the draft to the backend for validation and generation. The editor is read only and shows one final HAProxy configuration per target node. Use **Refresh** after changing the form.
+
+The **JSON** tab shows the same configuration as JSON. Use it to inspect the full structure at once or to copy a configuration between panels; the **Form** tab remains the guided way to build it, and the **Editor** tab shows the HAProxy file that will actually run.
 
 Review these lines before enabling a draft:
 
@@ -245,7 +286,7 @@ Configure and test one source target first. Then:
 
 1. Expand that target with **Show settings**.
 2. Turn on **Randomize TemplateMo websites** if each destination should use a different catalog template.
-3. Press **Clone to all available nodes**.
+3. Press **Clone** on the target card. The clone dialog lists the destination nodes; select the nodes this target should be copied to, or use **Clone to all available nodes** to copy it to every active node that is free for this configuration.
 4. Read the notification. It reports how many nodes were added and lists skipped nodes.
 5. Expand a few cloned targets and check their ports, routes, certificates, and websites before saving.
 
