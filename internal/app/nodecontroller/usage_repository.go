@@ -1321,7 +1321,7 @@ SET status = 'limited',
     message = 'Data limit reached',
     last_status_change = ?
 WHERE id = ?
-  AND LOWER(COALESCE(status, '')) <> 'deleted'
+  AND LOWER(COALESCE(status, '')) NOT IN ('deleted', 'disabled')
   AND data_limit IS NOT NULL
   AND data_limit > 0
   AND (COALESCE(uplink, 0) + COALESCE(downlink, 0)) >= data_limit`,

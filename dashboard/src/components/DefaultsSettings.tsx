@@ -360,6 +360,7 @@ export const DefaultsSettings = () => {
 		staleTime: 15_000,
 	});
 	const userGroups = useGroups("user");
+	const adminGroups = useGroups("admin");
 
 	const serviceItems: NamedItem[] = (services.data?.services ?? []).map((item) => ({ id: item.id, label: item.name }));
 	const hostItems: NamedItem[] = Object.values(hosts.data ?? {})
@@ -518,6 +519,15 @@ export const DefaultsSettings = () => {
 					<TriSelect label={t("defaults.admins.serviceLimits", "Per-service limits")} value={a.use_service_traffic_limits} onChange={(next) => patch("admins", { use_service_traffic_limits: next })} />
 					<TriSelect label={t("defaults.admins.showTraffic", "Show user traffic")} value={a.show_user_traffic} onChange={(next) => patch("admins", { show_user_traffic: next })} />
 					<TriSelect label={t("defaults.admins.require2fa", "Require 2FA")} value={a.require_2fa} onChange={(next) => patch("admins", { require_2fa: next })} />
+					<ChoiceSelect
+						label={t("defaults.group", "Group")}
+						value={a.group_id ? String(a.group_id) : null}
+						onChange={(next) => patch("admins", { group_id: next ? Number(next) : null })}
+						options={(adminGroups.data ?? []).map((group) => ({ value: String(group.id), label: group.name }))}
+					/>
+					<FormField label={t("defaults.tags", "Tags")} description={t("defaults.tagsHint", "Separate with commas")}>
+						<Input value={tagsToText(a.tags)} onChange={(event) => patch("admins", { tags: textToTags(event.target.value) })} />
+					</FormField>
 				</div>
 				<MultiPick
 					label={t("defaults.admins.services", "Services")}

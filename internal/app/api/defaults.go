@@ -113,10 +113,23 @@ func (s *Server) handleDefaultsEffective(w http.ResponseWriter, r *http.Request)
 		services := current.Services
 		services.HostIDs = keepIDs(services.HostIDs, env.HostOK)
 		services.AdminIDs = keepIDs(services.AdminIDs, env.AdminOK)
-		out["admins"] = admins
-		out["nodes"] = current.Nodes
-		out["hosts"] = current.Hosts
-		out["services"] = services
+		full := actor.Role == adminapp.RoleFullAccess
+		perms := actor.Permissions
+		if full || perms.AdminManagement.CanEdit {
+			if !canManageDefaults(actor) {
+				admins.PermissionsByRole = nil
+			}
+			out["admins"] = admins
+		}
+		if full || perms.Sudo.Nodes {
+			out["nodes"] = current.Nodes
+		}
+		if full || perms.Sections.Hosts {
+			out["hosts"] = current.Hosts
+		}
+		if full || perms.Sections.Services {
+			out["services"] = services
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

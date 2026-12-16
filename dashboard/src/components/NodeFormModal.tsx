@@ -251,7 +251,12 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 
 	const getDefaults = useCallback(
 		(settings?: NodeTransportSettings): NodeFormValues => {
-			const defaults = { ...getNodeDefaultValues(), ...node };
+			const suggested: Partial<NodeType> = {};
+			if (nodeDefaults?.port) suggested.port = nodeDefaults.port;
+			if (nodeDefaults?.usage_coefficient) suggested.usage_coefficient = nodeDefaults.usage_coefficient;
+			if (nodeDefaults?.data_limit_gb) suggested.data_limit = Math.round(nodeDefaults.data_limit_gb * BYTES_IN_GB);
+			if (nodeDefaults?.note) suggested.note = nodeDefaults.note;
+			const defaults = { ...getNodeDefaultValues(), ...suggested, ...node };
 			return {
 				direction: settings?.direction ?? "master_to_node",
 				name: defaults.name,

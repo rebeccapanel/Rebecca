@@ -172,7 +172,7 @@ func TestUserCommandSendsDetail(t *testing.T) {
 	users.users["alice"] = UserView{Username: "alice", Status: "active", UsedTraffic: 1 << 20, DataLimit: &limit}
 	b, calls, settings := newTestBot(t, users)
 
-	b.handleMessage(context.Background(), settings, &Message{Chat: Chat{ID: 100}, Text: "/user alice"})
+	b.handleMessage(context.Background(), settings, &Message{From: &User{ID: 100}, Chat: Chat{ID: 100}, Text: "/user alice"})
 
 	call, ok := lastCall(*calls, "sendMessage")
 	if !ok {
@@ -189,7 +189,7 @@ func TestUserCommandSendsDetail(t *testing.T) {
 
 func TestUnauthorizedChatIgnored(t *testing.T) {
 	b, calls, settings := newTestBot(t, newFakeUsers())
-	b.handleMessage(context.Background(), settings, &Message{Chat: Chat{ID: 999}, Text: "/user alice"})
+	b.handleMessage(context.Background(), settings, &Message{From: &User{ID: 999}, Chat: Chat{ID: 999}, Text: "/user alice"})
 	if len(*calls) != 0 {
 		t.Fatalf("expected no outbound calls for unauthorized chat, got %d", len(*calls))
 	}
@@ -199,7 +199,7 @@ func TestUsageCommand(t *testing.T) {
 	users := newFakeUsers()
 	users.users["bob"] = UserView{Username: "bob", Status: "active"}
 	b, calls, settings := newTestBot(t, users)
-	b.handleMessage(context.Background(), settings, &Message{Chat: Chat{ID: 100}, Text: "/usage bob"})
+	b.handleMessage(context.Background(), settings, &Message{From: &User{ID: 100}, Chat: Chat{ID: 100}, Text: "/usage bob"})
 	call, ok := lastCall(*calls, "sendMessage")
 	if !ok {
 		t.Fatal("expected sendMessage")
@@ -259,7 +259,7 @@ func TestEditNoteConversationFlow(t *testing.T) {
 		t.Fatalf("expected await_note state for alice, got %+v ok=%v", conv, ok)
 	}
 	// Next plain message is taken as the note.
-	b.handleMessage(ctx, settings, &Message{Chat: Chat{ID: 100}, Text: "vip customer"})
+	b.handleMessage(ctx, settings, &Message{From: &User{ID: 100}, Chat: Chat{ID: 100}, Text: "vip customer"})
 	if len(users.notes) != 1 || users.notes[0] != "alice=vip customer" {
 		t.Fatalf("expected note update, got %v", users.notes)
 	}
@@ -282,12 +282,21 @@ func TestSystemCallback(t *testing.T) {
 
 func TestUnknownUserReportsNotFound(t *testing.T) {
 	b, calls, settings := newTestBot(t, newFakeUsers())
-	b.handleMessage(context.Background(), settings, &Message{Chat: Chat{ID: 100}, Text: "/user ghost"})
+	b.handleMessage(context.Background(), settings, &Message{From: &User{ID: 100}, Chat: Chat{ID: 100}, Text: "/user ghost"})
 	call, ok := lastCall(*calls, "sendMessage")
 	if !ok {
 		t.Fatal("expected sendMessage")
 	}
 	if text, _ := call.body["text"].(string); !strings.Contains(text, "not found") {
 		t.Fatalf("expected not found message, got %q", text)
+	}
+}
+
+func TestGroupMemberNotAuthorizedByChatID(t *testing.T) {
+	b, calls, settings := newTestBot(t, newFakeUsers())
+	settings.AdminChatIDs = []int64{-500}
+	b.handleMessage(context.Background(), settings, &Message{From: &User{ID: 7}, Chat: Chat{ID: -500}, Text: "/help"})
+	if len(*calls) != 0 {
+		t.Fatalf("group member must not run commands, got %d calls", len(*calls))
 	}
 }

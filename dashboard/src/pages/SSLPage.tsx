@@ -56,9 +56,7 @@ export const SSLPage = () => {
 	const { userData, getUserIsSuccess } = useGetUser();
 	const canManageIntegrations =
 		getUserIsSuccess &&
-		(userData?.role === "sudo" ||
-			userData?.role === "full_access" ||
-			Boolean(userData.permissions?.sections.integrations));
+		(userData?.role === "sudo" || userData?.role === "full_access");
 	const queryClient = useQueryClient();
 	const {
 		data: subscriptionBundle,

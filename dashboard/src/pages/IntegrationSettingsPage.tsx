@@ -793,7 +793,7 @@ export const IntegrationSettingsPage = () => {
 		userData?.role === "sudo" || userData?.role === "full_access";
 	const canManageIntegrations =
 		getUserIsSuccess &&
-		(isSudoOrFull || Boolean(userData.permissions?.sections.integrations));
+		isSudoOrFull;
 	const canReadMaintenance =
 		getUserIsSuccess &&
 		(userData.role === "full_access" ||
@@ -809,6 +809,8 @@ export const IntegrationSettingsPage = () => {
 	const isNodeTab = activeIntegrationTab === nodeTab;
 	const defaultsTab = integrationTabKeys.indexOf("defaults");
 	const isDefaultsTab = activeIntegrationTab === defaultsTab;
+	const [defaultsVisited, setDefaultsVisited] = useState(false);
+	if (isDefaultsTab && !defaultsVisited) setDefaultsVisited(true);
 	const canManageDefaults = canManageNodeUsage;
 
 	const { data, isLoading, isFetching: isTelegramFetching, refetch } = useQuery({ queryKey: ["telegram-settings"], queryFn: getTelegramSettings, refetchOnWindowFocus: false,
@@ -1372,7 +1374,7 @@ export const IntegrationSettingsPage = () => {
 					</Button>
 				)}
 			</div>
-			{isDefaultsTab && canManageDefaults && <DefaultsSettings />}
+			{canManageDefaults && defaultsVisited && (<div hidden={!isDefaultsTab}><DefaultsSettings /></div>)}
 			{isNodeTab && (
 				<div className="mt-5 flex flex-col gap-4">
 					{!canManageNodeUsage ? (
