@@ -114,9 +114,16 @@ func canManageAdminAPIKeys(actor, target adminapp.Admin) bool {
 		return false
 	}
 	switch target.Role {
-	case adminapp.RoleSudo, adminapp.RoleReseller, adminapp.RoleStandard:
-		return true
+	case adminapp.RoleReseller, adminapp.RoleStandard:
+	case adminapp.RoleSudo:
+		if actor.Role != adminapp.RoleFullAccess && !actor.Permissions.AdminManagement.CanManageSudo {
+			return false
+		}
 	default:
 		return false
 	}
+	if actor.Role != adminapp.RoleFullAccess && (target.Require2FA || target.TOTPEnabled) && !actor.Permissions.AdminManagement.Manage2FA {
+		return false
+	}
+	return true
 }
