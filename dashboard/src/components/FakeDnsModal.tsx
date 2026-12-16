@@ -1,4 +1,4 @@
-import { Field, FieldLabel } from "components/ui/field";
+import { Field, FieldError, FieldLabel } from "components/ui/field";
 import { Input } from "components/ui/input";
 import { Button } from "components/ui/button";
 import { Dialog } from "components/ui/dialog";
@@ -37,6 +37,17 @@ interface FakeDnsModalProps {
 	currentFakeDnsData?: FakeDnsConfig | null;
 }
 
+const isValidCidr = (value: string): boolean => {
+	const parts = value.split("/");
+	if (parts.length !== 2 || !/^\d{1,3}$/.test(parts[1])) return false;
+	const prefix = Number(parts[1]);
+	const host = parts[0];
+	if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+		return prefix <= 32 && host.split(".").every((octet) => Number(octet) <= 255);
+	}
+	return host.includes(":") && /^[0-9a-fA-F:.]+$/.test(host) && prefix <= 128;
+};
+
 export const FakeDnsModal: FC<FakeDnsModalProps> = ({
 	open: isOpen,
 	onClose,
@@ -73,9 +84,14 @@ export const FakeDnsModal: FC<FakeDnsModalProps> = ({
 	}, [currentFakeDnsData, isEdit, isOpen, modalForm]);
 
 	const handleSubmit = modalForm.handleSubmit((data) => {
+		const ipPool = data.ipPool.trim();
+		if (!isValidCidr(ipPool)) {
+			modalForm.setError("ipPool", { type: "validate", message: t("pages.xray.fakedns.ipPoolInvalid") });
+			return;
+		}
 		const poolSizeValue = Number.parseInt(data.poolSize, 10);
 		const newFakeDns = {
-			ipPool: data.ipPool,
+			ipPool,
 			poolSize:
 				Number.isFinite(poolSizeValue) && poolSizeValue > 0
 					? poolSizeValue
@@ -115,7 +131,8 @@ export const FakeDnsModal: FC<FakeDnsModalProps> = ({
 							<div className="flex flex-col gap-4 items-stretch">
 								<Field>
 									<FieldLabel>{t("pages.xray.fakedns.ipPool")}</FieldLabel>
-									<Input {...modalForm.register("ipPool")} />
+									<Input {...modalForm.register("ipPool")} aria-invalid={!!modalForm.formState.errors.ipPool} />
+									{modalForm.formState.errors.ipPool && <FieldError>{modalForm.formState.errors.ipPool.message}</FieldError>}
 								</Field>
 								<Field>
 									<FieldLabel>{t("pages.xray.fakedns.poolSize")}</FieldLabel>

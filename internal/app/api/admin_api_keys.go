@@ -61,6 +61,16 @@ func (s *Server) handleAdminAPIKeyPath(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *Server) handleCreateAdminAPIKey(w http.ResponseWriter, r *http.Request, actor adminapp.Admin, username string) {
+	if apiKeyAuthenticated(r) {
+		writeError(w, http.StatusForbidden, "API keys cannot create new API keys")
+		return
+	}
+	if principal, _ := r.Context().Value(adminContextKey).(adminPrincipal); principal.Context.Session != nil {
+		if err := s.checkDeviceCanManageAccount(r.Context(), principal.Context.Session); err != nil {
+			writeStatusError(w, err)
+			return
+		}
+	}
 	var payload apiKeyCreatePayload
 	if err := decodeOptionalJSON(r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -113,10 +123,20 @@ func canManageAdminAPIKeys(actor, target adminapp.Admin) bool {
 	if actor.Role != adminapp.RoleFullAccess && actor.Role != adminapp.RoleSudo {
 		return false
 	}
+	if actor.Role == adminapp.RoleSudo && !actor.Permissions.AdminManagement.CanEdit {
+		return false
+	}
 	switch target.Role {
-	case adminapp.RoleSudo, adminapp.RoleReseller, adminapp.RoleStandard:
-		return true
+	case adminapp.RoleReseller, adminapp.RoleStandard:
+	case adminapp.RoleSudo:
+		if actor.Role != adminapp.RoleFullAccess && !actor.Permissions.AdminManagement.CanManageSudo {
+			return false
+		}
 	default:
 		return false
 	}
+	if actor.Role != adminapp.RoleFullAccess && (target.Require2FA || target.TOTPEnabled) && !actor.Permissions.AdminManagement.Manage2FA {
+		return false
+	}
+	return true
 }

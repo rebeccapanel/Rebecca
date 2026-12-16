@@ -16,7 +16,7 @@ const helpText = `🤖 <b>Rebecca admin bot</b>
 
 func (b *Bot) handleMessage(ctx context.Context, settings Settings, msg *Message) {
 	chatID := msg.Chat.ID
-	if !authorized(settings, chatID) {
+	if msg.From == nil || !authorized(settings, msg.From.ID) {
 		return
 	}
 	text := strings.TrimSpace(msg.Text)

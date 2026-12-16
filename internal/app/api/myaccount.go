@@ -241,6 +241,16 @@ func (s *Server) handleListMyAccountAPIKeys(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleCreateMyAccountAPIKey(w http.ResponseWriter, r *http.Request, dbadmin adminapp.Admin) {
+	if apiKeyAuthenticated(r) {
+		writeError(w, http.StatusForbidden, "API keys cannot create new API keys")
+		return
+	}
+	if principal, _ := r.Context().Value(adminContextKey).(adminPrincipal); principal.Context.Session != nil {
+		if err := s.checkDeviceCanManageAccount(r.Context(), principal.Context.Session); err != nil {
+			writeStatusError(w, err)
+			return
+		}
+	}
 	var payload apiKeyCreatePayload
 	if err := decodeOptionalJSON(r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -259,7 +269,21 @@ func (s *Server) handleCreateMyAccountAPIKey(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, response)
 }
 
+const maxAdminAPIKeys = 20
+
+func apiKeyAuthenticated(r *http.Request) bool {
+	principal, _ := r.Context().Value(adminContextKey).(adminPrincipal)
+	return principal.Context.Source == adminapp.AuthSourceAPIKey
+}
+
 func createAdminAPIKeyTx(ctx context.Context, tx *sql.Tx, adminID int64, lifetime string, now time.Time) (apiKeyResponse, error) {
+	var existing int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_api_keys WHERE admin_id = ?`, adminID).Scan(&existing); err != nil {
+		return apiKeyResponse{}, err
+	}
+	if existing >= maxAdminAPIKeys {
+		return apiKeyResponse{}, statusError{status: http.StatusConflict, detail: "Too many API keys. Delete an unused key first."}
+	}
 	expiresAt, err := apiKeyExpiresAt(lifetime, now)
 	if err != nil {
 		return apiKeyResponse{}, statusError{status: http.StatusBadRequest, detail: err.Error()}
@@ -318,6 +342,18 @@ func (s *Server) myAccountSummary(ctx context.Context, dbadmin adminapp.Admin) (
 	if err != nil {
 		return nil, err
 	}
+	dailyUsage, err := s.adminDailyUsage(ctx, dbadmin.ID)
+	if err != nil {
+		dailyUsage = []map[string]any{}
+	}
+	serviceUsers, err := adminServiceUserCounts(ctx, s.db, dbadmin.ID)
+	if err != nil {
+		serviceUsers = map[int64]int64{}
+	}
+	serviceDaily, err := s.adminServiceDailyUsage(ctx, dbadmin.ID)
+	if err != nil {
+		serviceDaily = map[int64][]map[string]any{}
+	}
 	usedTraffic := dbadmin.UsersUsage
 	trafficBasis := "used_traffic"
 	if dbadmin.TrafficLimitMode == adminapp.TrafficLimitCreatedTraffic && !dbadmin.UseServiceTrafficLimits {
@@ -333,9 +369,9 @@ func (s *Server) myAccountSummary(ctx context.Context, dbadmin adminapp.Admin) (
 		"users_limit":                dbadmin.UsersLimit,
 		"current_users_count":        currentUsers,
 		"remaining_users":            remainingLimit(dbadmin.UsersLimit, int64(currentUsers)),
-		"daily_usage":                []any{},
+		"daily_usage":                dailyUsage,
 		"node_usages":                []any{},
-		"service_limits":             serviceLimitSummary(dbadmin.ServiceLimits, serviceNames),
+		"service_limits":             serviceLimitSummary(dbadmin.ServiceLimits, serviceNames, serviceUsers, serviceDaily),
 		"expire":                     dbadmin.Expire,
 	}
 	return response, nil
@@ -447,7 +483,7 @@ func serviceNamesByID(ctx context.Context, db *sql.DB) (map[int64]string, error)
 	return names, rows.Err()
 }
 
-func serviceLimitSummary(limits []adminapp.AdminServiceLimit, names map[int64]string) []map[string]any {
+func serviceLimitSummary(limits []adminapp.AdminServiceLimit, names map[int64]string, users map[int64]int64, daily map[int64][]map[string]any) []map[string]any {
 	result := []map[string]any{}
 	for _, limit := range limits {
 		usedTraffic := limit.UsedTraffic
@@ -462,9 +498,9 @@ func serviceLimitSummary(limits []adminapp.AdminServiceLimit, names map[int64]st
 			"used_traffic":         usedTraffic,
 			"remaining_data":       remainingLimit(limit.DataLimit, usedTraffic),
 			"users_limit":          limit.UsersLimit,
-			"current_users_count":  0,
-			"remaining_users":      limit.UsersLimit,
-			"daily_usage":          []any{},
+			"current_users_count":  users[limit.ServiceID],
+			"remaining_users":      remainingLimit(limit.UsersLimit, users[limit.ServiceID]),
+			"daily_usage":          serviceDailyOrEmpty(daily, limit.ServiceID),
 			"show_user_traffic":    limit.ShowUserTraffic,
 			"deleted_users_usage":  limit.DeletedUsersUsage,
 			"delete_usage_enabled": limit.DeleteUserUsageLimitEnabled,
@@ -505,4 +541,82 @@ func formatAPIKeyTimeValue(value *time.Time) string {
 		return ""
 	}
 	return *formatted
+}
+
+func serviceDailyOrEmpty(daily map[int64][]map[string]any, serviceID int64) []map[string]any {
+	if points, ok := daily[serviceID]; ok {
+		return points
+	}
+	return []map[string]any{}
+}
+
+func (s *Server) adminDailyUsage(ctx context.Context, adminID int64) ([]map[string]any, error) {
+	start, end := usageDBRange("", "")
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT `+usageBucketExpr(s.dialect, "day")+`, COALESCE(SUM(nuu.used_traffic), 0)
+FROM node_user_usages nuu
+JOIN users u ON u.id = nuu.user_id
+WHERE u.admin_id = ? AND nuu.created_at >= ? AND nuu.created_at <= ?
+GROUP BY 1
+ORDER BY 1`,
+		adminID,
+		start,
+		end,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return scanUsagePoints(rows)
+}
+
+func (s *Server) adminServiceDailyUsage(ctx context.Context, adminID int64) (map[int64][]map[string]any, error) {
+	start, end := usageDBRange("", "")
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT u.service_id, `+usageBucketExpr(s.dialect, "day")+`, COALESCE(SUM(nuu.used_traffic), 0)
+FROM node_user_usages nuu
+JOIN users u ON u.id = nuu.user_id
+WHERE u.admin_id = ? AND u.service_id IS NOT NULL AND nuu.created_at >= ? AND nuu.created_at <= ?
+GROUP BY 1, 2
+ORDER BY 1, 2`,
+		adminID,
+		start,
+		end,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[int64][]map[string]any{}
+	for rows.Next() {
+		var serviceID int64
+		var bucket sql.NullString
+		var used int64
+		if err := rows.Scan(&serviceID, &bucket, &used); err != nil {
+			return nil, err
+		}
+		if !bucket.Valid || strings.TrimSpace(bucket.String) == "" {
+			continue
+		}
+		result[serviceID] = append(result[serviceID], map[string]any{"date": bucket.String, "used_traffic": used})
+	}
+	return result, rows.Err()
+}
+
+func adminServiceUserCounts(ctx context.Context, db *sql.DB, adminID int64) (map[int64]int64, error) {
+	rows, err := db.QueryContext(ctx, `SELECT service_id, COUNT(*) FROM users WHERE admin_id = ? AND service_id IS NOT NULL AND status IN ('active', 'on_hold') GROUP BY service_id`, adminID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[int64]int64{}
+	for rows.Next() {
+		var serviceID, count int64
+		if err := rows.Scan(&serviceID, &count); err != nil {
+			return nil, err
+		}
+		counts[serviceID] = count
+	}
+	return counts, rows.Err()
 }

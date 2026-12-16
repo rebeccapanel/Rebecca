@@ -1,0 +1,6 @@
+{{- $kind := .Get 0 | default "premium" -}}
+{{- if eq $kind "free" -}}
+<span class="rb-edition rb-edition-free" title="{{ i18n "edition_free_hint" }}">{{ i18n "edition_free" }}</span>
+{{- else -}}
+<span class="rb-edition rb-edition-premium" title="{{ i18n "edition_premium_hint" }}">{{ i18n "edition_premium" }}</span>
+{{- end -}}

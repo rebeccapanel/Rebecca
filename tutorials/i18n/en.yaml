@@ -2,3 +2,7 @@ backToPanel: Back to panel
 search: Search
 language: Language
 theme: Theme
+edition_premium: Premium
+edition_free: Free
+edition_premium_hint: Available only in Rebecca Premium with an active license
+edition_free_hint: Available only in the free (open-source) version

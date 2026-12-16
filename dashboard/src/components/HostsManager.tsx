@@ -60,6 +60,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { EntityNotePanel } from "components/EntityNotePanel";
 import { fetch as apiFetch } from "service/http";
+import { type HostDefaults, useEffectiveDefaults } from "service/defaults";
 import {
 	cloneFinalMask,
 	type FinalMaskObject,
@@ -290,8 +291,20 @@ type CreateHostValues = HostData & {
 	inboundTag: string;
 };
 
-const emptyCreateHostValues = (inboundTag: string): CreateHostValues => ({
+const emptyCreateHostValues = (
+	inboundTag: string,
+	hostDefaults?: Partial<HostDefaults>,
+): CreateHostValues => ({
 	...EMPTY_HOST_DATA,
+	...(hostDefaults?.port ? { port: hostDefaults.port } : {}),
+	...(hostDefaults?.security ? { security: hostDefaults.security as HostData["security"] } : {}),
+	...(hostDefaults?.alpn ? { alpn: hostDefaults.alpn as HostData["alpn"] } : {}),
+	...(hostDefaults?.fingerprint ? { fingerprint: hostDefaults.fingerprint as HostData["fingerprint"] } : {}),
+	...(hostDefaults?.sni ? { sni: hostDefaults.sni } : {}),
+	...(hostDefaults?.host ? { host: hostDefaults.host } : {}),
+	...(hostDefaults?.path ? { path: hostDefaults.path } : {}),
+	...(typeof hostDefaults?.allowinsecure === "boolean" ? { allowinsecure: hostDefaults.allowinsecure } : {}),
+	...(typeof hostDefaults?.mux_enable === "boolean" ? { mux_enable: hostDefaults.mux_enable } : {}),
 	inboundTag,
 });
 
@@ -1621,6 +1634,8 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 }) => {
 	const { t } = useTranslation();
 	const initialRef = useRef<HTMLInputElement | null>(null);
+	const { data: effectiveDefaults } = useEffectiveDefaults(isOpen);
+	const hostDefaults = effectiveDefaults?.hosts;
 	const [formState, setFormState] = useState<CreateHostValues>(() =>
 		emptyCreateHostValues(inboundOptions[0]?.value ?? ""),
 	);
@@ -1645,11 +1660,11 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 	useEffect(() => {
 		if (isOpen) {
 			updatingFromJsonRef.current = false;
-			setFormState(emptyCreateHostValues(inboundOptions[0]?.value ?? ""));
+			setFormState(emptyCreateHostValues(inboundOptions[0]?.value ?? "", hostDefaults));
 			setJsonError(null);
 			setTimeout(() => initialRef.current?.focus(), 150);
 		}
-	}, [inboundOptions, isOpen]);
+	}, [inboundOptions, isOpen, hostDefaults]);
 
 	const jsonPayload = useMemo(
 		() => ({

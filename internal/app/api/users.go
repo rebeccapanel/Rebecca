@@ -410,6 +410,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "missing admin context")
 		return
 	}
+	s.fillCreateDefaults(w, r, "user")
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")

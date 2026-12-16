@@ -216,12 +216,22 @@ func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderReq
 	if err != nil {
 		return nil, err
 	}
-	vpnInfo, err := s.subscriptionVPNInfo(ctx, user, req.URL, s.effectiveSettings(ctx, user.AdminID, user.ServiceID))
+	settings := s.effectiveSettings(ctx, user.AdminID, user.ServiceID)
+	if count, err := s.repo.UserOnlineCount(ctx, user.ID); err == nil {
+		user.OnlineCount = count
+	}
+	if remark := subscriptionPlaceholderRemark(user, settings); remark != "" {
+		user = redactPlaceholderUser(user, remark)
+	}
+	announce, announceURL := subscriptionAnnounce(user, settings, req.URL)
+	vpnInfo, err := s.subscriptionVPNInfo(ctx, user, req.URL, settings)
 	if err != nil {
 		return nil, err
 	}
 	info := map[string]any{
-		"user": user,
+		"user":         user,
+		"announce":     announce,
+		"announce_url": announceURL,
 	}
 	for key, value := range vpnInfo {
 		info[key] = value
@@ -1170,6 +1180,25 @@ func subscriptionHeaders(user UserDetail, req SubscriptionRenderRequest, setting
 	return headers
 }
 
+// subscriptionAnnounce renders the panel announcement (with the same
+// variables as the announce/announce-url subscription headers) for the
+// subscription page and /info. It is shown to every user, including
+// placeholder recipients, matching the header behavior.
+func subscriptionAnnounce(user UserDetail, settings SubscriptionSettings, subscriptionURL string) (string, string) {
+	variables := configFormatVariables(ConfigLinkUser{
+		ID:                   user.ID,
+		Username:             user.Username,
+		Status:               user.Status,
+		UsedTraffic:          user.UsedTraffic,
+		DataLimit:            user.DataLimit,
+		Expire:               user.Expire,
+		OnHoldExpireDuration: user.OnHoldExpireDuration,
+	})
+	variables["url"] = subscriptionURL
+	return strings.TrimSpace(applyFormat(settings.SubscriptionAnnounce, variables)),
+		strings.TrimSpace(applyFormat(settings.SubscriptionAnnounceURL, variables))
+}
+
 func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, req SubscriptionRenderRequest, settings SubscriptionSettings) (string, error) {
 	placeholderRemark := subscriptionPlaceholderRemark(user, settings)
 	rawLinks := []string{}
@@ -1191,6 +1220,13 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 		return "", err
 	}
 	vpnInfo["placeholder"] = placeholderRemark != ""
+	if count, err := s.repo.UserOnlineCount(ctx, user.ID); err == nil {
+		user.OnlineCount = count
+	}
+	vpnInfo["online_count"] = user.OnlineCount
+	announce, announceURL := subscriptionAnnounce(user, settings, req.URL)
+	vpnInfo["announce"] = announce
+	vpnInfo["announce_url"] = announceURL
 	if key := strings.TrimSpace(req.WebPushPublicKey); key != "" {
 		vpnInfo["web_push_public_key"] = key
 		vpnInfo["web_push_base_url"] = path + "/push"
@@ -3812,6 +3848,12 @@ func subscriptionTemplateContext(user UserDetail, links []string, usageURL strin
 		vpn = vpnInfo[0]
 	}
 	placeholder, _ := vpn["placeholder"].(bool)
+	onlineCount := user.OnlineCount
+	if value, ok := vpn["online_count"].(int64); ok {
+		onlineCount = value
+	}
+	announce, _ := vpn["announce"].(string)
+	announceURL, _ := vpn["announce_url"].(string)
 	webPushPublicKey, _ := vpn["web_push_public_key"].(string)
 	webPushBaseURL, _ := vpn["web_push_base_url"].(string)
 	if webPushBaseURL == "" && strings.HasSuffix(usageURL, "/usage") {
@@ -3834,6 +3876,9 @@ func subscriptionTemplateContext(user UserDetail, links []string, usageURL strin
 			"expire":                     expire,
 			"created_at":                 user.CreatedAt,
 			"online_at":                  user.OnlineAt,
+			"online_count":               onlineCount,
+			"announce":                   announce,
+			"announce_url":               announceURL,
 			"links":                      links,
 			"subscription_url":           user.SubscriptionURL,
 			"subscription_urls":          user.SubscriptionURLs,
@@ -3846,6 +3891,8 @@ func subscriptionTemplateContext(user UserDetail, links []string, usageURL strin
 		},
 		"links":                      links,
 		"links_text":                 legacyTemplateStringList(links),
+		"announce":                   announce,
+		"announce_url":               announceURL,
 		"usage_url":                  usageURL,
 		"support_url":                supportURL,
 		"subscription_profile_title": profileTitle,

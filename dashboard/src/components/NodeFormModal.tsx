@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "components/ui/alert";
 import { NodeInstallCommand } from "./NodeInstallCommand";
 import { useQuery } from "@tanstack/react-query";
 import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
+import { useEffectiveDefaults } from "service/defaults";
 import { TagsSelect } from "components/labels/TagsSelect";
 import {
 	saveLabels,
@@ -245,9 +246,17 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		useState<NodeTransportSettings>();
 	const ready = isAddMode || !!initialTransport;
 
+	const { data: effectiveDefaults } = useEffectiveDefaults(isOpen && isAddMode);
+	const nodeDefaults = isAddMode ? effectiveDefaults?.nodes : undefined;
+
 	const getDefaults = useCallback(
 		(settings?: NodeTransportSettings): NodeFormValues => {
-			const defaults = { ...getNodeDefaultValues(), ...node };
+			const suggested: Partial<NodeType> = {};
+			if (nodeDefaults?.port) suggested.port = nodeDefaults.port;
+			if (nodeDefaults?.usage_coefficient) suggested.usage_coefficient = nodeDefaults.usage_coefficient;
+			if (nodeDefaults?.data_limit_gb) suggested.data_limit = Math.round(nodeDefaults.data_limit_gb * BYTES_IN_GB);
+			if (nodeDefaults?.note) suggested.note = nodeDefaults.note;
+			const defaults = { ...getNodeDefaultValues(), ...suggested, ...node };
 			return {
 				direction: settings?.direction ?? "master_to_node",
 				name: defaults.name,
@@ -277,7 +286,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 				reverseCertificate: "",
 			};
 		},
-		[node, formatDataLimitForInput],
+		[node, formatDataLimitForInput, nodeDefaults],
 	);
 
 	const form = useForm<NodeFormValues>({

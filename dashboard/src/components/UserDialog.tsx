@@ -50,6 +50,7 @@ import { DeleteConfirmDialog } from "./dialogs/ConfirmDialog";
 import { GroupSelect } from "components/labels/GroupSelect";
 import { TagsSelect } from "components/labels/TagsSelect";
 import { useInvalidateLabels, useTags } from "service/labels";
+import { useEffectiveDefaults } from "service/defaults";
 import { createUsageConfig, UsageFilter } from "./UsageFilter";
 
 export type UserDialogProps = {};
@@ -617,6 +618,62 @@ export const UserDialog: FC<UserDialogProps> = () => {
 	useEffect(() => {
 		if (isOpen) useServicesStore.getState().fetchServiceOptions({ limit: 1000 });
 	}, [isOpen]);
+
+	const { data: effectiveDefaults } = useEffectiveDefaults(isCreatingNewUser && !isEditing);
+	const defaultsAppliedRef = useRef(false);
+	const defaultServiceAppliedRef = useRef(false);
+
+	useEffect(() => {
+		if (!isOpen) {
+			defaultsAppliedRef.current = false;
+			defaultServiceAppliedRef.current = false;
+		}
+	}, [isOpen]);
+
+	useEffect(() => {
+		const defaults = effectiveDefaults?.users;
+		if (isEditing || !isOpen || !defaults || defaultsAppliedRef.current) return;
+		defaultsAppliedRef.current = true;
+		const untouched = (name: keyof FormType) => {
+			const current = form.getValues(name);
+			return current === null || current === undefined || current === "" || (Array.isArray(current) && current.length === 0);
+		};
+		const apply = <K extends keyof FormType>(name: K, value: FormType[K]) => {
+			if (untouched(name)) form.setValue(name, value as never, { shouldDirty: false });
+		};
+		if (defaults.generate_username && untouched("username")) {
+			const characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+			let result = "";
+			for (let counter = 0; counter < 6; counter += 1) {
+				result += characters.charAt(Math.floor(Math.random() * characters.length));
+			}
+			form.setValue("username", result, { shouldDirty: false });
+		}
+		if (defaults.status === "on_hold") {
+			form.setValue("status", "on_hold", { shouldDirty: false });
+			if (defaults.on_hold_expire_days) apply("on_hold_expire_duration", defaults.on_hold_expire_days);
+		} else if (defaults.expire_days) {
+			apply("expire", convertDaysToSecondsFromNow(defaults.expire_days));
+		}
+		if (defaults.data_limit_gb) apply("data_limit", defaults.data_limit_gb);
+		if (defaults.data_limit_reset_strategy) form.setValue("data_limit_reset_strategy", defaults.data_limit_reset_strategy as FormType["data_limit_reset_strategy"], { shouldDirty: false });
+		if (defaults.ip_limit) apply("ip_limit", defaults.ip_limit);
+		if (defaults.speed_limit_mbps) apply("speed_limit", defaults.speed_limit_mbps);
+		if (defaults.flow) apply("flow", defaults.flow);
+		if (defaults.note) apply("note", defaults.note);
+		if (defaults.group_id) apply("group_id", defaults.group_id);
+		if (defaults.tags?.length) apply("tags", defaults.tags);
+		void form.trigger();
+	}, [effectiveDefaults, isEditing, isOpen, form]);
+
+	useEffect(() => {
+		const wanted = effectiveDefaults?.users?.service_id;
+		if (isEditing || !isOpen || !wanted || defaultServiceAppliedRef.current || services.length === 0) return;
+		defaultServiceAppliedRef.current = true;
+		if (services.some((service) => service.id === wanted)) {
+			setSelectedServiceId(wanted);
+		}
+	}, [effectiveDefaults, isEditing, isOpen, services]);
 
 	useEffect(() => {
 		if (!isEditing && !hasPrivilegedRole && services[0]) {

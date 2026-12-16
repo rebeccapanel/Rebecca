@@ -3,7 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { type SubmitStatus, useSubmitTimers } from "hooks/useSubmitTimers";
 import dayjs from "dayjs";
 import { Eye, EyeOff, Search, ShieldPlus, Sparkles, UserPen } from "lucide-react";
-import { type FC, useCallback, useEffect, useMemo, useState } from "react";
+import { type FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Resolver, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -23,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectItemText, SelectTrigger, Selec
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
 import { AdminHistoryPanel } from "components/admins/AdminHistoryPanel";
 import { getDefaultPermissionsForRole } from "constants/adminPermissions";
+import { useEffectiveDefaults } from "service/defaults";
 import type { AdminDialogTab } from "contexts/AdminsContext";
 import { useAdminsStore } from "contexts/AdminsContext";
 import useGetUser from "hooks/useGetUser";
@@ -297,6 +298,15 @@ export const AdminDialog: FC = () => {
 	const [serviceOptions, setServiceOptions] = useState<ServiceSummary[]>([]);
 	const [serviceSearch, setServiceSearch] = useState("");
 	const [adminExpireDate, setAdminExpireDate] = useState<Date | null>(null);
+	const permissionDefaultsRef = useRef<Record<string, AdminPermissions> | null>(null);
+	const defaultsAppliedRef = useRef(false);
+	const rolePermissions = useCallback(
+		(role: AdminRole): AdminPermissions => {
+			const custom = mode === "create" ? permissionDefaultsRef.current?.[role] : undefined;
+			return custom ? JSON.parse(JSON.stringify(custom)) : clonePermissions(role);
+		},
+		[mode],
+	);
 	const [submitStatus, setSubmitStatus] = useState<SubmitStatus>("idle");
 	const { closeTimerRef: successCloseTimerRef, clearSubmitTimers, showSubmitError } = useSubmitTimers(setSubmitStatus);
 	const adminExpireUnix = useMemo(() => (adminExpireDate ? dayjs(adminExpireDate).utc().unix() : null), [adminExpireDate]);
@@ -411,12 +421,12 @@ export const AdminDialog: FC = () => {
 	}, [clearSubmitTimers, closeAdminDialog]);
 
 	const resetPermissionsToRole = useCallback(() => {
-		setValue("permissions", clonePermissions(watchRole ?? AdminRole.Standard), { shouldDirty: true });
+		setValue("permissions", rolePermissions(watchRole ?? AdminRole.Standard), { shouldDirty: true });
 		setValue("maxDataLimitPerUserGb", "", { shouldDirty: true });
 		setValue("minDataLimitPerUserGb", "", { shouldDirty: true });
 		setValue("maxSpeedLimitPerUserMbps", "", { shouldDirty: true });
 		setValue("maxIPLimitPerUser", "", { shouldDirty: true });
-	}, [setValue, watchRole]);
+	}, [rolePermissions, setValue, watchRole]);
 
 	const handlePermissionsChange = useCallback(
 		(next: AdminPermissions) => {
@@ -497,7 +507,7 @@ export const AdminDialog: FC = () => {
 		const storedPermissions: AdminPermissions | null = adminFromStore?.permissions
 			? JSON.parse(JSON.stringify(adminFromStore.permissions))
 			: null;
-		const nextPermissions = storedPermissions?.users ? storedPermissions : clonePermissions(nextRole);
+		const nextPermissions = storedPermissions?.users ? storedPermissions : rolePermissions(nextRole);
 		reset({
 			username: adminFromStore?.username ?? "",
 			password: "",
@@ -550,7 +560,47 @@ export const AdminDialog: FC = () => {
 				]),
 			),
 		});
-	}, [adminFromStore, initialTab, isOpen, reset]);
+	}, [adminFromStore, initialTab, isOpen, reset, rolePermissions]);
+
+	const { data: effectiveDefaults } = useEffectiveDefaults(isOpen && mode === "create");
+
+	useEffect(() => {
+		if (!isOpen) {
+			defaultsAppliedRef.current = false;
+			return;
+		}
+		const defaults = effectiveDefaults?.admins;
+		if (mode !== "create" || !defaults || defaultsAppliedRef.current) return;
+		defaultsAppliedRef.current = true;
+		permissionDefaultsRef.current = (defaults.permissions_by_role as Record<string, AdminPermissions> | null) ?? null;
+		const role: AdminRole =
+			defaults.role === "sudo" ? AdminRole.Sudo : defaults.role === "standard" ? AdminRole.Standard : AdminRole.Standard;
+		setValue("role", role);
+		const nextPermissions = rolePermissions(role);
+		setValue("permissions", nextPermissions);
+		setValue("maxSpeedLimitPerUserMbps", nextPermissions.users.max_speed_limit_per_user ? String(nextPermissions.users.max_speed_limit_per_user / 1000) : "");
+		setValue("maxIPLimitPerUser", nextPermissions.users.max_ip_limit_per_user ? String(nextPermissions.users.max_ip_limit_per_user) : "");
+		setValue("maxDataLimitPerUserGb", formatBytesToGbString(nextPermissions.users.max_data_limit_per_user));
+		setValue("minDataLimitPerUserGb", formatBytesToGbString(nextPermissions.users.min_data_limit_per_user));
+		if (defaults.traffic_limit_mode) {
+			setValue("traffic_limit_mode", defaults.traffic_limit_mode as AdminTrafficLimitMode);
+		}
+		if (typeof defaults.use_service_traffic_limits === "boolean") {
+			setValue("use_service_traffic_limits", defaults.use_service_traffic_limits);
+		}
+		if (typeof defaults.show_user_traffic === "boolean") {
+			setValue("show_user_traffic", defaults.show_user_traffic);
+		}
+		if (typeof defaults.require_2fa === "boolean") {
+			setValue("require_2fa", defaults.require_2fa);
+		}
+		if (defaults.users_limit) setValue("users_limit", String(defaults.users_limit));
+		if (defaults.data_limit_gb) setValue("data_limit", String(defaults.data_limit_gb));
+		if (defaults.expire_days) setAdminExpireDate(dayjs().add(defaults.expire_days, "day").endOf("day").toDate());
+		if (defaults.service_ids?.length) setValue("services", defaults.service_ids);
+		if (defaults.group_id) setValue("group_id", defaults.group_id);
+		if (defaults.tags?.length) setValue("tags", defaults.tags);
+	}, [effectiveDefaults, isOpen, mode, rolePermissions, setValue]);
 
 	useEffect(() => {
 		if (watchRole === AdminRole.FullAccess) {
@@ -559,7 +609,7 @@ export const AdminDialog: FC = () => {
 			setValue("show_user_traffic", true, { shouldDirty: true });
 			setValue("delete_user_usage_limit_enabled", false, { shouldDirty: true });
 		}
-	}, [setValue, watchRole]);
+	}, [rolePermissions, setValue, watchRole]);
 
 	useEffect(() => {
 		if (!permissionsValue.users.delete) {
@@ -589,7 +639,7 @@ export const AdminDialog: FC = () => {
 
 			const buildPermissionsPayload = (): AdminPermissions => {
 				const computedPermissions: AdminPermissions = JSON.parse(
-					JSON.stringify(values.permissions ?? clonePermissions(selectedRole)),
+					JSON.stringify(values.permissions ?? rolePermissions(selectedRole)),
 				);
 				const maxLimitInput = values.maxDataLimitPerUserGb?.trim();
 				if (computedPermissions.users.allow_unlimited_data) {
@@ -748,7 +798,7 @@ export const AdminDialog: FC = () => {
 						password: values.password ?? "",
 						role: selectedRole,
 						require_2fa: canManage2FA ? values.require_2fa : undefined,
-						permissions: permissionPayload ?? clonePermissions(selectedRole),
+						permissions: permissionPayload ?? rolePermissions(selectedRole),
 						...sharedPayload,
 					};
 					const createdAdmin = await createAdmin(payload);
@@ -1236,7 +1286,7 @@ export const AdminDialog: FC = () => {
 	const permissionsTab = (
 		<div className="flex flex-col gap-4">
 			<AdminPermissionsEditor
-				value={permissionsValue ?? clonePermissions(watchRole ?? AdminRole.Standard)}
+				value={permissionsValue ?? rolePermissions(watchRole ?? AdminRole.Standard)}
 				onChange={handlePermissionsChange}
 				showReset
 				onReset={resetPermissionsToRole}

@@ -117,6 +117,7 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	var payload adminWritePayload
 	var err error
+	s.fillCreateDefaults(w, r, "admin")
 	payload, err = decodeAdminWritePayload(w, r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -165,6 +166,9 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := validateAdminPermissions(perms); err != nil {
 			return statusError{status: http.StatusUnprocessableEntity, detail: err.Error()}
+		}
+		if err := ensureCanGrantAdminAccess(principal.Context.Admin, role, perms, nil); err != nil {
+			return err
 		}
 		permissionsJSON, err := json.Marshal(perms)
 		if err != nil {
@@ -349,6 +353,8 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, usern
 			if err := ensureCanManageAdmin(principal.Context.Admin, target); err != nil {
 				return err
 			}
+		} else if err := ensureSelfEditAllowed(principal.Context.Admin, payload.fields); err != nil {
+			return err
 		}
 		if !labelAssignment.Empty() {
 			if !canManageGroups(principal.Context.Admin, labels.TypeAdmin) {
@@ -381,6 +387,9 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, usern
 		}
 		if err := validateAdminPermissions(perms); err != nil {
 			return statusError{status: http.StatusUnprocessableEntity, detail: err.Error()}
+		}
+		if err := ensureCanGrantAdminAccess(principal.Context.Admin, role, perms, &target); err != nil {
+			return err
 		}
 		permissionsJSON, err := json.Marshal(perms)
 		if err != nil {
@@ -838,10 +847,8 @@ func (s *Server) handleAdminUsageResetPath(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(principal.Context.Admin.Username, target.Username) {
-			if err := ensureCanManageAdmin(principal.Context.Admin, target); err != nil {
-				return err
-			}
+		if err := ensureCanManageAdmin(principal.Context.Admin, target); err != nil {
+			return err
 		}
 		if target.UsersUsage != 0 || target.CreatedTraffic != 0 || serviceUsageNonZero(target.ServiceLimits) {
 			if _, err := tx.ExecContext(r.Context(), `INSERT INTO admin_usage_logs (admin_id, used_traffic_at_reset, created_traffic_at_reset, reset_at) VALUES (?, ?, ?, ?)`, target.ID, target.UsersUsage, target.CreatedTraffic, dbTimestamp(time.Now().UTC())); err != nil {
@@ -899,10 +906,8 @@ func (s *Server) handleDeletedUsersUsageReset(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			return err
 		}
-		if !strings.EqualFold(principal.Context.Admin.Username, target.Username) {
-			if err := ensureCanManageAdmin(principal.Context.Admin, target); err != nil {
-				return err
-			}
+		if err := ensureCanManageAdmin(principal.Context.Admin, target); err != nil {
+			return err
 		}
 		if payload.ServiceID != nil {
 			_, err = tx.ExecContext(r.Context(), `UPDATE service_admins SET deleted_users_usage = 0 WHERE admin_id = ? AND service_id = ?`, target.ID, *payload.ServiceID)
@@ -934,7 +939,7 @@ func (s *Server) handleBulkStandardPermissions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	principal, _ := r.Context().Value(adminContextKey).(adminPrincipal)
-	if !canEditAdmins(principal.Context.Admin) {
+	if !canEditAdmins(principal.Context.Admin) || !principal.Context.Admin.Role.IsGlobal() {
 		writeError(w, http.StatusForbidden, "You're not allowed")
 		return
 	}
@@ -1024,9 +1029,26 @@ func canEditAdmins(actor adminapp.Admin) bool {
 	return actor.Role == adminapp.RoleFullAccess || actor.Permissions.AdminManagement.CanEdit
 }
 
+var selfEditableAdminFields = map[string]bool{"password": true, "telegram_id": true, "require_2fa": true}
+
+func ensureSelfEditAllowed(actor adminapp.Admin, fields map[string]json.RawMessage) error {
+	if actor.HasFullAccess() {
+		return nil
+	}
+	for name := range fields {
+		if !selfEditableAdminFields[name] {
+			return statusError{status: http.StatusForbidden, detail: "You're not allowed to change your own role, permissions or limits"}
+		}
+	}
+	return nil
+}
+
 func ensureCanManageAdmin(actor adminapp.Admin, target adminapp.Admin) error {
 	if strings.EqualFold(actor.Username, target.Username) {
-		return nil
+		if actor.HasFullAccess() {
+			return nil
+		}
+		return statusError{status: http.StatusForbidden, detail: "You're not allowed"}
 	}
 	if target.Role == adminapp.RoleFullAccess {
 		return statusError{status: http.StatusForbidden, detail: "Full access admins cannot manage other full access accounts"}
@@ -1694,4 +1716,17 @@ func ptrInt64Text(value *int64) string {
 		return ""
 	}
 	return strconv.FormatInt(*value, 10)
+}
+
+func ensureCanGrantAdminAccess(actor adminapp.Admin, role adminapp.AdminRole, perms adminapp.AdminPermissions, current *adminapp.Admin) error {
+	if actor.HasFullAccess() || actor.Permissions.AdminManagement.CanManageSudo {
+		return nil
+	}
+	if role == adminapp.RoleSudo && (current == nil || current.Role != adminapp.RoleSudo) {
+		return statusError{status: http.StatusForbidden, detail: "You're not allowed to grant the sudo role"}
+	}
+	if perms.AdminManagement.CanManageSudo && (current == nil || !current.Permissions.AdminManagement.CanManageSudo) {
+		return statusError{status: http.StatusForbidden, detail: "You're not allowed to grant sudo management"}
+	}
+	return nil
 }

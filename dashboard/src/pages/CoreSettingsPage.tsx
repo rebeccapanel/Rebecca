@@ -4096,7 +4096,7 @@ export const CoreSettingsPage: FC = () => {
 						</p>
 					</div>
 					<div className="flex flex-row items-center gap-2 flex-wrap justify-stretch lg:justify-end">
-						<Button disabled={!hasConfigChanges || isPostLoading} onClick={handleOnSave} size="sm" loading={isPostLoading} className="w-full sm:w-auto">
+						<Button disabled={!hasConfigChanges || isPostLoading || (activeTab === 6 && !advancedJsonValid)} onClick={handleOnSave} size="sm" loading={isPostLoading} className="w-full sm:w-auto">
 							{t("save")}
 						</Button>
 						<Button onClick={() => handleRestartCore(selectedTarget)} variant="outline" size="sm" loading={isRestarting} className="w-full sm:w-auto">{<ReloadIconStyled />}
@@ -4336,7 +4336,14 @@ export const CoreSettingsPage: FC = () => {
 													<div key={domain}>
 														<Badge className="rounded-full">
 															{domain}
-															
+															<button
+																type="button"
+																aria-label={t("remove")}
+																className="ms-1 inline-flex items-center opacity-70 hover:opacity-100"
+																onClick={() => handleWarpDomainRemove(domain)}
+															>
+																<CircleX className="size-3.5" />
+															</button>
 														</Badge>
 													</div>
 												))}

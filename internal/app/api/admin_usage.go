@@ -360,8 +360,8 @@ func adminListFilterSQL(role, status string, now time.Time) (string, []any, bool
 	default:
 		return "", nil, false
 	}
-	expired := `(COALESCE(disabled_reason, '') = ? OR (COALESCE(expire, 0) > 0 AND expire <= ?))`
-	limited := `(COALESCE(disabled_reason, '') = ? OR (COALESCE(data_limit, 0) > 0 AND ` + adminEffectiveUsageSQL + ` >= data_limit))`
+	expired := `(role <> 'full_access' AND (COALESCE(disabled_reason, '') = ? OR (COALESCE(expire, 0) > 0 AND expire <= ?)))`
+	limited := `(role <> 'full_access' AND (COALESCE(disabled_reason, '') = ? OR (COALESCE(use_service_traffic_limits, 0) = 0 AND COALESCE(data_limit, 0) > 0 AND ` + adminEffectiveUsageSQL + ` >= data_limit)))`
 	switch status {
 	case "":
 	case string(adminapp.StatusActive):

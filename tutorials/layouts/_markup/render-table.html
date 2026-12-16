@@ -1,0 +1,30 @@
+{{- $labels := slice -}}
+{{- with .THead }}{{ with index . 0 }}{{ range . }}{{ $labels = $labels | append (.Text | plainify) }}{{ end }}{{ end }}{{ end -}}
+{{- $cards := ge (len $labels) 4 -}}
+{{- range .TBody }}{{ range . }}{{ if gt (strings.RuneCount (.Text | plainify | htmlUnescape)) 110 }}{{ $cards = true }}{{ end }}{{ end }}{{ end -}}
+<div class="rb-table-wrap{{ if $cards }} rb-cards{{ end }}">
+<table>
+  {{- with .THead }}
+  <thead>
+    {{- range . }}
+    <tr>
+      {{- range . }}
+      <th {{- with .Alignment }} style="text-align: {{ . }}"{{ end }}>{{ .Text }}</th>
+      {{- end }}
+    </tr>
+    {{- end }}
+  </thead>
+  {{- end }}
+  {{- with .TBody }}
+  <tbody>
+    {{- range . }}
+    <tr>
+      {{- range $i, $cell := . }}
+      <td data-label="{{ index $labels $i }}" {{- with $cell.Alignment }} style="text-align: {{ . }}"{{ end }}>{{ $cell.Text }}</td>
+      {{- end }}
+    </tr>
+    {{- end }}
+  </tbody>
+  {{- end }}
+</table>
+</div>

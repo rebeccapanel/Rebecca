@@ -1,0 +1,14 @@
+{{- /* A numbered flow of steps. One step per line, "Title | Description":
+       {{< rb-flow >}}
+       Inbound | Where the server listens
+       Host | What the client is told
+       {{< /rb-flow >}} */ -}}
+{{- $lines := split (trim .Inner "\r\n ") "\n" -}}
+<ol class="rb-flow" style="--n:{{ len $lines }}">
+{{- range $i, $line := $lines -}}
+  {{- $parts := split (trim $line "\r ") " | " -}}
+  {{- if ge (len $parts) 2 }}
+  <li><span class="rb-flow-n">{{ add $i 1 }}</span><strong>{{ index $parts 0 | markdownify }}</strong><span>{{ index $parts 1 | markdownify }}</span></li>
+  {{- end -}}
+{{- end }}
+</ol>

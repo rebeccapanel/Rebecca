@@ -53,6 +53,7 @@ func (s Service) OVProfiles(ctx context.Context, userID int64, hostTag string, i
 		}
 		item.ServiceHostOrders = orders[*item.ServiceID]
 	}
+	hosts = s.repo.personalizeConfigHosts(ctx, &item, hosts)
 	if strings.TrimSpace(item.ServerIP) == "" {
 		item.ServerIP = s.repo.configServerIP(ctx)
 	}
@@ -306,7 +307,7 @@ func buildOVProfile(item ConfigLinkUser, remark string, address string, inbound 
 		writeOVInline(&b, "tls-auth", tlsAuth)
 		writeOVLine(&b, "key-direction 1")
 	}
-	if extra := strings.TrimSpace(jsonvalue.String(settings["extra_client_config"])); extra != "" {
+	if extra := sanitizeOVExtraClientConfig(jsonvalue.String(settings["extra_client_config"])); extra != "" {
 		writeOVLine(&b, "")
 		writeOVLine(&b, extra)
 	}
@@ -536,4 +537,33 @@ func L2TPIPv4AddressForUser(userID int64, pool string) string {
 
 func PPTPIPv4AddressForUser(userID int64, pool string) string {
 	return OVIPv4ForUser(userID, pool)
+}
+
+var ovUnsafeClientDirectives = map[string]bool{
+	"up": true, "down": true, "route-up": true, "route-pre-down": true, "ipchange": true,
+	"tls-verify": true, "learn-address": true, "client-connect": true, "client-disconnect": true,
+	"auth-user-pass-verify": true, "plugin": true, "script-security": true, "up-restart": true,
+	"up-delay": true, "down-pre": true, "dns-updown": true, "management": true,
+	"management-client": true, "management-client-auth": true, "management-hold": true,
+	"management-query-passwords": true, "management-external-key": true, "management-external-cert": true,
+	"config": true, "cd": true, "chroot": true, "setcon": true, "daemon": true, "log": true,
+	"log-append": true, "writepid": true, "engine": true, "askpass": true, "tmp-dir": true,
+	"status": true, "echo": true, "syslog": true, "iproute": true,
+}
+
+func sanitizeOVExtraClientConfig(raw string) string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		directive := strings.ToLower(strings.TrimLeft(strings.Fields(trimmed)[0], "-"))
+		if ovUnsafeClientDirectives[directive] {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(kept, "\n")
 }

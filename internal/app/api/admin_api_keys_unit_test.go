@@ -28,7 +28,10 @@ func TestCanManageAdminAPIKeys(t *testing.T) {
 	for _, actorRole := range roles {
 		for _, targetRole := range roles {
 			want := (actorRole == adminapp.RoleFullAccess || actorRole == adminapp.RoleSudo) && targetRole != adminapp.RoleFullAccess
-			if got := canManageAdminAPIKeys(adminapp.Admin{Role: actorRole}, adminapp.Admin{Role: targetRole}); got != want {
+			if actorRole == adminapp.RoleSudo && targetRole == adminapp.RoleSudo {
+				want = false
+			}
+			if got := canManageAdminAPIKeys(sudoWithEdit(actorRole), adminapp.Admin{Role: targetRole}); got != want {
 				t.Fatalf("actor=%s target=%s got=%v want=%v", actorRole, targetRole, got, want)
 			}
 		}
@@ -109,7 +112,8 @@ func TestManagedAdminAPIKeyRouteWithModernSQLite(t *testing.T) {
 	insertAdmin(2, "seller", adminapp.RoleReseller)
 	insertAdmin(3, "owner", adminapp.RoleFullAccess)
 
-	actor := adminapp.Admin{ID: 1, Username: "operator", Role: adminapp.RoleSudo}
+	actor := sudoWithEdit(adminapp.RoleSudo)
+	actor.ID, actor.Username = 1, "operator"
 	server := &Server{db: db, dialect: "sqlite", adminRepo: adminapp.NewRepository(db, "sqlite")}
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -157,5 +161,68 @@ func TestManagedAdminAPIKeyRouteWithModernSQLite(t *testing.T) {
 	}
 	if actionCount != 2 {
 		t.Fatalf("recent action count=%d", actionCount)
+	}
+}
+
+func TestCanManageAdminAPIKeysGatedBySudoAndTwoFactorPermissions(t *testing.T) {
+	sudo := sudoWithEdit(adminapp.RoleSudo)
+	if canManageAdminAPIKeys(sudo, adminapp.Admin{Role: adminapp.RoleSudo}) {
+		t.Fatal("sudo must not manage keys of another sudo by default")
+	}
+	sudo.Permissions.AdminManagement.CanManageSudo = true
+	if !canManageAdminAPIKeys(sudo, adminapp.Admin{Role: adminapp.RoleSudo}) {
+		t.Fatal("sudo with can_manage_sudo may manage keys of another sudo")
+	}
+	protected := adminapp.Admin{Role: adminapp.RoleReseller, Require2FA: true}
+	if canManageAdminAPIKeys(sudo, protected) {
+		t.Fatal("keys for a 2FA protected admin need manage_2fa")
+	}
+	sudo.Permissions.AdminManagement.Manage2FA = true
+	if !canManageAdminAPIKeys(sudo, protected) {
+		t.Fatal("manage_2fa allows keys for a 2FA protected admin")
+	}
+	if !canManageAdminAPIKeys(adminapp.Admin{Role: adminapp.RoleFullAccess}, adminapp.Admin{Role: adminapp.RoleSudo, TOTPEnabled: true}) {
+		t.Fatal("full access may manage any non full access admin")
+	}
+}
+
+func TestAdminSelfEditAndGrantLimits(t *testing.T) {
+	sudo := adminapp.Admin{Role: adminapp.RoleSudo}
+	fields := map[string]json.RawMessage{"role": json.RawMessage(`"full_access"`)}
+	if ensureSelfEditAllowed(sudo, fields) == nil {
+		t.Fatal("non full access admins must not change their own role")
+	}
+	if ensureSelfEditAllowed(sudo, map[string]json.RawMessage{"permissions": json.RawMessage(`{}`)}) == nil {
+		t.Fatal("non full access admins must not change their own permissions")
+	}
+	if err := ensureSelfEditAllowed(sudo, map[string]json.RawMessage{"password": json.RawMessage(`"secret1"`)}); err != nil {
+		t.Fatalf("own password change must stay allowed: %v", err)
+	}
+	if err := ensureCanManageAdmin(sudo, adminapp.Admin{Role: adminapp.RoleSudo}); err == nil {
+		t.Fatal("sudo without can_manage_sudo must not manage another sudo")
+	}
+	if ensureCanGrantAdminAccess(sudo, adminapp.RoleSudo, adminapp.AdminPermissions{}, nil) == nil {
+		t.Fatal("sudo without can_manage_sudo must not create a sudo")
+	}
+	var perms adminapp.AdminPermissions
+	perms.AdminManagement.CanManageSudo = true
+	if ensureCanGrantAdminAccess(sudo, adminapp.RoleReseller, perms, nil) == nil {
+		t.Fatal("can_manage_sudo cannot be granted without holding it")
+	}
+	if err := ensureCanGrantAdminAccess(adminapp.Admin{Role: adminapp.RoleFullAccess}, adminapp.RoleSudo, perms, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sudoWithEdit(role adminapp.AdminRole) adminapp.Admin {
+	admin := adminapp.Admin{Role: role}
+	admin.Permissions.AdminManagement.CanEdit = true
+	return admin
+}
+
+func TestAdminAPIKeysNeedAdminEditPermission(t *testing.T) {
+	sudo := adminapp.Admin{Role: adminapp.RoleSudo}
+	if canManageAdminAPIKeys(sudo, adminapp.Admin{Role: adminapp.RoleStandard}) {
+		t.Fatal("sudo without can_edit must not manage admin API keys")
 	}
 }

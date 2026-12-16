@@ -151,6 +151,7 @@ type UserDetail struct {
 	SubUpdatedAt           *string                   `json:"sub_updated_at"`
 	SubLastUserAgent       *string                   `json:"sub_last_user_agent"`
 	OnlineAt               *string                   `json:"online_at"`
+	OnlineCount            int64                     `json:"online_count"`
 	OnHoldExpireDuration   *int64                    `json:"on_hold_expire_duration"`
 	OnHoldTimeout          *string                   `json:"on_hold_timeout"`
 	IPLimit                int64                     `json:"ip_limit"`

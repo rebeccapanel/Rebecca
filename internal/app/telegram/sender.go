@@ -187,6 +187,7 @@ func (s Sender) prepare(ctx context.Context, req DestinationRequest) (Settings, 
 	if err != nil {
 		return Settings{}, nil, err
 	}
+	destinations = s.ensureTopics(ctx, settings, destinations, req)
 	return settings, destinations, nil
 }
 
