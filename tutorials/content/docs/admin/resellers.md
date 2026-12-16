@@ -4,6 +4,8 @@ weight: 14
 description: "A reseller creates sub-admins under their own volume; the owner sees own and admins' usage apart and sets limits."
 ---
 
+{{< edition "premium" >}}
+
 A **reseller** is an admin who creates sub-admins and users under their own volume: everything the reseller's own users and their sub-admins' users consume or are given counts against the reseller's limit. The panel owner sees every reseller on the **Resellers** page, with the volume they use themselves and what their admins use kept apart. The reseller manages their admins on their own **Reseller** page (the **My admins** menu).
 
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/resellers">Open Resellers</a></p>

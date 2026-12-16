@@ -76,7 +76,7 @@ While the listener is unavailable, a node with the **Node to master** direction 
 7. **Data Limit (GB)**: optionally set a usage cap for the whole node and choose its unit: MB, GB, or TB. An empty value means unlimited.
 8. **Tags**: enter the node's tags; type each tag and press Enter.
 9. **Note**: add an internal note.
-10. **Install the node automatically over SSH**: with this premium option on, the panel logs in to the server over SSH, installs the node, and connects to it. The SSH details are used once and never stored.
+10. {{< edition "premium" >}} **Install the node automatically over SSH**: with this premium option on, the panel logs in to the server over SSH, installs the node, and connects to it. The SSH details are used once and never stored.
 11. **Proxy settings**: if the master needs a proxy to reach the node, turn the section's switch on. The proxy is specific to this direction, and the master uses it to connect to the node:
     - **Proxy type**: **HTTP CONNECT** or **SOCKS5**.
     - **Proxy host** and **Proxy port**: enter the proxy hostname or IPv4/IPv6 address and its TCP port separately. The proxy must be reachable from the master and must allow TCP connections to the node's control port.

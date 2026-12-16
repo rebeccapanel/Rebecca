@@ -35,7 +35,7 @@ The **Create Service** dialog has three tabs: **Details**, **Admins**, and **Hos
 
 2. **Default admin usage coefficient** (default `1`, allowed `0.01`–`100`) scales how much of this service's traffic is charged to its admins. The charge for an admin is the user's usage × the node coefficient × the inbound coefficient × this coefficient; the user's own usage and the service usage are not scaled by it. You can override it per admin (Step 7); leaving the per-admin value on **Default** uses this service value.
 
-3. **Wallet price per GB (Credit)** appears when editing an existing service in Rebecca Premium: the wallet price of one gigabyte on this service, empty means free. It is the same value as on the [Wallet](../wallet/) page.
+3. {{< edition "premium" >}} **Wallet price per GB (Credit)** appears when editing an existing service in Rebecca Premium: the wallet price of one gigabyte on this service, empty means free. It is the same value as on the [Wallet](../wallet/) page.
 
 4. **Service inbound** shows **Not created** while creating, because its tag contains the service ID, which does not exist yet. Save the service first, then create the inbound from the edit dialog (Step 5).
 

@@ -4,6 +4,8 @@ weight: 13
 description: "Pay-as-you-go balances for admins: panel-wide activation, price per GB per service, recharges, deductions, and history."
 ---
 
+{{< edition "premium" >}}
+
 The **Wallet** gives admins a pay-as-you-go balance instead of a fixed traffic limit: the panel owner sets a price per gigabyte for each service, the admin's balance is recharged, and the cost of their users' traffic is deducted from that balance. This page holds the owner's panel-wide configuration, the list of admin wallets, and each admin's own **My wallet** card.
 
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/wallet">Open Wallet</a></p>

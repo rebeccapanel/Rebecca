@@ -2,3 +2,7 @@ backToPanel: بازگشت به پنل
 search: جستجو
 language: زبان
 theme: پوسته
+edition_premium: پرمیوم
+edition_free: رایگان
+edition_premium_hint: فقط در Rebecca Premium با لایسنس فعال در دسترس است
+edition_free_hint: فقط در نسخهٔ رایگان (متن‌باز) در دسترس است

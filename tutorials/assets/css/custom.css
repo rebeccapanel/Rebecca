@@ -124,12 +124,6 @@ html[data-rb-admin-page="true"]:not([data-rb-privileged="true"]) main {
 	visibility: hidden;
 }
 
-.content table {
-	display: block;
-	max-width: 100%;
-	overflow-x: auto;
-}
-
 @media (max-width: 48rem) {
 	.hextra-sidebar-container {
 		transition: transform 220ms var(--rb-ease-out);
@@ -164,4 +158,301 @@ html[data-rb-admin-page="true"]:not([data-rb-privileged="true"]) main {
 	border: 1px solid #2a2a2e;
 	border-radius: 1rem;
 	background: #101012;
+}
+
+/* Edition labels: {{< edition "premium" >}} / {{< edition "free" >}} */
+.rb-edition {
+	display: inline-block;
+	margin-inline: 0.15em;
+	padding: 0.05rem 0.55rem;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	font-size: 0.75rem;
+	font-weight: 600;
+	line-height: 1.6;
+	vertical-align: middle;
+	white-space: nowrap;
+}
+.rb-edition-premium {
+	color: rgb(126 34 206);
+	background: rgb(168 85 247 / 0.12);
+	border-color: rgb(168 85 247 / 0.35);
+}
+.rb-edition-free {
+	color: rgb(21 128 61);
+	background: rgb(34 197 94 / 0.12);
+	border-color: rgb(34 197 94 / 0.35);
+}
+html.dark .rb-edition-premium {
+	color: rgb(216 180 254);
+}
+html.dark .rb-edition-free {
+	color: rgb(134 239 172);
+}
+
+/* Touch screens have no hover, so keep the code copy button visible. */
+@media (hover: none) {
+	.hextra-code-copy-btn-container {
+		opacity: 1 !important;
+	}
+}
+
+/* Tables never scroll sideways.
+   Narrow, short tables stay tables and their text wraps.
+   Wide or text-heavy tables (marked rb-cards by the render hook) and every table on a phone
+   become one card per row, with the column header as a label for each value. */
+.rb-table-wrap {
+	max-width: 100%;
+	margin-block: 1.25rem;
+}
+.content .rb-table-wrap table {
+	display: table;
+	width: 100%;
+	margin: 0;
+	table-layout: auto;
+	border-collapse: separate;
+	border-spacing: 0;
+}
+.content .rb-table-wrap th,
+.content .rb-table-wrap td {
+	padding: 0.65rem 0.85rem;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+.content .rb-table-wrap td::before {
+	content: none;
+}
+
+@media (min-width: 40.0625rem) {
+	.content .rb-table-wrap.rb-cards table,
+	.content .rb-table-wrap.rb-cards tbody {
+		display: block;
+		width: 100%;
+	}
+	.content .rb-table-wrap.rb-cards thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+	.content .rb-table-wrap.rb-cards tr {
+		display: block;
+		margin-bottom: 0.85rem;
+		overflow: hidden;
+		border: 1px solid rgb(0 0 0 / 0.12);
+		border-radius: 0.75rem;
+		background: var(--hx-color-white);
+	}
+	html.dark .content .rb-table-wrap.rb-cards tr {
+		border-color: rgb(255 255 255 / 0.14);
+		background: rgb(255 255 255 / 0.03);
+	}
+	.content .rb-table-wrap.rb-cards td {
+		display: grid;
+		grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr);
+		gap: 0.25rem 1rem;
+		padding: 0.6rem 0.95rem;
+		border: 0;
+		border-top: 1px solid rgb(0 0 0 / 0.08);
+		text-align: start !important;
+	}
+	html.dark .content .rb-table-wrap.rb-cards td {
+		border-top-color: rgb(255 255 255 / 0.1);
+	}
+	.content .rb-table-wrap.rb-cards td::before {
+		content: attr(data-label);
+		font-size: 0.8rem;
+		font-weight: 500;
+		line-height: 1.8;
+		color: rgb(100 100 110);
+	}
+	html.dark .content .rb-table-wrap.rb-cards td::before {
+		color: rgb(160 160 170);
+	}
+	.content .rb-table-wrap.rb-cards td:first-child {
+		display: block;
+		border-top: 0;
+		font-weight: 600;
+		background: rgb(0 0 0 / 0.035);
+	}
+	html.dark .content .rb-table-wrap.rb-cards td:first-child {
+		background: rgb(255 255 255 / 0.05);
+	}
+	.content .rb-table-wrap.rb-cards td:first-child::before {
+		display: block;
+		margin-bottom: 0.1rem;
+	}
+	.content .rb-table-wrap.rb-cards td:empty {
+		display: none;
+	}
+}
+
+@media (max-width: 40rem) {
+	.content .rb-table-wrap table,
+	.content .rb-table-wrap tbody {
+		display: block;
+		width: 100%;
+	}
+	.content .rb-table-wrap thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+	.content .rb-table-wrap tr {
+		display: block;
+		margin-bottom: 0.85rem;
+		overflow: hidden;
+		border: 1px solid rgb(0 0 0 / 0.12);
+		border-radius: 0.75rem;
+		background: var(--hx-color-white);
+	}
+	html.dark .content .rb-table-wrap tr {
+		border-color: rgb(255 255 255 / 0.14);
+		background: rgb(255 255 255 / 0.03);
+	}
+	.content .rb-table-wrap td {
+		display: block;
+		padding: 0.6rem 0.9rem;
+		border: 0;
+		border-top: 1px solid rgb(0 0 0 / 0.08);
+		text-align: start !important;
+	}
+	html.dark .content .rb-table-wrap td {
+		border-top-color: rgb(255 255 255 / 0.1);
+	}
+	.content .rb-table-wrap td::before {
+		content: attr(data-label);
+		display: block;
+		margin-bottom: 0.15rem;
+		font-size: 0.75rem;
+		font-weight: 500;
+		line-height: 1.5;
+		color: rgb(100 100 110);
+	}
+	html.dark .content .rb-table-wrap td::before {
+		color: rgb(160 160 170);
+	}
+	.content .rb-table-wrap td:first-child {
+		border-top: 0;
+		font-weight: 600;
+		background: rgb(0 0 0 / 0.035);
+	}
+	html.dark .content .rb-table-wrap td:first-child {
+		background: rgb(255 255 255 / 0.05);
+	}
+	.content .rb-table-wrap td:empty {
+		display: none;
+	}
+}
+
+/* Flow of steps: {{< rb-flow >}} */
+.content ol.rb-flow {
+	list-style: none;
+	margin: 1.75rem 0;
+	padding: 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+	gap: 0.75rem;
+	counter-reset: none;
+}
+@media (min-width: 64rem) {
+	.content ol.rb-flow {
+		grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr));
+	}
+}
+.content ol.rb-flow > li {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	margin: 0;
+	padding: 0.95rem 1rem 1rem;
+	border: 1px solid rgb(0 0 0 / 0.12);
+	border-radius: 0.75rem;
+	background: rgb(0 0 0 / 0.025);
+	font-size: 0.875rem;
+	line-height: 1.7;
+}
+html.dark .content ol.rb-flow > li {
+	border-color: rgb(255 255 255 / 0.14);
+	background: rgb(255 255 255 / 0.04);
+}
+.content ol.rb-flow > li::marker {
+	content: none;
+}
+.content ol.rb-flow .rb-flow-n {
+	display: inline-grid;
+	place-items: center;
+	width: 1.5rem;
+	height: 1.5rem;
+	border-radius: 999px;
+	background: hsl(var(--primary-hue) var(--primary-saturation) 45%);
+	color: #fff;
+	font-size: 0.75rem;
+	font-weight: 700;
+}
+.content ol.rb-flow strong {
+	font-size: 1rem;
+}
+.content ol.rb-flow li > span:last-child {
+	color: rgb(100 100 110);
+}
+html.dark .content ol.rb-flow li > span:last-child {
+	color: rgb(170 170 180);
+}
+
+/* Page lead and reading comfort */
+.rb-lead {
+	margin: 0 0 1.75rem;
+	font-size: 1.125rem;
+	line-height: 1.75;
+	color: rgb(100 100 110);
+}
+html.dark .rb-lead {
+	color: rgb(165 165 175);
+}
+.content > p,
+.content li {
+	line-height: 1.85;
+}
+.content h2 {
+	margin-top: 2.6rem;
+}
+.content h3 {
+	margin-top: 1.9rem;
+}
+.content > p > strong:first-child {
+	color: inherit;
+}
+
+/* Code blocks: always left-to-right and left-aligned, even on right-to-left pages,
+   and long commands wrap instead of scrolling sideways. */
+.content .hextra-code-block,
+.content .highlight,
+.content pre {
+	direction: ltr;
+	text-align: left;
+}
+.content pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: normal;
+	overflow-x: hidden;
+	padding-inline-end: 3.25rem;
+}
+.content pre code {
+	display: block;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	text-align: left;
+	unicode-bidi: plaintext;
+}
+.content .hextra-code-copy-btn-container {
+	right: 0;
+	left: auto;
 }

@@ -8,6 +8,7 @@ Reference pages explain the labels, states, and dialogs you meet while managing 
 
 ## Reference pages
 
+- [Glossary](glossary/) — short definitions of inbound, host, service, node, subscription, placeholder, reseller and more.
 - [Dialog guide](dialogs/) — catalog of the main dialogs (user, admin, node, host, inbound, service, Xray, and more): purpose, main fields, and links to the full guides.
 - [Status guide](statuses/) — every user, admin, and node status with its color and transitions, plus the service **Broken** badge and host Active/Inactive states.
 - [Sample and test users](sample-users/) — how to read the sample rows, and how to create test users safely (including on-hold and placeholder examples) and clean them up.

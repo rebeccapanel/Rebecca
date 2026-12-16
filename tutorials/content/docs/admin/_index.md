@@ -35,6 +35,7 @@ Administration contains system-wide tasks that can change infrastructure, permis
 - [MyHosts](myhosts/) — rename, reorder, or hide servers for your own users only.
 - [AI access (MCP)](mcp/) — connect AI assistants with tokens, permissions, rules, and memory.
 - [phpMyAdmin](phpmyadmin/) — manage the MySQL or MariaDB panel database from inside the panel (full access to open).
+- [API recipes](api-recipes/) — copy-and-run curl examples for everyday jobs.
 - [API Docs](api-docs/) — offline Swagger UI from /openapi.json, enabled in Settings.
 - [My Account](my-account/) — your own usage and limits, password, 2FA, login sessions, and personal API keys.
 - [Usage](usage/) — usage by service, admin, and node, history recording and retention, resets, and the limit lifecycle.
