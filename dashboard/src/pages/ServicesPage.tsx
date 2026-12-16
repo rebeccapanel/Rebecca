@@ -334,7 +334,16 @@ const ServiceDialog: FC<ServiceDialogProps> = ({
 			toast.warning(t("services.validation.usageCoefficientInvalid"));
 			return;
 		}
-		const assignments: ServiceHostAssignment[] = selectedHosts.map(
+		const visibleHostIds = new Set(
+			initialService?.hosts.map((host) => host.id) ?? [],
+		);
+		const hiddenHostIds = (initialService?.host_ids ?? []).filter(
+			(hostId) => !visibleHostIds.has(hostId),
+		);
+		const assignments: ServiceHostAssignment[] = [
+			...selectedHosts,
+			...hiddenHostIds,
+		].map(
 			(hostId, index) => ({
 				host_id: hostId,
 				sort: index,

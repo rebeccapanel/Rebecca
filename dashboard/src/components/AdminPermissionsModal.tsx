@@ -4,7 +4,10 @@ import { toast } from "components/ui/sonner";
 
 
 import { AppDialog } from "components/dialogs/AppDialog";
-import { DEFAULT_ADMIN_PERMISSIONS } from "constants/adminPermissions";
+import {
+	DEFAULT_ADMIN_PERMISSIONS,
+	getDefaultPermissionsForRole,
+} from "constants/adminPermissions";
 import { useAdminsStore } from "contexts/AdminsContext";
 import { useEffect, useState } from "react";
 import useGetUser from "hooks/useGetUser";
@@ -129,7 +132,11 @@ export const AdminPermissionsModal = ({
 						value={permissionsDraft}
 						onChange={setPermissionsDraft}
 						showReset={!isFullAccess}
-						onReset={() => setPermissionsDraft(DEFAULT_ADMIN_PERMISSIONS)}
+						onReset={() =>
+							setPermissionsDraft(
+								getDefaultPermissionsForRole(admin?.role ?? AdminRole.Standard),
+							)
+						}
 						maxDataLimitValue={maxDataLimitValue}
 						onMaxDataLimitChange={(value) => {
 							setMaxDataLimitValue(value);
