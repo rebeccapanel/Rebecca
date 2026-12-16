@@ -9,7 +9,7 @@ The **Wallet** gives admins a pay-as-you-go balance: the panel owner sets a pric
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/wallet">Open Wallet</a></p>
 
 {{< callout type="info" >}}
-The wallet is a **premium** feature and works only while a valid license key is active. Enter the key in [Settings](../../settings/), on the Panel tab under License. Without an active license this section stays locked.
+The wallet is available only in Rebecca Premium and does not exist in the free (open-source) build — there the feature is disabled and marked 'Coming soon'. Even in Premium, the wallet works only while a valid license key is active; enter the key in Settings, on the Panel tab under License. Without an active license this section stays locked.
 {{< /callout >}}
 
 ## Step 1: Turn the wallet on for the whole panel

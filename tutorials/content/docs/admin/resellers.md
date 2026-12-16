@@ -9,7 +9,7 @@ A **reseller** is an admin who creates admins and users under their own volume. 
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/resellers">Open Resellers</a></p>
 
 {{< callout type="info" >}}
-Resellers are a **premium** feature and work only while a valid license key is active. Enter the key in [Settings](../../settings/), on the Panel tab under License. To create a reseller, give an admin the **Reseller** role and a volume, then they can create their own admins; see [Admins](../admins/) for creating admins and roles.
+Resellers are available only in Rebecca Premium and do not exist in the free (open-source) build — there the role is disabled and marked 'Coming soon'. Even in Premium, resellers work only while a valid license key is active; enter the key in Settings, on the Panel tab under License. To create a reseller, give an admin the **Reseller** role and a volume, then they can create their own admins; see [Admins](../admins/) for creating admins and roles.
 {{< /callout >}}
 
 ## Step 1: The reseller list (panel owner)
