@@ -18,7 +18,7 @@ The **Diagnostics** page lists the current problems of the panel and its nodes w
 3. The problems table has five columns: **Level**, **Source**, **Resource**, **Detail**, and **Section**.
 4. **Open section** next to a problem goes directly to the page that controls it.
 
-The page refetches automatically; click **Refresh** to load the current state immediately. The system diagnostics section and its refresh are available only to **Sudo** and **Full access** admins.
+The page refetches automatically; click **Refresh** to load the current state immediately. In practice the system diagnostics section only loads for **Full access** admins; a Sudo admin sees the page but the data does not load. The full check catalogue is in [Diagnostics: checks and results](../diagnostics/).
 
 ## Severity levels
 

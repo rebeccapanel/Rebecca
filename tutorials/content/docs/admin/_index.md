@@ -24,6 +24,10 @@ Administration contains system-wide tasks that can change infrastructure, permis
 - [Errors and diagnostics](errors-and-diagnostics/) — read problems by severity and open the section that fixes each one.
 - [Xray core settings and logs](xray-core/) — edit the core configuration, routing, and logs with care.
 - [Usage, live connections, and recent actions](monitoring/) — track traffic, see connected platforms, and roll back recent changes.
+- [Logs](logs/) — live Xray log stream per node with level, inbound, and text filters.
+- [Diagnostics: checks and results](diagnostics/) — the full catalogue of system health checks and what each result means.
+- [Live connections](live-connections/) — online users, IPs, and protocols in a five-minute window.
+- [Recent actions](recent-actions/) — admin change history and rollback.
 - [Subscription placeholders](subscription-placeholders/) — show clear messages for expired, limited, or disabled subscriptions.
 - [Wallet](wallet/) — pay-as-you-go admin balances, per-service prices, recharges, and history (premium).
 - [Resellers](resellers/) — resellers create admins under their own volume; own and admins' usage kept apart (premium).

@@ -28,9 +28,9 @@ This page lists active users across all protocols (Xray, OpenVPN, WireGuard, L2T
 
 {{< panel-shot "monitoring-live-connections" "Step 2: Live connections" >}}
 
-1. The band at the top summarizes the state: **Online users**, connection and online-session counts, **Unique IPs**, **Active nodes**, and the most frequent connection destinations (**Protocols**).
+1. The band at the top summarizes the state: **Online users**, connection and online-session counts, **Unique IPs**, **Active nodes**, and the protocols in use (**Protocols**).
 2. Narrow the list with search by user, IP, node, or protocol, and the **All protocols** and **All nodes** filters.
-3. The table shows each user's IP and node, their protocols and connection destinations, and when they were **Last seen**.
+3. The table shows each user's IP and node, their protocols, and when they were **Last seen**.
 4. Click **Details** to see that user's connection details.
 
 ## Step 3: Recent actions
@@ -61,4 +61,4 @@ Each action has one of these statuses:
 Review the change preview and the changed paths in **Details** before you roll back. A conflict stops the rollback instead of overwriting the newer change.
 {{< /callout >}}
 
-Recording of recent actions, like usage recording, is controlled by the recording toggles in [Settings](../../settings/).
+Recording of recent actions is always on and has no off switch. Full guides to all four **Monitoring & Logs** pages: [Logs](../logs/), [Diagnostics](../diagnostics/), [Live connections](../live-connections/), and [Recent actions](../recent-actions/).
