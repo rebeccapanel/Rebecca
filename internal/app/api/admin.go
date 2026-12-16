@@ -939,7 +939,7 @@ func (s *Server) handleBulkStandardPermissions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	principal, _ := r.Context().Value(adminContextKey).(adminPrincipal)
-	if !canEditAdmins(principal.Context.Admin) {
+	if !canEditAdmins(principal.Context.Admin) || !principal.Context.Admin.Role.IsGlobal() {
 		writeError(w, http.StatusForbidden, "You're not allowed")
 		return
 	}

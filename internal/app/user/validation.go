@@ -2,11 +2,18 @@ package user
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
+)
+
+const (
+	maxBulkDays      = 36500
+	maxBulkFactor    = 1000
+	maxBulkGigabytes = 1000000
 )
 
 const UsernameValidationMessage = "Username only can be 3 to 32 characters and contain a-z, 0-9, underscores, hyphens, dots, or @."
@@ -162,8 +169,8 @@ func ValidateBulkUsersAction(payload *BulkUsersActionRequest) error {
 		AdvancedUserActionCleanupStatus: {},
 	}
 	if _, ok := needsDays[payload.Action]; ok {
-		if payload.Days == nil || *payload.Days <= 0 {
-			return ValidationError{Detail: "days must be a positive integer"}
+		if payload.Days == nil || *payload.Days <= 0 || *payload.Days > maxBulkDays {
+			return ValidationError{Detail: "days must be a positive integer up to 36500"}
 		}
 	}
 	needsFactor := map[AdvancedUserAction]struct{}{
@@ -173,13 +180,13 @@ func ValidateBulkUsersAction(payload *BulkUsersActionRequest) error {
 		AdvancedUserActionDivideTraffic:   {},
 	}
 	if _, ok := needsFactor[payload.Action]; ok {
-		if payload.Factor == nil || *payload.Factor <= 0 {
-			return ValidationError{Detail: "factor must be a positive number"}
+		if payload.Factor == nil || math.IsNaN(*payload.Factor) || *payload.Factor <= 0 || *payload.Factor > maxBulkFactor {
+			return ValidationError{Detail: "factor must be a positive number up to 1000"}
 		}
 	}
 	if payload.Action == AdvancedUserActionIncreaseTraffic || payload.Action == AdvancedUserActionDecreaseTraffic {
-		if payload.Gigabytes == nil || *payload.Gigabytes <= 0 {
-			return ValidationError{Detail: "gigabytes must be a positive number"}
+		if payload.Gigabytes == nil || math.IsNaN(*payload.Gigabytes) || *payload.Gigabytes <= 0 || *payload.Gigabytes > maxBulkGigabytes {
+			return ValidationError{Detail: "gigabytes must be a positive number up to 1000000"}
 		}
 	}
 	if payload.Action == AdvancedUserActionCleanupStatus {
@@ -266,8 +273,8 @@ func ValidateBulkUsersAction(payload *BulkUsersActionRequest) error {
 		{name: "status_age_days", value: payload.StatusAgeDays},
 		{name: "created_before_days", value: payload.CreatedBeforeDays},
 	} {
-		if item.value != nil && *item.value <= 0 {
-			return ValidationError{Detail: item.name + " must be a positive integer"}
+		if item.value != nil && (*item.value <= 0 || *item.value > maxBulkDays) {
+			return ValidationError{Detail: item.name + " must be a positive integer up to 36500"}
 		}
 	}
 	if payload.StatusAgeDays != nil && len(payload.Scope) == 0 {
