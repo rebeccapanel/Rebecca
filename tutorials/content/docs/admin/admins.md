@@ -104,8 +104,8 @@ The scope of this group for standard and reseller admins is their own users; sud
 | ⚠️ Allow unlimited expire — `allow_unlimited_expire` | Creating a user with no expiry date | On; on |
 | Access next plan — `allow_next_plan` | Setting a user's next plan after their data or time runs out | On; on |
 | ⚠️ Use advanced actions — `advanced_actions` | Bulk operations on users, including cleanup and bulk deletion | On; on |
-| Set user flow — `set_flow` | Changing a user's connection flow | Off; on |
-| Custom key — `allow_custom_key` | Setting a custom key/identifier for a user instead of the generated value | Off; on |
+| Set user flow — `set_flow` | Changing a user's connection flow; sudo and full-access admins can always do this, so turning it off has no effect for them | Off; on |
+| Custom key — `allow_custom_key` | Setting a custom key/identifier for a user instead of the generated value; sudo and full-access admins can always do this, so turning it off has no effect for them | Off; on |
 | Manage user speed limits — `manage_speed_limit` | Setting each user's speed limit, within the numeric cap below | On; on |
 | Manage user IP limits — `manage_ip_limit` | Setting each user's simultaneous IP limit, within the numeric cap below | On; on |
 
@@ -132,17 +132,17 @@ This group determines what an admin can do with other administrator accounts. St
 
 ### Section access
 
-This group determines which panel sections the admin sees. Most of these keys only control the panel UI display and do not by themselves block API calls; the two exceptions are noted in the table. So to truly close off a capability, also turn off its corresponding operational permission.
+This group determines which panel sections the admin sees. Most of these keys only control the panel UI display and do not by themselves block API calls; the exceptions (Hosts and Xray) are noted in the table. So to truly close off a capability, also turn off its corresponding operational permission.
 
 | Permission | What it allows | Default (Standard/Reseller; Sudo) |
 | --- | --- | --- |
 | Usage — `sections.usage` | Seeing the usage analytics section | Off; on |
 | Admins — `sections.admins` | The Admins page opening for this admin | Off; on |
-| Services — `sections.services` | Seeing the Services section | Off; on |
+| Services — `sections.services` | Seeing the Services section; creating, editing, and deleting services additionally requires the Sudo or Full access role, so a standard admin with this key can view their assigned services but cannot save changes | Off; on |
 | ⚠️ Hosts — `sections.hosts` | Seeing and editing the panel's global hosts; this key is also enforced in the backend and its scope is global, not only the admin's own services | Panel UI off, API on; on |
 | Nodes — `sections.nodes` | Seeing the Nodes section | Off; on |
 | Integrations — `sections.integrations` | Seeing the Integrations section | Off; on |
-| Xray — `sections.xray` | Seeing the Xray section; in Xray insights, a non-global admin sees only their own users' IPs | Off; on |
+| Xray — `sections.xray` | Seeing the Xray section; this key is also enforced in the backend for Xray insights, where a non-global admin sees only their own users' IPs | Off; on |
 
 ### Self permissions
 
@@ -185,7 +185,7 @@ From each row's actions menu in the admin table you can:
 | --- | --- |
 | **Edit** | Open the edit dialog with the Details, Permissions, and History tabs |
 | **History** | See that admin's change history |
-| **Edit permissions** | Edit all permission groups, including the broader groups not shown in the create dialog for a standard admin |
+| **Edit permissions** | Edit all permission groups, including the broader groups not shown in the create dialog for a standard admin. Careful with **Reset to defaults** in this dialog: it loads the standard-admin template for every role, so for a sudo admin it also switches off the admin-management, section, and sudo-access groups — review every group before saving |
 | **Reset usage** | Zero the admin's recorded usage |
 | **Sessions and 2FA** | Manage their login sessions and two-factor authentication (step 7) |
 | **API keys** | Create and revoke their API keys (step 6) |

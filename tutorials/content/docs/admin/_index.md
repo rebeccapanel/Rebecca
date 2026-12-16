@@ -1,7 +1,7 @@
 ---
 title: "Administration"
 weight: 5
-description: "Manage nodes, HAProxy, admins, roles, services, groups, Telegram, SSL, hosts, external apps, placeholders, wallet, resellers, MyHosts, MCP, phpMyAdmin, API docs, Xray, monitoring, service automation, and scheduled backups."
+description: "Manage nodes, HAProxy, admins, roles, services, groups, Telegram, SSL, hosts, external apps, placeholders, wallet, resellers, MyHosts, MCP, phpMyAdmin, API docs, Xray, monitoring, My Account, usage, service automation, and scheduled backups."
 adminOnly: true
 ---
 
@@ -36,6 +36,8 @@ Administration contains system-wide tasks that can change infrastructure, permis
 - [AI access (MCP)](mcp/) — connect AI assistants with tokens, permissions, rules, and memory.
 - [phpMyAdmin](phpmyadmin/) — manage the MySQL or MariaDB panel database from inside the panel (full access to open).
 - [API Docs](api-docs/) — offline Swagger UI from /openapi.json, enabled in Settings.
+- [My Account](my-account/) — your own usage and limits, password, 2FA, login sessions, and personal API keys.
+- [Usage](usage/) — usage by service, admin, and node, history recording and retention, resets, and the limit lifecycle.
 
 {{< callout type="warning" >}}
 Confirm the target and keep a current backup before changing nodes, roles, or shared integration settings.
