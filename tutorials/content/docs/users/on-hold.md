@@ -35,3 +35,17 @@ In the create-user dialog, press the **On Hold** button next to the expiry field
 {{< callout type="warning" >}}
 Do not mistake **Expires in (days)** for a deadline to make the first connection: a user who connects months later still gets the full duration from that day. If you sent the link to the wrong person, disable or delete the user, or revoke the subscription link.
 {{< /callout >}}
+
+## Mechanics in detail
+
+| Aspect | Behavior |
+| --- | --- |
+| Creating | **On Hold** beside **Expiry Date** in the create/edit dialog, initial status **On hold** in Bulk Create, or an On hold new-user default. **Expires in (days)** (presets 7/30/60/90/180/365) is validity **after first connection**, not a deadline to connect, and must be greater than zero. Creating On Hold users needs the Create on hold permission. |
+| While waiting | Status **On Hold**, no expiry date yet (the table shows the infinity state), data limit and service already apply. Subscription links, configs, and QR can be handed over immediately; the customer imports them and connects when ready. |
+| Activation | The lifecycle check (about every 30 seconds) activates the account once a connection is seen after creation (or after the last edit), sets expiry to activation time + the On Hold days, and clears the On Hold duration. An API-set On Hold timeout can also activate the account when it passes, even without a connection; the panel dialog has no field for that timeout. |
+| Editing while On Hold | Changing days, limit, service, group/tags, or note keeps the account On Hold. Toggling **On Hold** off returns it to Active with no expiry until you set one. Disabling it (status switch or row action) ends the On Hold state; enabling later does not restore the pending validity. |
+| Bulk Edit | Expiry add/subtract and multiply/divide adjust the On Hold **duration** for selected On Hold users instead of a date, floored at zero. Bulk **Enable users** activates On Hold users immediately without starting from a connection, so exclude them when that is not intended. |
+| After activation | The account is a normal Active user: Limited at the data limit, Expired at the computed date, renewable by every method in [Renew a user](renew-user/). |
+| Auto-delete | A bulk-created On Hold user with **Auto-delete after** set is deleted that many days after it later becomes Expired or Limited; waiting On Hold does not start that clock. |
+
+Hand over the subscription link, not a single config, for On Hold accounts: the link keeps working through activation and later host changes, while a copied config is a snapshot of today's hosts.

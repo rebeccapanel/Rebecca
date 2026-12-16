@@ -9,6 +9,7 @@ cascade:
 
 The Rebecca panel is for creating, managing, and troubleshooting users, admins, services, and nodes. This guide is organized by the tasks you do in the panel; start with the section that matches your task.
 
+- [Dashboard](dashboard/) — system overview, resource and bandwidth cards, users/admins overviews, history charts, critical failures, update, backup, and restart.
 - [Users](users/) — create, search, renew, and troubleshoot accounts, on-hold users, single configs, and bulk actions.
 - [Account](account/) — your own usage and limits, password, two-factor authentication, API keys, and notifications.
 - [Settings](settings/) — shared panel behavior, Telegram, subscriptions, and node settings. SSL certificates have their own page under Administration.
