@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -297,7 +298,24 @@ func (s *Server) handleServiceDetail(w http.ResponseWriter, r *http.Request, ser
 		writeServiceError(w, err)
 		return
 	}
-	s.writeServiceDetail(w, r, serviceID, http.StatusOK)
+	detail, err := s.serviceDetail(r.Context(), serviceID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	if !principal.Context.Admin.Role.IsGlobal() {
+		own := detail.Admins[:0:0]
+		ownIDs := []int64{}
+		for _, item := range detail.Admins {
+			if item.ID == principal.Context.Admin.ID {
+				own = append(own, item)
+				ownIDs = append(ownIDs, item.ID)
+			}
+		}
+		detail.Admins = own
+		detail.AdminIDs = ownIDs
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request, serviceID int64) {
@@ -462,6 +480,9 @@ func (s *Server) handleServiceDelete(w http.ResponseWriter, r *http.Request, ser
 	if err != nil {
 		writeServiceError(w, err)
 		return
+	}
+	if _, derr := s.configRepo.DeleteServiceAutoInbound(r.Context(), serviceID); derr != nil && !errors.Is(derr, xrayconfig.ErrAutoInboundNotFound) {
+		log.Printf("service %d deleted but its auto inbound was kept: %v", serviceID, derr)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -628,11 +649,8 @@ func (s *Server) handleServiceAdminLimitUpdate(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleServiceUsageTimeseries(w http.ResponseWriter, r *http.Request, serviceID int64) {
-	if err := requireServiceSudo(r); err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	if err := s.ensureServiceVisible(r.Context(), serviceID, adminapp.Admin{Role: adminapp.RoleFullAccess}); err != nil {
+	ownerAdminID, err := s.serviceUsageAccess(r, serviceID)
+	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
@@ -642,12 +660,23 @@ func (s *Server) handleServiceUsageTimeseries(w http.ResponseWriter, r *http.Req
 		return
 	}
 	granularity := normalizeServiceGranularity(r.URL.Query().Get("granularity"))
-	rows, err := s.usageService.ServiceUsageTimeseries(r.Context(), usage.UsageRequest{
-		ServiceID:   serviceID,
-		Start:       start,
-		End:         end,
-		Granularity: granularity,
-	})
+	var rows []usage.TimeseriesRow
+	if ownerAdminID > 0 {
+		rows, err = s.usageService.ServiceAdminUsageTimeseries(r.Context(), usage.UsageRequest{
+			ServiceID:   serviceID,
+			AdminID:     ownerAdminID,
+			Start:       start,
+			End:         end,
+			Granularity: granularity,
+		})
+	} else {
+		rows, err = s.usageService.ServiceUsageTimeseries(r.Context(), usage.UsageRequest{
+			ServiceID:   serviceID,
+			Start:       start,
+			End:         end,
+			Granularity: granularity,
+		})
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -700,11 +729,8 @@ func (s *Server) handleServiceUsersList(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) handleServiceUsageAdmins(w http.ResponseWriter, r *http.Request, serviceID int64) {
-	if err := requireServiceSudo(r); err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	if err := s.ensureServiceVisible(r.Context(), serviceID, adminapp.Admin{Role: adminapp.RoleFullAccess}); err != nil {
+	ownerAdminID, err := s.serviceUsageAccess(r, serviceID)
+	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
@@ -722,6 +748,15 @@ func (s *Server) handleServiceUsageAdmins(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	if ownerAdminID > 0 {
+		filtered := rows[:0:0]
+		for _, row := range rows {
+			if row.AdminID != nil && *row.AdminID == ownerAdminID {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"service_id": serviceID,
 		"start":      start,
@@ -731,15 +766,15 @@ func (s *Server) handleServiceUsageAdmins(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleServiceAdminUsageTimeseries(w http.ResponseWriter, r *http.Request, serviceID int64) {
-	if err := requireServiceSudo(r); err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	if err := s.ensureServiceVisible(r.Context(), serviceID, adminapp.Admin{Role: adminapp.RoleFullAccess}); err != nil {
+	ownerAdminID, err := s.serviceUsageAccess(r, serviceID)
+	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
 	adminIDRaw := strings.TrimSpace(r.URL.Query().Get("admin_id"))
+	if ownerAdminID > 0 {
+		adminIDRaw = strconv.FormatInt(ownerAdminID, 10)
+	}
 	if adminIDRaw == "" {
 		writeError(w, http.StatusBadRequest, "admin_id is required. Use 'null' for unassigned admins.")
 		return
@@ -796,12 +831,36 @@ func (s *Server) handleServiceAdminUsageTimeseries(w http.ResponseWriter, r *htt
 	})
 }
 
+func (s *Server) serviceUsageAccess(r *http.Request, serviceID int64) (int64, error) {
+	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
+	if !ok {
+		return 0, statusError{status: http.StatusUnauthorized, detail: "missing admin context"}
+	}
+	admin := principal.Context.Admin
+	if admin.Role.IsGlobal() {
+		if err := requireServiceSudo(r); err != nil {
+			return 0, err
+		}
+		return 0, s.ensureServiceVisible(r.Context(), serviceID, adminapp.Admin{Role: adminapp.RoleFullAccess})
+	}
+	if !admin.Permissions.Sections.Usage {
+		return 0, statusError{status: http.StatusForbidden, detail: "You're not allowed"}
+	}
+	if err := s.ensureServiceVisible(r.Context(), serviceID, admin); err != nil {
+		return 0, err
+	}
+	return admin.ID, nil
+}
+
 func requireServiceSudo(r *http.Request) error {
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
 		return statusError{status: http.StatusUnauthorized, detail: "missing admin context"}
 	}
 	if err := principal.Context.RequireSudo(); err != nil {
+		return statusError{status: http.StatusForbidden, detail: "You're not allowed"}
+	}
+	if principal.Context.Admin.Role == adminapp.RoleSudo && !principal.Context.Admin.Permissions.Sections.Services {
 		return statusError{status: http.StatusForbidden, detail: "You're not allowed"}
 	}
 	return nil

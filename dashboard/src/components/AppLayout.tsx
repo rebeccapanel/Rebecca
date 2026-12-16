@@ -2306,7 +2306,7 @@ function AppLayoutContent() {
 																			e.preventDefault();
 																			e.stopPropagation();
 																			i18n.changeLanguage(code);
-																			setActiveProfileSubmenu(null);
+																			closeUserMenu();
 																		}}
 																		className={cn(
 																			"flex h-9 w-full items-center justify-between gap-3 rounded-[10px] px-2.5 text-xs transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-none active:scale-[0.98] focus-visible:bg-panel-elevated min-[769px]:hover:bg-panel-elevated",

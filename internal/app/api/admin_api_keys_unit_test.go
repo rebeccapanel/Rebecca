@@ -31,7 +31,7 @@ func TestCanManageAdminAPIKeys(t *testing.T) {
 			if actorRole == adminapp.RoleSudo && targetRole == adminapp.RoleSudo {
 				want = false
 			}
-			if got := canManageAdminAPIKeys(adminapp.Admin{Role: actorRole}, adminapp.Admin{Role: targetRole}); got != want {
+			if got := canManageAdminAPIKeys(sudoWithEdit(actorRole), adminapp.Admin{Role: targetRole}); got != want {
 				t.Fatalf("actor=%s target=%s got=%v want=%v", actorRole, targetRole, got, want)
 			}
 		}
@@ -112,7 +112,8 @@ func TestManagedAdminAPIKeyRouteWithModernSQLite(t *testing.T) {
 	insertAdmin(2, "seller", adminapp.RoleReseller)
 	insertAdmin(3, "owner", adminapp.RoleFullAccess)
 
-	actor := adminapp.Admin{ID: 1, Username: "operator", Role: adminapp.RoleSudo}
+	actor := sudoWithEdit(adminapp.RoleSudo)
+	actor.ID, actor.Username = 1, "operator"
 	server := &Server{db: db, dialect: "sqlite", adminRepo: adminapp.NewRepository(db, "sqlite")}
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -164,7 +165,7 @@ func TestManagedAdminAPIKeyRouteWithModernSQLite(t *testing.T) {
 }
 
 func TestCanManageAdminAPIKeysGatedBySudoAndTwoFactorPermissions(t *testing.T) {
-	sudo := adminapp.Admin{Role: adminapp.RoleSudo}
+	sudo := sudoWithEdit(adminapp.RoleSudo)
 	if canManageAdminAPIKeys(sudo, adminapp.Admin{Role: adminapp.RoleSudo}) {
 		t.Fatal("sudo must not manage keys of another sudo by default")
 	}
@@ -210,5 +211,18 @@ func TestAdminSelfEditAndGrantLimits(t *testing.T) {
 	}
 	if err := ensureCanGrantAdminAccess(adminapp.Admin{Role: adminapp.RoleFullAccess}, adminapp.RoleSudo, perms, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func sudoWithEdit(role adminapp.AdminRole) adminapp.Admin {
+	admin := adminapp.Admin{Role: role}
+	admin.Permissions.AdminManagement.CanEdit = true
+	return admin
+}
+
+func TestAdminAPIKeysNeedAdminEditPermission(t *testing.T) {
+	sudo := adminapp.Admin{Role: adminapp.RoleSudo}
+	if canManageAdminAPIKeys(sudo, adminapp.Admin{Role: adminapp.RoleStandard}) {
+		t.Fatal("sudo without can_edit must not manage admin API keys")
 	}
 }
