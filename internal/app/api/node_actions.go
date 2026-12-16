@@ -29,6 +29,7 @@ func (s *Server) handleNodeRoot(w http.ResponseWriter, r *http.Request) {
 		nodeapp.NodeCreate
 		Transport *nodecontroller.TransportUpdate `json:"transport"`
 	}
+	s.fillCreateDefaults(w, r, "node")
 	if err := decodeOptionalJSON(r, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -1,4 +1,5 @@
 import { NodeConnectivitySettings } from "components/NodeConnectivitySettings";
+import { DefaultsSettings } from "components/DefaultsSettings";
 import { Field } from "components/ui/field";
 import { Badge } from "components/ui/badge";
 import { Switch } from "components/ui/switch";
@@ -806,6 +807,9 @@ export const IntegrationSettingsPage = () => {
 		(userData?.role === "sudo" && Boolean(userData.permissions?.sudo.settings));
 	const nodeTab = integrationTabKeys.indexOf("nodes");
 	const isNodeTab = activeIntegrationTab === nodeTab;
+	const defaultsTab = integrationTabKeys.indexOf("defaults");
+	const isDefaultsTab = activeIntegrationTab === defaultsTab;
+	const canManageDefaults = canManageNodeUsage;
 
 	const { data, isLoading, isFetching: isTelegramFetching, refetch } = useQuery({ queryKey: ["telegram-settings"], queryFn: getTelegramSettings, refetchOnWindowFocus: false,
 			enabled: canManageIntegrations && activeIntegrationTab === 1, });
@@ -1355,11 +1359,20 @@ export const IntegrationSettingsPage = () => {
 							onClick: () => handleIntegrationTabChange(nodeTab),
 							label: t("settings.nodes.tabTitle"),
 						}] : []),
+						...(canManageDefaults ? [{
+							value: "defaults",
+							isActive: isDefaultsTab,
+							onClick: () => handleIntegrationTabChange(defaultsTab),
+							label: t("defaults.tabTitle", "Defaults"),
+						}] : []),
 					]} className="overflow-x-auto overflow-y-hidden max-w-full flex-1 master-settings-tabs" />
-				<Button onClick={handleSaveAll} disabled={!hasUnsavedChanges || saveAllMutation.isPending} loading={saveAllMutation.isPending} className="shrink-0 self-end md:self-center">{<SaveIcon />}
-					{t("settings.save")}
-				</Button>
+				{!isDefaultsTab && (
+					<Button onClick={handleSaveAll} disabled={!hasUnsavedChanges || saveAllMutation.isPending} loading={saveAllMutation.isPending} className="shrink-0 self-end md:self-center">{<SaveIcon />}
+						{t("settings.save")}
+					</Button>
+				)}
 			</div>
+			{isDefaultsTab && canManageDefaults && <DefaultsSettings />}
 			{isNodeTab && (
 				<div className="mt-5 flex flex-col gap-4">
 					{!canManageNodeUsage ? (

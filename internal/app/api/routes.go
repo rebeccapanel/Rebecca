@@ -197,6 +197,8 @@ func (s *Server) registerSystemRoutes(r chi.Router) {
 
 func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.HandleFunc("/settings", s.requireAdmin(s.handleRuntimeSettings))
+	r.HandleFunc("/settings/defaults", s.requireAdmin(s.handleDefaults))
+	r.HandleFunc("/settings/defaults/effective", s.requireAdmin(s.handleDefaultsEffective))
 	r.HandleFunc("/settings/node-connectivity", s.requireAdmin(s.handleNodeControlSettings))
 	r.HandleFunc("/settings/all", s.requireSudo(s.handleAllSettings))
 	r.HandleFunc("/settings/backup/export", s.requireSudo(s.handleBackupExport))

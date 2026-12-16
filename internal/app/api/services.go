@@ -241,6 +241,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
+	s.fillCreateDefaults(w, r, "service")
 	payload, _, err := decodeServiceWritePayload(w, r, true)
 	if err != nil {
 		writeServiceError(w, err)

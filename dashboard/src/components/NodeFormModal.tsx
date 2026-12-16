@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "components/ui/alert";
 import { NodeInstallCommand } from "./NodeInstallCommand";
 import { useQuery } from "@tanstack/react-query";
 import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
+import { useEffectiveDefaults } from "service/defaults";
 import { TagsSelect } from "components/labels/TagsSelect";
 import {
 	saveLabels,
@@ -245,6 +246,9 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 		useState<NodeTransportSettings>();
 	const ready = isAddMode || !!initialTransport;
 
+	const { data: effectiveDefaults } = useEffectiveDefaults(isOpen && isAddMode);
+	const nodeDefaults = isAddMode ? effectiveDefaults?.nodes : undefined;
+
 	const getDefaults = useCallback(
 		(settings?: NodeTransportSettings): NodeFormValues => {
 			const defaults = { ...getNodeDefaultValues(), ...node };
@@ -277,7 +281,7 @@ export const NodeFormModal: FC<NodeFormModalProps> = ({
 				reverseCertificate: "",
 			};
 		},
-		[node, formatDataLimitForInput],
+		[node, formatDataLimitForInput, nodeDefaults],
 	);
 
 	const form = useForm<NodeFormValues>({

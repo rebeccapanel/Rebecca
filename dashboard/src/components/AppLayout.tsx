@@ -1227,6 +1227,7 @@ function AppLayoutContent() {
 				telegram: t("settings.telegram"),
 				subscriptions: t("settings.subscriptions.tabTitle"),
 				nodes: t("settings.nodes.tabTitle"),
+				defaults: t("defaults.tabTitle", "Defaults"),
 			};
 			const activeSettingsTab = settingsTabs[hashKey] || settingsTabs.panel;
 			items = [

@@ -117,6 +117,7 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	var payload adminWritePayload
 	var err error
+	s.fillCreateDefaults(w, r, "admin")
 	payload, err = decodeAdminWritePayload(w, r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

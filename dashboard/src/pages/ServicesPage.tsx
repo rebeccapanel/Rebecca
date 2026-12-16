@@ -56,9 +56,10 @@ import { Pagination } from "components/Pagination";
 import { Reorder } from "framer-motion";
 import { ReorderItem } from "components/common/ReorderItem";
 import useGetUser from "hooks/useGetUser";
-import { type FC, useCallback, useEffect, useMemo, useState } from "react";
+import { type FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetch } from "service/http";
+import { useEffectiveDefaults } from "service/defaults";
 import type { Admin, AdminPermissions } from "types/Admin";
 import { AdminTrafficLimitMode } from "types/Admin";
 import type {
@@ -234,6 +235,25 @@ const ServiceDialog: FC<ServiceDialogProps> = ({
 			setActiveTab("details");
 		}
 	}, [isOpen, initialService]);
+
+	const { data: effectiveDefaults } = useEffectiveDefaults(isOpen && !initialService);
+	const serviceDefaultsAppliedRef = useRef(false);
+	useEffect(() => {
+		if (!isOpen) {
+			serviceDefaultsAppliedRef.current = false;
+			return;
+		}
+		const defaults = effectiveDefaults?.services;
+		if (initialService || !defaults || serviceDefaultsAppliedRef.current) return;
+		if (defaults.host_ids?.length && allHosts.length === 0) return;
+		serviceDefaultsAppliedRef.current = true;
+		if (defaults.usage_coefficient) setUsageCoefficient(String(defaults.usage_coefficient));
+		if (defaults.admin_ids?.length) setSelectedAdmins(defaults.admin_ids);
+		if (defaults.host_ids?.length) {
+			const usable = new Set(allHosts.filter((host) => !host.disabled).map((host) => host.id));
+			setSelectedHosts(defaults.host_ids.filter((id) => usable.has(id)));
+		}
+	}, [effectiveDefaults, initialService, isOpen, allHosts]);
 
 	const hostMap = useMemo(() => {
 		return new Map(allHosts.map((host) => [host.id, host]));
