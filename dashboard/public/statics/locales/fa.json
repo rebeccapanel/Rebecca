@@ -1598,6 +1598,7 @@
 	"pages.xray.fakedns.add": "افزودن Fake DNS",
 	"pages.xray.fakedns.edit": "ویرایش DNS جعلی",
 	"pages.xray.fakedns.ipPool": "استخر آی‌پی",
+	"pages.xray.fakedns.ipPoolInvalid": "یک CIDR معتبر وارد کنید، مثلاً 198.18.0.0/16",
 	"pages.xray.fakedns.poolSize": "اندازه استخر",
 	"pages.xray.fakedns.title": "DNS جعلی",
 	"pages.xray.generalConfigs": "عمومی",

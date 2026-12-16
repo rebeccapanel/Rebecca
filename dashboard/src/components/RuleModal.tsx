@@ -77,6 +77,7 @@ export type RoutingRule = {
 	process?: string[];
 	vlessRoute?: string;
 	ruleTag?: string;
+	enabled?: boolean;
 	webhook?: {
 		url?: string;
 		deduplication?: number;
@@ -345,7 +346,7 @@ export const RuleModal: FC<RuleModalProps> = ({
 	const handleTabChange = (next: string) => {
 		setTab(next);
 		if (next === "json") {
-			setJsonData(formValuesToRule(getValues()));
+			setJsonData({ ...formValuesToRule(getValues()), ...(initialRule?.enabled === false ? { enabled: false } : {}) });
 			setJsonError(null);
 		}
 	};
@@ -365,6 +366,8 @@ export const RuleModal: FC<RuleModalProps> = ({
 	const handleSave = handleSubmit((values) => {
 		if (tab === "json" && jsonError) return;
 		const rule = formValuesToRule(values);
+		const enabled = tab === "json" ? jsonData.enabled : initialRule?.enabled;
+		if (enabled === false) rule.enabled = false;
 		onSubmit(rule, targetIds);
 		handleClose();
 	});

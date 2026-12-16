@@ -1599,6 +1599,7 @@
 	"pages.xray.fakedns.add": "Add Fake DNS",
 	"pages.xray.fakedns.edit": "Edit Fake DNS",
 	"pages.xray.fakedns.ipPool": "IP Pool",
+	"pages.xray.fakedns.ipPoolInvalid": "Enter a valid CIDR, for example 198.18.0.0/16",
 	"pages.xray.fakedns.poolSize": "Pool Size",
 	"pages.xray.fakedns.title": "Fake DNS",
 	"pages.xray.generalConfigs": "General",
