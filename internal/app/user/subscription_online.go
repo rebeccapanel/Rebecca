@@ -115,3 +115,15 @@ func isMissingColumnError(err error) bool {
 	return strings.Contains(message, "no such column") ||
 		strings.Contains(message, "unknown column")
 }
+
+func redactPlaceholderUser(user UserDetail, remark string) UserDetail {
+	user.Links = []string{subscriptionPlaceholderLink(remark, "v2ray")}
+	user.Proxies = map[string]map[string]any{}
+	user.Credentials = nil
+	user.CredentialKey = ""
+	user.KeySubscriptionURL = ""
+	user.LinkData = nil
+	user.Inbounds = map[string][]string{}
+	user.ExcludedInbounds = map[string][]string{}
+	return user
+}

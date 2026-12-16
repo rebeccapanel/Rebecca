@@ -220,6 +220,9 @@ func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderReq
 	if count, err := s.repo.UserOnlineCount(ctx, user.ID); err == nil {
 		user.OnlineCount = count
 	}
+	if remark := subscriptionPlaceholderRemark(user, settings); remark != "" {
+		user = redactPlaceholderUser(user, remark)
+	}
 	announce, announceURL := subscriptionAnnounce(user, settings, req.URL)
 	vpnInfo, err := s.subscriptionVPNInfo(ctx, user, req.URL, settings)
 	if err != nil {
