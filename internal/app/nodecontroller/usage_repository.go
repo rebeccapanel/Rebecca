@@ -1589,7 +1589,7 @@ func (r Repository) applyUsageNextPlan(ctx context.Context, tx *sql.Tx, user usa
 	newLimit := plan.DataLimit
 	if plan.IncreaseDataLimit {
 		newLimit = currentLimit + plan.DataLimit
-	} else if !plan.AddRemainingTraffic {
+	} else if plan.AddRemainingTraffic {
 		remaining := currentLimit - user.UsedTraffic
 		if remaining < 0 {
 			remaining = 0
