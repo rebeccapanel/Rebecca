@@ -94,13 +94,13 @@ export const AdminsOverviewBand = ({
 	return (
 		<div className="flex flex-col">
 			<div className="grid grid-cols-2 sm:grid-cols-4">
-				<div className="flex flex-col gap-1 px-4 py-3">
+				<div className="flex flex-col gap-0.5 px-4 py-2">
 					<span className="text-[0.7rem] font-medium uppercase tracking-wider text-panel-text-muted">{t("total")}</span>
 					<button
 						type="button"
 						aria-label={t("total")}
 						onClick={() => onSelect({ kind: "all" })}
-						className={cn(LINK_CLASS, "text-xl font-semibold tabular-nums text-panel-text")}
+						className={cn(LINK_CLASS, "text-lg font-semibold tabular-nums text-panel-text")}
 					>
 						{formatCount(total, locale)}
 					</button>
@@ -109,10 +109,10 @@ export const AdminsOverviewBand = ({
 				{leaderTiles.map((tile) => (
 					<div
 						key={tile.key}
-						className="flex min-w-0 flex-col gap-1 border-panel-border px-4 py-3 [&:not(:first-child)]:border-s max-sm:[&:nth-child(odd)]:border-s-0"
+						className="flex min-w-0 flex-col gap-0.5 border-panel-border px-4 py-2 [&:not(:first-child)]:border-s max-sm:[&:nth-child(odd)]:border-s-0"
 					>
 						<span className="text-[0.7rem] font-medium uppercase tracking-wider text-panel-text-muted">{tile.label}</span>
-						<span className="text-xl font-semibold tabular-nums text-panel-text">{tile.display}</span>
+						<span className="text-lg font-semibold tabular-nums text-panel-text">{tile.display}</span>
 						<span
 							dir="ltr"
 							className={cn("truncate text-xs", tile.leader ? "font-medium text-panel-text" : "text-panel-text-muted")}
@@ -123,7 +123,7 @@ export const AdminsOverviewBand = ({
 				))}
 			</div>
 
-			<div className="flex flex-col gap-2 border-t border-panel-border px-4 py-3">
+			<div className="flex flex-col gap-2 border-t border-panel-border px-4 py-2.5">
 				<div className="flex h-1.5 w-full overflow-hidden rounded-full bg-whiteAlpha-100">
 					{statusSum > 0
 						? statuses.map((item) =>

@@ -246,6 +246,8 @@ const liveMetricKeys: Array<keyof NodeType> = [
 
 const liveNodeKeys: Array<keyof NodeType> = [
 	"status",
+	"agent_status",
+	"xray_status",
 	"message",
 	"sync_error",
 	"sync_error_detail",
