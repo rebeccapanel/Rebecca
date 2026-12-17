@@ -107,13 +107,13 @@ export function UsersOverviewBand({
 		<section
 			className={
 				bare
-					? "grid grid-cols-2 gap-x-4 gap-y-4 p-4 md:grid-cols-[minmax(0,14rem)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,13rem)] md:gap-0"
+					? "grid grid-cols-2 gap-x-4 gap-y-3 p-3 md:grid-cols-[minmax(0,14rem)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,13rem)] md:gap-0"
 					: "grid grid-cols-2 gap-x-4 gap-y-4 rounded-xl border border-panel-border bg-panel-surface p-4 md:grid-cols-[minmax(0,14rem)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,13rem)] md:gap-0"
 			}
 			aria-label={t("usersStatusBreakdown")}
 		>
 			{/* Total, against the admin's user cap when the panel reports one. */}
-			<div className="order-1 col-span-1 flex flex-col justify-between gap-2 md:pe-6">
+			<div className="order-1 col-span-1 flex flex-col justify-between gap-2 md:pe-4">
 				<span className="text-[0.6875rem] font-medium uppercase tracking-[0.1em] text-panel-text-muted">
 					{t("usersTable.total")}
 				</span>
@@ -122,7 +122,7 @@ export function UsersOverviewBand({
 						<OverviewLink
 							label={t("usersTable.total")}
 							onSelect={() => onSelect({ kind: "all" })}
-							className="rb-tabular text-[1.75rem] font-semibold leading-none tracking-tight text-panel-text"
+							className="rb-tabular text-[1.375rem] font-semibold leading-none tracking-tight text-panel-text"
 						>
 							{count(total, locale)}
 						</OverviewLink>
@@ -155,7 +155,7 @@ export function UsersOverviewBand({
 			</div>
 
 			{/* Live state. */}
-			<div className="order-3 col-span-2 grid grid-cols-2 content-start gap-x-4 gap-y-3 border-t border-panel-border! pt-4 md:order-2 md:col-span-1 md:flex md:flex-col md:justify-between md:gap-3 md:border-s md:border-t-0 md:px-6 md:pt-0">
+			<div className="order-3 col-span-2 grid grid-cols-2 content-start gap-x-4 gap-y-3 border-t border-panel-border! pt-3 md:order-2 md:col-span-1 md:gap-y-2 md:border-s md:border-t-0 md:px-4 md:pt-0">
 				{[
 					{ key: "online", label: t("onlineStatus.online"), value: online, tone: "bg-panel-accent" },
 					{ key: "active", label: t("status.active"), value: active, tone: "bg-panel-success" },
@@ -176,7 +176,7 @@ export function UsersOverviewBand({
 							</span>
 						</div>
 						<div className="mt-1 flex items-baseline gap-2">
-							<span className="rb-tabular text-lg font-semibold leading-none text-panel-text">
+							<span className="rb-tabular text-base font-semibold leading-none text-panel-text">
 								{count(row.value, locale)}
 							</span>
 							<span className="rb-tabular flex items-baseline gap-1 text-[0.625rem] text-panel-text-muted">
@@ -189,7 +189,7 @@ export function UsersOverviewBand({
 			</div>
 
 			{/* Distribution across statuses. */}
-			<div className="order-4 col-span-2 flex flex-col justify-center gap-2 border-t border-panel-border! pt-4 md:order-3 md:col-span-1 md:border-s md:border-t-0 md:px-6 md:pt-0">
+			<div className="order-4 col-span-2 flex flex-col justify-center gap-2 border-t border-panel-border! pt-3 md:order-3 md:col-span-1 md:border-s md:border-t-0 md:px-4 md:pt-0">
 				<div className="flex items-center justify-between">
 					<span className="text-[0.6875rem] font-medium uppercase tracking-[0.1em] text-panel-text-muted">
 						{t("usersStatusBreakdown")}
@@ -232,7 +232,7 @@ export function UsersOverviewBand({
 			</div>
 
 			{/* Traffic total plus the per-user average. */}
-			<div className="order-2 col-span-1 flex flex-col justify-between gap-2 md:order-4 md:col-span-1 md:border-s md:border-panel-border md:ps-6">
+			<div className="order-2 col-span-1 flex flex-col justify-between gap-2 md:order-4 md:col-span-1 md:border-s md:border-panel-border md:ps-4">
 				<span className="text-[0.6875rem] font-medium uppercase tracking-[0.1em] text-panel-text-muted">
 					{usageLabel ?? t("usersTable.listUsage")}
 				</span>
@@ -241,7 +241,7 @@ export function UsersOverviewBand({
 						label={usageLabel ?? t("usersTable.listUsage")}
 						active={selection.usage}
 						onSelect={() => onSelect({ kind: "usage" })}
-						className="rb-tabular block w-full text-[1.75rem] font-semibold leading-none tracking-tight text-panel-text"
+						className="rb-tabular block w-full text-[1.375rem] font-semibold leading-none tracking-tight text-panel-text"
 					>
 						<span dir="ltr" style={{ unicodeBidi: "isolate" }}>
 							{usage === null ? "—" : formatBytes(usage)}
