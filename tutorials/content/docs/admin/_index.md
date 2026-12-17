@@ -39,6 +39,7 @@ Administration contains system-wide tasks that can change infrastructure, permis
 - [API Docs](api-docs/) — offline Swagger UI from /openapi.json, enabled in Settings.
 - [My Account](my-account/) — your own usage and limits, password, 2FA, login sessions, and personal API keys.
 - [Usage](usage/) — usage by service, admin, and node, history recording and retention, resets, and the limit lifecycle.
+- [Panel logic](panel-logic/) — decide what the panel does in each situation: user lifecycle, admin quota, nodes, built-in rules, test, and log (premium).
 
 {{< callout type="warning" >}}
 Confirm the target and keep a current backup before changing nodes, roles, or shared integration settings.
