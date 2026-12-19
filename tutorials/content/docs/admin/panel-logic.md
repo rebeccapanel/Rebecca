@@ -9,7 +9,7 @@ description: "Decide what the panel does in each situation: user lifecycle, admi
 <p class="rb-panel-actions"><a class="rb-panel-button" data-primary="true" href="#" data-panel-route="/rules">Open Panel logic</a></p>
 
 {{< callout type="info" >}}
-Panel logic is available **only in Rebecca Premium**, and only while a valid license is active. The page is in the sidebar under **System → Panel logic** and is shown to `sudo` and `full_access` admins; without an active license it shows "Panel logic rules need an active premium license." and the rules API answers `402`. If the license lapses, your saved rules are kept but the panel quietly goes back to the default rules until the license is active again and the panel is reloaded.
+Panel logic is available **only in Rebecca Premium**, and only while a valid license is active. The page is in the sidebar under **System → Panel logic** and is shown to `sudo` and `full_access` admins; without an active license it shows "Panel logic rules need an active premium license." and the rules API answers `402`. If the license lapses, your saved rules are kept but the panel quietly goes back to the default rules until the license is active again; no reload is needed for that.
 {{< /callout >}}
 
 ## How a rule is chosen
