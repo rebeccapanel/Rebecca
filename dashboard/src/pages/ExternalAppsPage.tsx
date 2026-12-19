@@ -34,6 +34,7 @@ import {
 	installAmoBot,
 	installFaoxima,
 	installMirzaBot,
+	installRebeccaSellBot,
 	installExternalArchive,
 	setExternalAppEnabled,
 	updateExternalAppSettings,
@@ -41,11 +42,12 @@ import {
 	type ExternalAppRecord,
 } from "service/settings";
 
-type TemplateID = "archive" | "mirzabot" | "faoxima" | "amobot";
+type TemplateID = "archive" | "mirzabot" | "faoxima" | "amobot" | "rebeccasellbot";
 const BOT_NAMES: Record<string, string> = {
 	mirzabot: "MirzaBot",
 	faoxima: "Faoxima",
 	amobot: "AmoBot",
+	rebeccasellbot: "RebeccaSellBot",
 };
 type ArchiveRuntime = "php" | "static" | "node";
 
@@ -198,6 +200,16 @@ export const ExternalAppsPage = () => {
 					bot_token: botToken.trim(),
 					panel_username: panelUsername.trim(),
 					panel_password: panelPassword,
+				});
+			}
+			if (template === "rebeccasellbot") {
+				if (!botToken.trim() || !adminID.trim()) {
+					throw new Error(t("externalApps.errors.botFieldsRequired"));
+				}
+				return installRebeccaSellBot({
+					domain,
+					bot_token: botToken.trim(),
+					admin_id: adminID.trim(),
 				});
 			}
 			if (!botToken.trim() || !adminID.trim()) {
@@ -686,6 +698,7 @@ export const ExternalAppsPage = () => {
 												{ value: "mirzabot", label: t("externalApps.mirzaTemplate") },
 												{ value: "faoxima", label: t("externalApps.faoximaTemplate") },
 												{ value: "amobot", label: t("externalApps.amobotTemplate") },
+												{ value: "rebeccasellbot", label: t("externalApps.rebeccaSellBotTemplate") },
 												{ value: "archive", label: t("externalApps.archiveTemplate") },
 											]}
 										/>
@@ -696,7 +709,9 @@ export const ExternalAppsPage = () => {
 														? "externalApps.latestFaoximaRelease"
 														: template === "amobot"
 															? "externalApps.latestAmoBotRelease"
-															: "externalApps.latestRelease",
+															: template === "rebeccasellbot"
+																? "externalApps.latestRebeccaSellBotRelease"
+																: "externalApps.latestRelease",
 												)}
 												<ExternalLink className="w-[14px]" />
 											</a>
@@ -732,6 +747,18 @@ export const ExternalAppsPage = () => {
 										</FormField>
 									</div>
 									<p className="text-xs text-muted-foreground">{t("externalApps.amobotHint")}</p>
+								</FormSection>
+							) : template === "rebeccasellbot" ? (
+								<FormSection>
+									<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+										<FormField label={requiredLabel(t("externalApps.botToken"))}>
+											<UiInput type="password" value={botToken} onChange={(event) => setBotToken(event.target.value)} autoComplete="off" />
+										</FormField>
+										<FormField label={requiredLabel(t("externalApps.telegramAdminID"))}>
+											<UiInput value={adminID} onChange={(event) => setAdminID(event.target.value)} inputMode="numeric" />
+										</FormField>
+									</div>
+									<p className="text-xs text-muted-foreground">{t("externalApps.rebeccaSellBotHint")}</p>
 								</FormSection>
 							) : template !== "archive" ? (
 								<FormSection>

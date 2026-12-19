@@ -69,9 +69,35 @@ func (h *externalAppAwareHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 func serveExternalApp(manager *externalapps.Manager, w http.ResponseWriter, r *http.Request, record externalapps.Record, requestPath string) error {
 	if record.Runtime == "node" {
 		target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(record.Port))}
-		proxy := httputil.NewSingleHostReverseProxy(target)
-		proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, "Application is unavailable", http.StatusBadGateway)
+		scheme := requestScheme(r)
+		proxy := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(target)
+				pr.Out.Host = pr.In.Host
+				pr.SetXForwarded()
+				if scheme == "https" {
+					pr.Out.Header.Set("X-Forwarded-Proto", "https")
+				}
+			},
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+				http.Error(w, "Application is unavailable", http.StatusBadGateway)
+			},
+		}
+		if record.Template == externalapps.RebeccaSellBotTemplate {
+			w.Header().Del("X-Frame-Options")
+			w.Header().Del("X-Content-Type-Options")
+			w.Header().Del("Referrer-Policy")
+			w.Header().Del("Permissions-Policy")
+			proxy.ModifyResponse = func(resp *http.Response) error {
+				resp.Header.Del("X-Frame-Options")
+				if resp.Header.Get("X-Content-Type-Options") == "" {
+					resp.Header.Set("X-Content-Type-Options", "nosniff")
+				}
+				if resp.Header.Get("Content-Security-Policy") == "" {
+					resp.Header.Set("Content-Security-Policy", "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
+				}
+				return nil
+			}
 		}
 		proxy.ServeHTTP(w, r)
 		return nil

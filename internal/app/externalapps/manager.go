@@ -167,12 +167,16 @@ type Manager struct {
 	faoximaArchive string
 	fileAccess     string
 
-	operationMu  sync.Mutex
-	releaseMu    sync.Mutex
-	release      mirzaBotRelease
-	releaseUntil time.Time
-	mu           sync.RWMutex
-	apps         map[string]Record
+	operationMu                sync.Mutex
+	releaseMu                  sync.Mutex
+	release                    mirzaBotRelease
+	releaseUntil               time.Time
+	rebeccaSellBotReleaseBase  string
+	rebeccaSellBotReleaseMu    sync.Mutex
+	rebeccaSellBotRelease      rebeccaSellBotManifest
+	rebeccaSellBotReleaseUntil time.Time
+	mu                         sync.RWMutex
+	apps                       map[string]Record
 }
 
 func New(cfg Config, certificates *certificateapp.Manager) *Manager {
@@ -204,7 +208,7 @@ func New(cfg Config, certificates *certificateapp.Manager) *Manager {
 					return errors.New("too many redirects")
 				}
 				switch strings.ToLower(request.URL.Hostname()) {
-				case "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com", "api.telegram.org":
+				case "api.github.com", "codeload.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "api.telegram.org":
 					return nil
 				default:
 					return errors.New("unexpected redirect host")
@@ -421,6 +425,25 @@ func (m *Manager) mountExists(domain, mountPath string) bool {
 		}
 	}
 	return false
+}
+
+func (m *Manager) allocateExternalAppNodePort(id string) int {
+	base := externalAppNodePort(id)
+	m.mu.RLock()
+	used := make(map[int]bool, len(m.apps))
+	for _, record := range m.apps {
+		if record.Runtime == "node" && record.Port > 0 {
+			used[record.Port] = true
+		}
+	}
+	m.mu.RUnlock()
+	for offset := 0; offset < 20000; offset++ {
+		port := 20000 + (base-20000+offset)%20000
+		if !used[port] {
+			return port
+		}
+	}
+	return base
 }
 
 func (m *Manager) setRecord(record Record) {
@@ -1551,7 +1574,18 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 				return PublicRecord{}, err
 			}
 		}
-		if record.Runtime == "node" {
+		if record.Template == RebeccaSellBotTemplate {
+			var err error
+			rollbackRecord, err = m.withEnabledRecord(record, func() error {
+				if err := startExternalAppNode(ctx, record); err != nil {
+					return err
+				}
+				return waitForRebeccaSellBotReady(ctx, record.Port)
+			})
+			if err != nil {
+				return PublicRecord{}, err
+			}
+		} else if record.Runtime == "node" {
 			if err := startExternalAppNode(ctx, record); err != nil {
 				return PublicRecord{}, err
 			}
@@ -1577,7 +1611,9 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 			}
 		}
 		if enabled && isHostedBot(record.Template) {
-			_ = os.Remove(record.CronConfig)
+			if record.CronConfig != "" {
+				_ = os.Remove(record.CronConfig)
+			}
 			if secrets, secretErr := m.readSecrets(record); secretErr == nil {
 				_ = m.deleteTelegramWebhook(context.Background(), secrets.BotToken)
 			}
@@ -1586,8 +1622,10 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 	}
 	m.setRecord(record)
 	if !enabled && isHostedBot(record.Template) {
-		if err := os.Remove(record.CronConfig); err != nil && !os.IsNotExist(err) {
-			return publicExternalAppRecord(record), err
+		if record.CronConfig != "" {
+			if err := os.Remove(record.CronConfig); err != nil && !os.IsNotExist(err) {
+				return publicExternalAppRecord(record), err
+			}
 		}
 		secrets, err := m.readSecrets(record)
 		if err != nil {
@@ -1644,7 +1682,11 @@ func (m *Manager) delete(ctx context.Context, identifier string, keepDatabase bo
 		}
 	}
 	if record.Database != "" && !keepDatabase {
-		if err := m.dropExternalAppDatabase(ctx, record.Database, record.DatabaseUser); err != nil {
+		if record.Template == RebeccaSellBotTemplate {
+			if err := dropExternalAppPostgresDatabase(ctx, record.Database, record.DatabaseUser); err != nil {
+				return err
+			}
+		} else if err := m.dropExternalAppDatabase(ctx, record.Database, record.DatabaseUser); err != nil {
 			return err
 		}
 	}
@@ -1773,6 +1815,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					{"id": "mirzabot", "name": "MirzaBot", "supported": false, "detail": externalAppsSQLiteDetail},
 					{"id": "faoxima", "name": "Faoxima", "supported": false, "detail": externalAppsSQLiteDetail},
 					{"id": "amobot", "name": "AmoBot", "supported": false, "detail": externalAppsSQLiteDetail},
+					{"id": RebeccaSellBotTemplate, "name": "RebeccaSellBot", "supported": false, "detail": externalAppsSQLiteDetail},
 				},
 				"apps": []PublicRecord{},
 			})
@@ -1792,11 +1835,31 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		release, _ := m.cachedMirzaBotRelease(releaseCtx)
 		cancel()
 		apps := m.publicRecords()
+		hasRebeccaSellBot := false
 		for index := range apps {
 			record := Record{Template: apps[index].Template, Version: apps[index].Version, SourceSHA: apps[index].SourceSHA}
 			if mirzaBotUpdateAvailable(record, release) {
 				apps[index].UpdateAvailable = true
 				apps[index].LatestVersion = release.Version
+			}
+			if apps[index].Template == RebeccaSellBotTemplate {
+				hasRebeccaSellBot = true
+			}
+		}
+		rebeccaSellBotVersion := "latest"
+		if hasRebeccaSellBot {
+			rsbCtx, rsbCancel := context.WithTimeout(r.Context(), 5*time.Second)
+			manifest, err := m.cachedRebeccaSellBotManifest(rsbCtx)
+			rsbCancel()
+			if err == nil && manifest.Version != "" {
+				rebeccaSellBotVersion = manifest.Version
+				for index := range apps {
+					record := Record{Template: apps[index].Template, Version: apps[index].Version, SourceSHA: apps[index].SourceSHA}
+					if rebeccaSellBotUpdateAvailable(record, manifest) {
+						apps[index].UpdateAvailable = true
+						apps[index].LatestVersion = manifest.Version
+					}
+				}
 			}
 		}
 		mirzaVersion := "latest"
@@ -1813,6 +1876,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				{"id": "mirzabot", "name": "MirzaBot", "version": mirzaVersion, "source_sha": release.SHA, "source_url": mirzaSourceURL, "supported": mirzaSupported, "detail": mirzaDetail},
 				{"id": "faoxima", "name": "Faoxima", "version": "main", "source_url": faoximaRepositoryURL, "supported": mirzaSupported, "detail": mirzaDetail},
 				{"id": "amobot", "name": "AmoBot", "version": "latest", "source_url": amoBotRepositoryURL + "/releases/latest", "supported": mirzaSupported, "detail": mirzaDetail},
+				{"id": RebeccaSellBotTemplate, "name": "RebeccaSellBot", "version": rebeccaSellBotVersion, "source_url": rebeccaSellBotRepositoryURL + "/releases/latest", "supported": supported, "detail": detail},
 			},
 			"apps": apps,
 		})
@@ -1865,6 +1929,28 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		record, err := m.installAmoBot(r.Context(), payload)
 		if err != nil {
 			log.Printf("[ExternalApps] ERROR AmoBot install failed domain=%q: %v", payload.Domain, err)
+			writeExternalAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, record)
+		return
+	case RebeccaSellBotTemplate:
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var payload InstallRequest
+		if err := decodeOptionalJSON(r, &payload); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if externalAppUsesCurrentPanelHost(r, payload.Domain) {
+			writeError(w, http.StatusBadRequest, "the current panel hostname cannot be replaced by an application")
+			return
+		}
+		record, err := m.installRebeccaSellBot(r.Context(), payload)
+		if err != nil {
+			log.Printf("[ExternalApps] ERROR RebeccaSellBot install failed domain=%q: %v", payload.Domain, err)
 			writeExternalAppError(w, err)
 			return
 		}
@@ -1957,7 +2043,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		record, err := m.updateMirzaBot(r.Context(), identifier)
+		current, ok := m.Lookup(identifier)
+		if !ok {
+			writeExternalAppError(w, errExternalAppNotFound)
+			return
+		}
+		var (
+			record PublicRecord
+			err    error
+		)
+		if current.Template == RebeccaSellBotTemplate {
+			record, err = m.updateRebeccaSellBot(r.Context(), identifier)
+		} else {
+			record, err = m.updateMirzaBot(r.Context(), identifier)
+		}
 		if err != nil {
 			writeExternalAppError(w, err)
 			return
@@ -2012,7 +2111,15 @@ func (m *Manager) handleExternalAppDatabaseBackup(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, "database backup is available only for Telegram bot applications")
 		return
 	}
-	dump, err := m.dumpExternalAppDatabase(r.Context(), record.Database)
+	var (
+		dump *os.File
+		err  error
+	)
+	if record.Template == RebeccaSellBotTemplate {
+		dump, err = dumpExternalAppPostgresDatabase(r.Context(), record.Database)
+	} else {
+		dump, err = m.dumpExternalAppDatabase(r.Context(), record.Database)
+	}
 	m.operationMu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -2147,7 +2254,7 @@ func writeExternalAppError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errExternalAppNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errExternalAppBusy), errors.Is(err, errExternalAppExists), errors.Is(err, errExternalAppUpToDate):
+	case errors.Is(err, errExternalAppBusy), errors.Is(err, errExternalAppExists), errors.Is(err, errExternalAppUpToDate), errors.Is(err, errRebeccaSellBotUpToDate):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errExternalAppUnsupported):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
