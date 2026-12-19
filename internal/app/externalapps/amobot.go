@@ -50,7 +50,7 @@ type amoBotRelease struct {
 }
 
 func isHostedBot(template string) bool {
-	return template == AmoBotTemplate || IsTelegramBotTemplate(template)
+	return template == AmoBotTemplate || template == RebeccaSellBotTemplate || IsTelegramBotTemplate(template)
 }
 
 func parseAmoBotManifest(raw []byte, signature, publicKey string) (amoBotManifest, error) {

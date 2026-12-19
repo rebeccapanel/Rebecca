@@ -36,13 +36,36 @@ func prepareExternalAppHost(ctx context.Context) error {
 const externalAppNodeBin = "/opt/rebecca/node/current/bin"
 
 func prepareExternalAppNodeHost(ctx context.Context) error {
+	return prepareExternalAppNodeHostVersion(ctx, 0)
+}
+
+func prepareExternalAppNodeHostVersion(ctx context.Context, minMajor int) error {
 	binary := "/usr/local/bin/rebecca"
 	if _, err := os.Stat(binary); err != nil {
 		binary = "rebecca"
 	}
-	output, err := runExternalAppCommand(ctx, 15*time.Minute, binary, "prepare-external-app-node-hosting")
+	args := []string{"prepare-external-app-node-hosting"}
+	if minMajor > 20 {
+		args = append(args, strconv.Itoa(minMajor))
+	}
+	output, err := runExternalAppCommand(ctx, 15*time.Minute, binary, args...)
 	if err != nil {
 		return fmt.Errorf("prepare Node.js application host: %s", limitedExternalAppCommandOutput(output, err))
+	}
+	return nil
+}
+
+func prepareExternalAppPostgresHost(ctx context.Context, minMajor int) error {
+	if minMajor < 15 {
+		minMajor = 15
+	}
+	binary := "/usr/local/bin/rebecca"
+	if _, err := os.Stat(binary); err != nil {
+		binary = "rebecca"
+	}
+	output, err := runExternalAppCommand(ctx, 15*time.Minute, binary, "prepare-external-app-postgres-hosting", strconv.Itoa(minMajor))
+	if err != nil {
+		return fmt.Errorf("prepare PostgreSQL application host: %s", limitedExternalAppCommandOutput(output, err))
 	}
 	return nil
 }
@@ -120,9 +143,13 @@ func runExternalAppNodeCommand(ctx context.Context, record Record, timeout time.
 }
 
 func externalAppNodeUnit(record Record) string {
+	afterTarget := "network-online.target"
+	if record.Template == RebeccaSellBotTemplate {
+		afterTarget = "network-online.target postgresql.service"
+	}
 	return fmt.Sprintf(`[Unit]
 Description=Rebecca external Node.js application %s
-After=network-online.target
+After=%s
 Wants=network-online.target
 
 [Service]
@@ -149,7 +176,7 @@ TasksMax=256
 
 [Install]
 WantedBy=multi-user.target
-`, record.Domain, record.SystemUser, record.SystemUser, record.Root, record.Root, record.Port, externalAppNodeBin, externalAppNodeBin, record.Root)
+`, record.Domain, afterTarget, record.SystemUser, record.SystemUser, record.Root, record.Root, record.Port, externalAppNodeBin, externalAppNodeBin, record.Root)
 }
 
 func startExternalAppNode(ctx context.Context, record Record) error {
