@@ -17,21 +17,41 @@ export type BuildCatalog = {
 
 export type BuildVersionSelectProps = {
 	catalog?: BuildCatalog;
+	channel?: string;
 	value: string;
 	onChange: (version: string) => void;
 	portalled?: boolean;
 	disabled?: boolean;
 };
 
+export const buildsForChannel = (
+	catalog: BuildCatalog | undefined,
+	channel: string | undefined,
+): BuildVersion[] => {
+	const stable = catalog?.stable ?? [];
+	const dev = catalog?.dev ?? [];
+	switch (channel?.trim().toLowerCase()) {
+		case "dev":
+			return dev;
+		case "latest":
+		case "stable":
+		case "release":
+			return stable;
+		default:
+			return [...stable, ...dev];
+	}
+};
+
 export const BuildVersionSelect: FC<BuildVersionSelectProps> = ({
 	catalog,
+	channel,
 	value,
 	onChange,
 	portalled = false,
 	disabled = false,
 }) => {
 	const { t } = useTranslation();
-	const builds = [...(catalog?.stable ?? []), ...(catalog?.dev ?? [])];
+	const builds = buildsForChannel(catalog, channel);
 	if (builds.length === 0) return null;
 
 	return (
