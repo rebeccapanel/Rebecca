@@ -387,7 +387,7 @@ func requireExternalAppDirectory(root *os.Root, name string) error {
 }
 
 func chownExternalAppFile(ctx context.Context, file *os.File, record Record) error {
-	if record.Runtime != "php" {
+	if record.Runtime != "php" && record.Runtime != "node" {
 		return nil
 	}
 	uid, gid, err := unixUserIDs(ctx, record.SystemUser)
