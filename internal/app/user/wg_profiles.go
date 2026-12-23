@@ -324,6 +324,9 @@ func buildWGConfigBody(privateKey string, clientAddress string, serverPublicKey 
 	writeWGLine(&b, "")
 	writeWGLine(&b, "[Peer]")
 	writeWGLine(&b, "PublicKey = "+serverPublicKey)
+	if psk := wgPresharedKey(settings); psk != "" {
+		writeWGLine(&b, "PresharedKey = "+psk)
+	}
 	writeWGLine(&b, "Endpoint = "+endpoint)
 	writeWGLine(&b, "AllowedIPs = "+strings.Join(stringList(settings["allowed_ips"]), ", "))
 	if keepalive := jsonvalue.Int(settings["persistent_keepalive"]); keepalive > 0 {
@@ -349,6 +352,9 @@ func buildAWGConfigBody(privateKey string, clientAddress string, serverPublicKey
 	writeWGLine(&b, "")
 	writeWGLine(&b, "[Peer]")
 	writeWGLine(&b, "PublicKey = "+serverPublicKey)
+	if psk := wgPresharedKey(settings); psk != "" {
+		writeWGLine(&b, "PresharedKey = "+psk)
+	}
 	writeWGLine(&b, "Endpoint = "+endpoint)
 	writeWGLine(&b, "AllowedIPs = "+strings.Join(stringList(settings["allowed_ips"]), ", "))
 	if keepalive := jsonvalue.Int(settings["persistent_keepalive"]); keepalive > 0 {
@@ -408,7 +414,7 @@ func buildWGURI(remark string, address string, port string, privateKey string, c
 	if dns := stringList(settings["dns_servers"]); len(dns) > 0 {
 		values.Set("dns", strings.Join(dns, ","))
 	}
-	if psk := strings.TrimSpace(jsonvalue.FirstNonEmpty(settings["pre_shared_key"], settings["preshared_key"], settings["presharedKey"])); psk != "" {
+	if psk := wgPresharedKey(settings); psk != "" {
 		values.Set("presharedkey", psk)
 	}
 	if mtu := jsonvalue.Int(settings["mtu"]); mtu > 0 {
@@ -565,4 +571,8 @@ func WGSafePathComponent(value string) string {
 		return "wireguard"
 	}
 	return out
+}
+
+func wgPresharedKey(settings map[string]any) string {
+	return strings.TrimSpace(jsonvalue.FirstNonEmpty(settings["pre_shared_key"], settings["preshared_key"], settings["presharedKey"]))
 }
