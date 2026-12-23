@@ -1590,6 +1590,39 @@ func TestTranslateVirtualInboundsToRuntimeTunnel(t *testing.T) {
 	}
 }
 
+func TestCanonicalInboundTagRoundTripsAllVirtualTunnelProtocols(t *testing.T) {
+	protocols := []string{
+		OVProtocol, WGProtocol, L2TPProtocol, PPTPProtocol,
+		IKEv2Protocol, AnyConnectProtocol, SSTPProtocol, AWGProtocol, GREProtocol,
+	}
+	for _, protocol := range protocols {
+		for _, tag := range []string{
+			protocol + "-edge",
+			"AmneziaWG (Nord US T)",
+			"tag__with__double_underscores",
+		} {
+			runtimeTag := RuntimeTunnelTagForProtocol(protocol, tag)
+			if got := CanonicalInboundTag(runtimeTag); got != tag {
+				t.Fatalf("CanonicalInboundTag(%q) = %q, want %q", runtimeTag, got, tag)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: "  __rebecca_awg_tunnel__MyAWG  ", want: "MyAWG"},
+		{in: "vless-reality", want: "vless-reality"},
+		{in: "  vless-reality  ", want: "vless-reality"},
+		{in: "__rebecca_awg_tunnel__", want: "__rebecca_awg_tunnel__"},
+		{in: "", want: ""},
+	} {
+		if got := CanonicalInboundTag(tc.in); got != tc.want {
+			t.Fatalf("CanonicalInboundTag(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestAdditionalProxyInboundValidationAndRuntimeTranslation(t *testing.T) {
 	ssh := map[string]any{"tag": "ssh", "port": 2222, "protocol": "ssh", "settings": map[string]any{"user_limit": 2, "idle_timeout": 300}}
 	mt := map[string]any{"tag": "telegram", "port": 8443, "protocol": "mtproto", "settings": map[string]any{

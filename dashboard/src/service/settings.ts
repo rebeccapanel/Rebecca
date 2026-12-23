@@ -397,7 +397,7 @@ export const disablePHPMyAdmin =
 
 export interface ExternalAppRecord {
 	id: string;
-	template: "archive" | "mirzabot" | "faoxima" | "amobot";
+	template: "archive" | "mirzabot" | "faoxima" | "amobot" | "rebeccasellbot";
 	name: string;
 	domain: string;
 	path?: string;
@@ -420,7 +420,7 @@ export interface ExternalAppRecord {
 }
 
 export interface ExternalAppTemplate {
-	id: "archive" | "mirzabot" | "faoxima" | "amobot";
+	id: "archive" | "mirzabot" | "faoxima" | "amobot" | "rebeccasellbot";
 	name: string;
 	supported: boolean;
 	detail?: string;
@@ -504,6 +504,17 @@ export const installAmoBot = (payload: {
 	panel_password: string;
 }): Promise<ExternalAppRecord> =>
 	$fetch("/settings/external-apps/amobot", {
+		method: "POST",
+		body: payload,
+		timeout: 20 * 60 * 1000,
+	});
+
+export const installRebeccaSellBot = (payload: {
+	domain: string;
+	bot_token: string;
+	admin_id: string;
+}): Promise<ExternalAppRecord> =>
+	$fetch("/settings/external-apps/rebeccasellbot", {
 		method: "POST",
 		body: payload,
 		timeout: 20 * 60 * 1000,

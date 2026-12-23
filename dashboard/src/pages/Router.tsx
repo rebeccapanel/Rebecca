@@ -152,6 +152,8 @@ const routeSegments = new Set([
 	"recent-actions",
 	"placeholders",
 	"myhosts",
+	"mcp",
+	"ssl",
 ]);
 
 const trimTrailingSlash = (value: string) => {

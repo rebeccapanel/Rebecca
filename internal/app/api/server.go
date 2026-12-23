@@ -365,15 +365,101 @@ func (s *Server) updateNodeServices(targets []nodeServiceUpdateTarget) {
 		if index > 0 {
 			time.Sleep(nodesBulkDefaultGap)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		_, err := s.nodeController.UpdateService(ctx, nodecontroller.Request{
-			NodeID: target.ID, Channel: target.Channel, Version: target.Version,
-		})
-		cancel()
-		if err != nil {
-			logging.Warnf(logging.ComponentNode, "update service on node %d: %v", target.ID, err)
+		s.runNodeServiceUpdate(target)
+	}
+}
+
+var (
+	nodeUpdateAttempts     = 3
+	nodeUpdateConfirmWait  = 4 * time.Minute
+	nodeUpdatePollInterval = 10 * time.Second
+	nodeUpdateRetryGap     = 20 * time.Second
+)
+
+func (s *Server) runNodeServiceUpdate(target nodeServiceUpdateTarget) {
+	before := s.nodeServiceVersion(target.ID)
+	err := s.sendNodeServiceUpdate(target)
+	go s.confirmNodeServiceUpdate(target, before, err)
+}
+
+func (s *Server) sendNodeServiceUpdate(target nodeServiceUpdateTarget) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_, err := s.nodeController.UpdateService(ctx, nodecontroller.Request{
+		NodeID: target.ID, Channel: target.Channel, Version: target.Version,
+	})
+	return err
+}
+
+func (s *Server) confirmNodeServiceUpdate(target nodeServiceUpdateTarget, before string, firstErr error) {
+	err := firstErr
+	for attempt := 1; attempt <= nodeUpdateAttempts; attempt++ {
+		if attempt > 1 {
+			time.Sleep(nodeUpdateRetryGap)
+			err = s.sendNodeServiceUpdate(target)
+		}
+		if err == nil {
+			version, confirmed := s.waitForNodeServiceUpdate(target, before)
+			if confirmed {
+				logging.Infof(logging.ComponentNode, "node %d service updated to %s on attempt %d", target.ID, firstNonEmpty(version, "the requested build"), attempt)
+				return
+			}
+			err = fmt.Errorf("node still reports version %q after the update", version)
+		}
+		logging.Warnf(logging.ComponentNode, "update service on node %d attempt %d/%d: %v", target.ID, attempt, nodeUpdateAttempts, err)
+	}
+	logging.Warnf(logging.ComponentNode, "update service on node %d gave up after %d attempts: %v", target.ID, nodeUpdateAttempts, err)
+}
+
+func (s *Server) nodeServiceVersion(nodeID int64) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	result, err := s.nodeController.Health(ctx, nodecontroller.Request{NodeID: nodeID})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(result.NodeServiceVersion)
+}
+
+func normalizeNodeVersion(value string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "v")
+}
+
+func concreteNodeVersion(version string) bool {
+	switch normalizeNodeVersion(version) {
+	case "", "latest", "dev", "current", "auto":
+		return false
+	}
+	return true
+}
+
+func (s *Server) waitForNodeServiceUpdate(target nodeServiceUpdateTarget, before string) (string, bool) {
+	deadline := time.Now().Add(nodeUpdateConfirmWait)
+	wanted := normalizeNodeVersion(target.Version)
+	last := ""
+	reachedAfterUpdate := false
+	for time.Now().Before(deadline) {
+		time.Sleep(nodeUpdatePollInterval)
+		current := s.nodeServiceVersion(target.ID)
+		if current == "" {
+			continue
+		}
+		last = current
+		reachedAfterUpdate = true
+		if concreteNodeVersion(target.Version) {
+			if normalizeNodeVersion(current) == wanted {
+				return current, true
+			}
+			continue
+		}
+		if normalizeNodeVersion(current) != normalizeNodeVersion(before) {
+			return current, true
 		}
 	}
+	if !concreteNodeVersion(target.Version) && reachedAfterUpdate {
+		return last, true
+	}
+	return last, false
 }
 
 func (s *Server) handleNodesUsage(w http.ResponseWriter, r *http.Request) {
@@ -747,15 +833,7 @@ func (s *Server) handleNodeServiceUpdate(w http.ResponseWriter, r *http.Request,
 	go func() {
 		s.nodesBulkMu.Lock()
 		defer s.nodesBulkMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		if _, err := s.nodeController.UpdateService(ctx, nodecontroller.Request{
-			NodeID:  nodeID,
-			Channel: payload.Channel,
-			Version: version,
-		}); err != nil {
-			logging.Warnf(logging.ComponentNode, "update service on node %d: %v", nodeID, err)
-		}
+		s.runNodeServiceUpdate(nodeServiceUpdateTarget{ID: nodeID, Channel: payload.Channel, Version: version})
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status": "accepted",

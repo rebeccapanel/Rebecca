@@ -61,6 +61,8 @@ func flattenNodeStaticItem(node nodecontroller.NodeListItem) map[string]any {
 	item := flattenNodeItem(node)
 	for _, key := range []string{
 		"status",
+		"agent_status",
+		"xray_status",
 		"message",
 		"node_service_version",
 		"node_install_mode",

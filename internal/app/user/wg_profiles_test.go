@@ -310,3 +310,14 @@ func TestBuildWGURIReservedOnlyWhenConfigured(t *testing.T) {
 		t.Fatalf("configured reserved missing in %s", configured)
 	}
 }
+
+func TestWGConfigBodyCarriesPresharedKey(t *testing.T) {
+	settings := map[string]any{"pre_shared_key": "psk-value", "allowed_ips": []string{"0.0.0.0/0"}}
+	body := buildWGConfigBody("priv", "10.0.0.2/32", "pub", "example.com:51820", settings)
+	if !strings.Contains(body, "PublicKey = pub\nPresharedKey = psk-value\n") {
+		t.Fatalf("missing preshared key:\n%s", body)
+	}
+	if strings.Contains(buildWGConfigBody("priv", "10.0.0.2/32", "pub", "example.com:51820", map[string]any{}), "PresharedKey") {
+		t.Fatal("no preshared key line without a key")
+	}
+}

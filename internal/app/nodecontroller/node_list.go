@@ -81,6 +81,9 @@ func (c Controller) Get(ctx context.Context, req Request) (NodeListItem, error) 
 		runtime, err := c.cachedMetrics(metricsCtx, Request{NodeID: item.ID, MetricsMaxAge: req.MetricsMaxAge})
 		cancel()
 		if err != nil {
+			if fresh, _, _, readErr := c.repo.ListNodeItems(ctx, item.ID); readErr == nil && len(fresh) > 0 {
+				item.Status = fresh[0].Status
+			}
 			item.AgentStatus = "degraded"
 			item.XrayStatus = "unknown"
 			message := friendlyNodeError("metrics", item.ID, err).Error()

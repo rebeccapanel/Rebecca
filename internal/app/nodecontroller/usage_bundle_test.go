@@ -3,8 +3,10 @@ package nodecontroller
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	_ "modernc.org/sqlite"
 )
 
 type legacyUsageServer struct {
@@ -247,5 +250,157 @@ func TestAckBundledUsageSkipsRPCWhenNothingWasCollected(t *testing.T) {
 	defer server.mu.Unlock()
 	if server.ackRequest != nil {
 		t.Fatalf("ack must not be sent without batches: %v", server.ackRequest)
+	}
+}
+
+type inboundTagUsageServer struct {
+	nodev1.UnimplementedNodeUsageServiceServer
+	mu          sync.Mutex
+	userBatches []*nodev1.UserUsageBatch
+	batches     []*nodev1.OutboundUsageBatch
+	index       int
+}
+
+func (s *inboundTagUsageServer) CollectAllUsage(_ context.Context, _ *nodev1.CollectAllUsageRequest) (*nodev1.CollectAllUsageResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	users := &nodev1.UserUsageBatch{}
+	outbound := &nodev1.OutboundUsageBatch{}
+	if s.index < len(s.userBatches) && s.userBatches[s.index] != nil {
+		users = s.userBatches[s.index]
+	}
+	if s.index < len(s.batches) && s.batches[s.index] != nil {
+		outbound = s.batches[s.index]
+	}
+	s.index++
+	return &nodev1.CollectAllUsageResponse{
+		Users:    users,
+		Outbound: outbound,
+	}, nil
+}
+
+func (s *inboundTagUsageServer) AckAllUsage(_ context.Context, req *nodev1.AckAllUsageRequest) (*nodev1.AckAllUsageResponse, error) {
+	return &nodev1.AckAllUsageResponse{
+		UsersAcknowledged:    req.GetUserBatchId() != "",
+		OutboundAcknowledged: req.GetOutboundBatchId() != "",
+	}, nil
+}
+
+func TestCollectUsageCanonicalizesVirtualTunnelInboundStatsAndSpeeds(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "collect-usage-awg.db")+"?_pragma=busy_timeout(30000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	createUsageTables(t, ctx, db)
+	if _, err := db.ExecContext(ctx, `
+CREATE TABLE default_certificates (id INTEGER PRIMARY KEY, certificate TEXT, private_key TEXT);
+CREATE TABLE node_control_settings (
+	node_id INTEGER PRIMARY KEY,
+	active_direction TEXT,
+	pending_direction TEXT,
+	proxy_enabled INTEGER DEFAULT 0,
+	proxy_type TEXT,
+	proxy_host TEXT,
+	proxy_port INTEGER,
+	proxy_username TEXT,
+	proxy_password TEXT,
+	transport_generation INTEGER DEFAULT 0
+);
+ALTER TABLE users ADD COLUMN ip_limit INTEGER NULL;
+ALTER TABLE inbounds ADD COLUMN usage_coefficient REAL NOT NULL DEFAULT 1;
+ALTER TABLE nodes ADD COLUMN name TEXT;
+ALTER TABLE nodes ADD COLUMN address TEXT;
+ALTER TABLE nodes ADD COLUMN port INTEGER;
+ALTER TABLE nodes ADD COLUMN api_port INTEGER;
+ALTER TABLE nodes ADD COLUMN xray_version TEXT;
+ALTER TABLE nodes ADD COLUMN certificate TEXT;
+ALTER TABLE nodes ADD COLUMN certificate_key TEXT;
+ALTER TABLE nodes ADD COLUMN xray_config_mode TEXT;
+ALTER TABLE nodes ADD COLUMN xray_config TEXT;
+ALTER TABLE nodes ADD COLUMN proxy_enabled INTEGER DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN proxy_type TEXT;
+ALTER TABLE nodes ADD COLUMN proxy_host TEXT;
+ALTER TABLE nodes ADD COLUMN proxy_port INTEGER;
+ALTER TABLE nodes ADD COLUMN proxy_username TEXT;
+ALTER TABLE nodes ADD COLUMN proxy_password TEXT;
+INSERT INTO default_certificates (id, certificate, private_key) VALUES (1, 'cert-pem', 'key-pem');
+INSERT INTO nodes (id, name, address, port, api_port, status, usage_coefficient)
+VALUES (7, 'nl-node', '127.0.0.1', 62033, 62034, 'connected', 1);
+INSERT INTO users (id, status, used_traffic) VALUES (42, 'active', 0);
+INSERT INTO inbounds (tag, usage_coefficient) VALUES ('AmneziaWG (Nord US T)', 2), ('AWG-Direct', 1);
+`); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &inboundTagUsageServer{
+		userBatches: []*nodev1.UserUsageBatch{
+			{
+				BatchId: "usr-1",
+				Stats: []*nodev1.UserUsageSample{
+					{Uid: "42.alice", Value: 500, InboundTag: "__rebecca_awg_tunnel__AmneziaWG (Nord US T)"},
+				},
+			},
+			{},
+		},
+		batches: []*nodev1.OutboundUsageBatch{
+			{
+				BatchId: "out-1",
+				InboundStats: []*nodev1.InboundUsageSample{
+					{Tag: "__rebecca_awg_tunnel__AmneziaWG (Nord US T)", Up: 1000, Down: 2000},
+					{Tag: "AWG-Direct", Up: 300, Down: 600},
+				},
+			},
+			{
+				BatchId: "out-2",
+				InboundStats: []*nodev1.InboundUsageSample{
+					{Tag: "__rebecca_awg_tunnel__AmneziaWG (Nord US T)", Up: 2000, Down: 4000},
+					{Tag: "AWG-Direct", Up: 500, Down: 1000},
+				},
+			},
+		},
+	}
+	client := startUsageTestNode(t, server, nodeclient.CapabilityUsageBundle)
+
+	repo := NewRepository(db, "sqlite")
+	controller := NewController(repo)
+	nodeRow := NodeRow{ID: 7, Address: "127.0.0.1", Port: 62033, APIPort: 62034}
+	controller.nodeClients.Store(nodeRow.ID, cachedNodeClient{
+		key:    directKey(nodeRow, nodeclient.PEMTLSConfig{ClientCertPEM: "cert-pem", ClientKeyPEM: "key-pem"}),
+		client: client,
+	})
+
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			time.Sleep(15 * time.Millisecond)
+		}
+		res, err := controller.CollectUsage(ctx, CollectUsageRequest{NodeID: 7, Users: true, Outbound: true, Reset: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Errors) > 0 {
+			t.Fatalf("collect errors: %v", res.Errors)
+		}
+	}
+	if _, err := controller.FlushStagedUsage(ctx, 100, UsagePersistOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertInt64(t, db, `SELECT used_traffic FROM users WHERE id = 42`, 1000)
+	assertInt64(t, db, `SELECT uplink FROM inbounds WHERE tag = 'AmneziaWG (Nord US T)'`, 3000)
+	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'AmneziaWG (Nord US T)'`, 6000)
+	assertInt64(t, db, `SELECT uplink FROM inbounds WHERE tag = 'AWG-Direct'`, 800)
+	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'AWG-Direct'`, 1600)
+
+	speeds := controller.InboundSpeeds(time.Now())
+	if s := speeds["AmneziaWG (Nord US T)"]; s.UploadSpeed == 0 || s.DownloadSpeed == 0 {
+		t.Fatalf("expected non-zero canonical AWG speeds, got %+v", speeds)
+	}
+	if s := speeds["AWG-Direct"]; s.UploadSpeed == 0 || s.DownloadSpeed == 0 {
+		t.Fatalf("expected non-zero direct AWG speeds, got %+v", speeds)
+	}
+	if _, leaked := speeds["__rebecca_awg_tunnel__AmneziaWG (Nord US T)"]; leaked {
+		t.Fatalf("runtime tunnel tag leaked into InboundSpeeds: %+v", speeds)
 	}
 }

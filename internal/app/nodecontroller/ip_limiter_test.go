@@ -243,3 +243,49 @@ INSERT INTO vpn_user_sessions (node_id, user_id, protocol, session_id, assigned_
 		t.Fatalf("blocked IP = %q, want %q", got, want)
 	}
 }
+
+func resetIPLimitState() {
+	ipExcessSince.Lock()
+	ipExcessSince.items = map[string]time.Time{}
+	ipExcessSince.Unlock()
+	ipBlockHolds.Lock()
+	ipBlockHolds.items = map[string]*ipBlockHold{}
+	ipBlockHolds.Unlock()
+}
+
+func TestIPLimitIgnoresShortOverlapFromAnIPChange(t *testing.T) {
+	resetIPLimitState()
+	t.Cleanup(resetIPLimitState)
+	start := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	excess := []*nodev1.IPBlockEntry{{Ip: "203.0.113.7", UserUid: "42", TtlSeconds: ipBlockTTLSeconds}}
+	for elapsed := time.Duration(0); elapsed <= 20*time.Second; elapsed += 5 * time.Second {
+		if confirmed := confirmedExcessBlocks(excess, start.Add(elapsed)); len(confirmed) != 0 {
+			t.Fatalf("an overlap of %s must not block", elapsed)
+		}
+	}
+	if confirmed := confirmedExcessBlocks(nil, start.Add(25*time.Second)); len(confirmed) != 0 {
+		t.Fatal("nothing to block once the old IP is gone")
+	}
+	if confirmed := confirmedExcessBlocks(excess, start.Add(30*time.Second)); len(confirmed) != 0 {
+		t.Fatal("a device that came back starts counting from zero")
+	}
+}
+
+func TestIPLimitBlocksAPersistentExtraDevice(t *testing.T) {
+	resetIPLimitState()
+	t.Cleanup(resetIPLimitState)
+	start := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	excess := []*nodev1.IPBlockEntry{{Ip: "203.0.113.7", UserUid: "42", TtlSeconds: ipBlockTTLSeconds}}
+	var confirmed map[string]struct{}
+	for elapsed := time.Duration(0); elapsed <= ipLimitConfirmAfter; elapsed += 5 * time.Second {
+		confirmed = confirmedExcessBlocks(excess, start.Add(elapsed))
+	}
+	if _, ok := confirmed["42|203.0.113.7"]; !ok {
+		t.Fatal("a second device that stays online past the confirmation time must be blocked")
+	}
+	other := &nodev1.IPBlockEntry{Ip: "198.51.100.1", UserUid: "43", TtlSeconds: ipBlockTTLSeconds}
+	kept := onlyConfirmedBlocks([]*nodev1.IPBlockEntry{excess[0], other}, confirmed)
+	if len(kept) != 1 || kept[0].GetIp() != "203.0.113.7" {
+		t.Fatalf("only confirmed devices are sent to the node: %v", kept)
+	}
+}

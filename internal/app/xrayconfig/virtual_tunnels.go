@@ -965,6 +965,18 @@ func applyVirtualTunnelResolvedSettings(resolved ResolvedInbound, inbound map[st
 	}
 }
 
+var virtualTunnelTagPrefixes = []string{
+	"__rebecca_ov_tunnel__",
+	"__rebecca_wg_tunnel__",
+	"__rebecca_l2tp_tunnel__",
+	"__rebecca_pptp_tunnel__",
+	"__rebecca_ikev2_tunnel__",
+	"__rebecca_anyconnect_tunnel__",
+	"__rebecca_sstp_tunnel__",
+	"__rebecca_awg_tunnel__",
+	"__rebecca_gre_tunnel__",
+}
+
 func RuntimeTunnelTag(tag string) string {
 	return RuntimeTunnelTagForProtocol(OVProtocol, tag)
 }
@@ -972,27 +984,43 @@ func RuntimeTunnelTag(tag string) string {
 func RuntimeTunnelTagForProtocol(protocol string, tag string) string {
 	tag = strings.TrimSpace(tag)
 	prefix := "__rebecca_ov_tunnel"
-	if normalizeProxyProtocol(protocol) == WGProtocol {
+	switch normalizeProxyProtocol(protocol) {
+	case WGProtocol:
 		prefix = "__rebecca_wg_tunnel"
-	} else if normalizeProxyProtocol(protocol) == L2TPProtocol {
+	case L2TPProtocol:
 		prefix = "__rebecca_l2tp_tunnel"
-	} else if normalizeProxyProtocol(protocol) == PPTPProtocol {
+	case PPTPProtocol:
 		prefix = "__rebecca_pptp_tunnel"
-	} else if normalizeProxyProtocol(protocol) == IKEv2Protocol {
+	case IKEv2Protocol:
 		prefix = "__rebecca_ikev2_tunnel"
-	} else if normalizeProxyProtocol(protocol) == AnyConnectProtocol {
+	case AnyConnectProtocol:
 		prefix = "__rebecca_anyconnect_tunnel"
-	} else if normalizeProxyProtocol(protocol) == SSTPProtocol {
+	case SSTPProtocol:
 		prefix = "__rebecca_sstp_tunnel"
-	} else if normalizeProxyProtocol(protocol) == AWGProtocol {
+	case AWGProtocol:
 		prefix = "__rebecca_awg_tunnel"
-	} else if normalizeProxyProtocol(protocol) == GREProtocol {
+	case GREProtocol:
 		prefix = "__rebecca_gre_tunnel"
 	}
 	if tag == "" {
 		return prefix
 	}
 	return prefix + "__" + tag
+}
+
+// CanonicalInboundTag maps an internal Xray runtime tunnel inbound tag
+// (for example "__rebecca_awg_tunnel__MyAWG") back to the panel inbound tag.
+// Regular inbound tags are returned trimmed and unchanged.
+func CanonicalInboundTag(tag string) string {
+	tag = strings.TrimSpace(tag)
+	for _, prefix := range virtualTunnelTagPrefixes {
+		if rest, ok := strings.CutPrefix(tag, prefix); ok {
+			if rest = strings.TrimSpace(rest); rest != "" {
+				return rest
+			}
+		}
+	}
+	return tag
 }
 
 func TranslateVirtualTunnelInboundsForRuntime(raw map[string]any) map[string]any {

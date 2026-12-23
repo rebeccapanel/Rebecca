@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -519,9 +520,26 @@ func (s *Server) checkDeviceCanManageAccount(ctx context.Context, session *admin
 		return err
 	}
 	if !adminapp.DeviceMayManageAccount(session.CreatedAt, others, now) {
-		return statusError{status: http.StatusForbidden, detail: "A new device must wait 24 hours after login before changing the password or logging out other devices"}
+		return statusError{status: http.StatusForbidden, detail: newDeviceWaitDetail(session.CreatedAt, now)}
 	}
 	return nil
+}
+
+func newDeviceWaitDetail(sessionCreatedAt time.Time, now time.Time) string {
+	left := sessionCreatedAt.Add(adminapp.NewDeviceWaitPeriod).Sub(now).Round(time.Minute)
+	if left < time.Minute {
+		left = time.Minute
+	}
+	return fmt.Sprintf("This device signed in less than 24 hours ago while other devices are still signed in, so it cannot change the password, create API keys or log out other devices yet. Use a device that has been signed in longer, or try again in %s.", formatWaitDuration(left))
+}
+
+func formatWaitDuration(d time.Duration) string {
+	hours := int(d / time.Hour)
+	minutes := int((d % time.Hour) / time.Minute)
+	if hours == 0 {
+		return fmt.Sprintf("%d minutes", minutes)
+	}
+	return fmt.Sprintf("%dh %dm", hours, minutes)
 }
 
 func (s *Server) sessionContext(r *http.Request) (adminapp.EffectiveAdminContext, error) {

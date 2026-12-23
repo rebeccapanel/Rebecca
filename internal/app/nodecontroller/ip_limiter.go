@@ -19,9 +19,16 @@ import (
 )
 
 const (
-	ipBlockTTLSeconds      = uint32(2 * 60)
+	ipBlockTTLSeconds      = uint32(5 * 60)
 	onlineIPWriteBatchSize = 500
 )
+
+var ipLimitConfirmAfter = 45 * time.Second
+
+var ipExcessSince = struct {
+	sync.Mutex
+	items map[string]time.Time
+}{items: map[string]time.Time{}}
 
 // ponytail: Rebecca runs one master writer; split this into a dedicated DB
 // writer only if multiple master processes become supported.
@@ -398,12 +405,13 @@ func (c Controller) applyIPLimitBlocks(ctx context.Context, nodes []NodeRow) []s
 		return []string{"IP limiter: " + err.Error()}
 	}
 	now := onlineIPClock()
+	confirmed := confirmedExcessBlocks(xrayIPBlocksForLimiterEndpoints(endpoints), now)
 	errs := []string{}
 	for _, node := range nodes {
 		if node.ID <= 0 {
 			continue
 		}
-		blocks := holdIPBlocks(node.ID, xrayIPBlocksForNode(endpoints, node.ID), now)
+		blocks := holdIPBlocks(node.ID, onlyConfirmedBlocks(xrayIPBlocksForNode(endpoints, node.ID), confirmed), now)
 		if !ipBlockApplyDue(node.ID, blocks, now) {
 			continue
 		}
@@ -414,6 +422,58 @@ func (c Controller) applyIPLimitBlocks(ctx context.Context, nodes []NodeRow) []s
 		recordIPBlockApply(node.ID, blocks, now)
 	}
 	return errs
+}
+
+func ipBlockKey(block *nodev1.IPBlockEntry) string {
+	return block.GetUserUid() + "|" + block.GetIp()
+}
+
+func confirmedExcessBlocks(blocks []*nodev1.IPBlockEntry, now time.Time) map[string]struct{} {
+	ipExcessSince.Lock()
+	defer ipExcessSince.Unlock()
+	current := make(map[string]struct{}, len(blocks))
+	confirmed := map[string]struct{}{}
+	for _, block := range blocks {
+		key := ipBlockKey(block)
+		current[key] = struct{}{}
+		since, ok := ipExcessSince.items[key]
+		if !ok {
+			ipExcessSince.items[key] = now
+			since = now
+		}
+		if now.Sub(since) >= ipLimitConfirmAfter {
+			if _, alreadyHeld := heldIPBlock(key, now); !alreadyHeld {
+				logging.Infof(logging.ComponentNode, "IP limit: blocking %s for user %s after %s over the device limit", block.GetIp(), block.GetUserUid(), now.Sub(since).Round(time.Second))
+			}
+			confirmed[key] = struct{}{}
+		}
+	}
+	for key := range ipExcessSince.items {
+		if _, ok := current[key]; !ok {
+			delete(ipExcessSince.items, key)
+		}
+	}
+	return confirmed
+}
+
+func onlyConfirmedBlocks(blocks []*nodev1.IPBlockEntry, confirmed map[string]struct{}) []*nodev1.IPBlockEntry {
+	result := make([]*nodev1.IPBlockEntry, 0, len(blocks))
+	for _, block := range blocks {
+		if _, ok := confirmed[ipBlockKey(block)]; ok {
+			result = append(result, block)
+		}
+	}
+	return result
+}
+
+func heldIPBlock(key string, now time.Time) (*ipBlockHold, bool) {
+	ipBlockHolds.Lock()
+	defer ipBlockHolds.Unlock()
+	hold, ok := ipBlockHolds.items[key]
+	if !ok || !now.Before(hold.expiresAt) {
+		return nil, false
+	}
+	return hold, true
 }
 
 func (c Controller) applyIPBlocksToNode(ctx context.Context, node NodeRow, blocks []*nodev1.IPBlockEntry) error {

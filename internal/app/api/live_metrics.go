@@ -97,7 +97,11 @@ func (s *Server) sendNodesMetricsSnapshot(parent context.Context, conn *websocke
 	}
 	baseNodes := make([]map[string]any, 0, len(base.Nodes))
 	for _, node := range base.Nodes {
-		baseNodes = append(baseNodes, flattenNodeStaticItem(node))
+		item := flattenNodeStaticItem(node)
+		if node.Status == "disabled" || node.Status == "limited" {
+			item["status"] = node.Status
+		}
+		baseNodes = append(baseNodes, item)
 	}
 	if err := websocket.JSON.Send(conn, nodesMetricsMessage{
 		Type:  "nodes.metrics",

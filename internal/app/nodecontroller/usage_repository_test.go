@@ -641,6 +641,52 @@ func TestRepositoryInboundUsageSaturatesWithoutOverflow(t *testing.T) {
 	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'negative'`, 8)
 }
 
+func TestRepositoryNormalizesVirtualTunnelInboundTags(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "virtual-tunnel-inbound-usage.db")+"?_pragma=busy_timeout(30000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	createUsageTables(t, ctx, db)
+	if _, err := db.ExecContext(ctx, `
+INSERT INTO nodes (id, status, usage_coefficient) VALUES (7, 'connected', 1);
+INSERT INTO inbounds (tag) VALUES ('AmneziaWG (Nord US T)'), ('wg-main'), ('gre-main'), ('ov-main');`); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := NewRepository(db, "sqlite")
+	if err := repo.StoreCollectedUsageWithInbounds(ctx, NodeRow{ID: 7, UsageCoefficient: 1}, "", nil, "batch-1", nil, []InboundUsageDelta{
+		{Tag: "__rebecca_awg_tunnel__AmneziaWG (Nord US T)", Up: 100, Down: 200},
+		{Tag: "__rebecca_wg_tunnel__wg-main", Up: 30, Down: 40},
+		{Tag: "__rebecca_gre_tunnel__gre-main", Up: 50, Down: 60},
+		{Tag: "__rebecca_ov_tunnel__ov-main", Up: 70, Down: 80},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Staged queue rows must use the canonical inbound tag so ResetInboundUsage matches.
+	assertInt64(t, db, `SELECT COUNT(*) FROM node_usage_outbound_queue WHERE tag = 'AmneziaWG (Nord US T)' AND inbound_uplink = 100 AND inbound_downlink = 200`, 1)
+
+	// Simulate an already-staged legacy row written before the panel upgrade.
+	if _, err := db.ExecContext(ctx, `
+INSERT INTO node_usage_outbound_queue (node_id, batch_id, tag, uplink, downlink, inbound_uplink, inbound_downlink, created_at)
+VALUES (7, 'legacy-batch', '__rebecca_awg_tunnel__AmneziaWG (Nord US T)', 0, 0, 15, 25, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.FlushStagedUsage(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	assertInt64(t, db, `SELECT uplink FROM inbounds WHERE tag = 'AmneziaWG (Nord US T)'`, 115)
+	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'AmneziaWG (Nord US T)'`, 225)
+	assertInt64(t, db, `SELECT uplink FROM inbounds WHERE tag = 'wg-main'`, 30)
+	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'wg-main'`, 40)
+	assertInt64(t, db, `SELECT uplink FROM inbounds WHERE tag = 'gre-main'`, 50)
+	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'gre-main'`, 60)
+	assertInt64(t, db, `SELECT uplink FROM inbounds WHERE tag = 'ov-main'`, 70)
+	assertInt64(t, db, `SELECT downlink FROM inbounds WHERE tag = 'ov-main'`, 80)
+}
+
 func TestRepositoryFlushesOnHoldUsageWithLongExpireDuration(t *testing.T) {
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "usage-on-hold-long-expire.db")+"?_pragma=busy_timeout(30000)")
