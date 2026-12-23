@@ -42,16 +42,17 @@ func (t *inboundSpeedTracker) record(nodeID int64, pulledAt time.Time, deltas []
 		return
 	}
 	seconds := pulledAt.Sub(previous).Seconds()
-	speeds := make(map[string]InboundSpeed, len(deltas))
-	for _, delta := range deltas {
-		item := speeds[delta.Tag]
+	byTag := aggregateInboundUsageForStage(deltas)
+	speeds := make(map[string]InboundSpeed, len(byTag))
+	for tag, delta := range byTag {
+		var item InboundSpeed
 		if delta.Up > 0 {
-			item.UploadSpeed += uint64(float64(delta.Up) / seconds)
+			item.UploadSpeed = uint64(float64(delta.Up) / seconds)
 		}
 		if delta.Down > 0 {
-			item.DownloadSpeed += uint64(float64(delta.Down) / seconds)
+			item.DownloadSpeed = uint64(float64(delta.Down) / seconds)
 		}
-		speeds[delta.Tag] = item
+		speeds[tag] = item
 	}
 	t.nodes[nodeID] = nodeInboundSpeeds{at: pulledAt, speeds: speeds}
 }

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
 
 const usagePersistBatchSize = 200
@@ -678,7 +680,7 @@ func aggregateOutboundUsageForStage(deltas []OutboundUsageDelta) map[string]Outb
 func aggregateInboundUsageForStage(deltas []InboundUsageDelta) map[string]InboundUsageDelta {
 	byTag := map[string]InboundUsageDelta{}
 	for _, delta := range deltas {
-		tag := strings.TrimSpace(delta.Tag)
+		tag := xrayconfig.CanonicalInboundTag(delta.Tag)
 		if tag == "" {
 			continue
 		}

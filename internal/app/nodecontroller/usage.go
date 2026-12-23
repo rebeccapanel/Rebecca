@@ -13,6 +13,7 @@ import (
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/rebeccapanel/rebecca/internal/app/nodeclient"
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -181,7 +182,7 @@ func (c Controller) collectUsageForNode(
 			}
 			if value > 0 {
 				coefficient := 1.0
-				if tag := strings.TrimSpace(sample.GetInboundTag()); tag != "" {
+				if tag := xrayconfig.CanonicalInboundTag(sample.GetInboundTag()); tag != "" {
 					coefficient = normalizeUsageFactor(inboundCoefficients[tag])
 				}
 				userDeltas = append(userDeltas, UserUsageDelta{UserID: userID, Value: value, Online: true, InboundCoefficient: coefficient})
@@ -228,7 +229,7 @@ func (c Controller) collectUsageForNode(
 			result.OutboundSamples++
 		}
 		for _, sample := range outboundBatch.GetInboundStats() {
-			tag := strings.TrimSpace(sample.GetTag())
+			tag := xrayconfig.CanonicalInboundTag(sample.GetTag())
 			up, upOK := usageUint64ToInt64(sample.GetUp())
 			down, downOK := usageUint64ToInt64(sample.GetDown())
 			if tag == "" || !upOK || !downOK || (up <= 0 && down <= 0) {
