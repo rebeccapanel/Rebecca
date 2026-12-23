@@ -41,6 +41,7 @@ const (
 	maxConcurrentSingleNodeOperations  = 8
 	maxConcurrentRuntimeUserOperations = 32
 	nodeHealthFailureThreshold         = 3
+	healthFailureRecordTimeout         = 10 * time.Second
 	maxNodeOperationID                 = int64(1<<63 - 1)
 )
 
@@ -75,6 +76,15 @@ func (c Controller) recordHealthFailure(ctx context.Context, nodeID int64, err e
 		_ = c.repo.SetDegraded(ctx, nodeID, err.Error())
 	}
 	return failures
+}
+
+func (c Controller) recordHealthFailureIfCurrent(ctx context.Context, node NodeRow, client *nodeclient.Client, nodeID int64, err error) {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), healthFailureRecordTimeout)
+	defer cancel()
+	if release, current := c.lockCurrentTransportResult(recordCtx, node, client); current {
+		c.recordHealthFailure(recordCtx, nodeID, err)
+		release()
+	}
 }
 
 func (c Controller) clearHealthFailures(nodeID int64) {
@@ -275,19 +285,13 @@ func (c Controller) fullSyncOperationIDs(ctx context.Context, nodeID int64) ([]i
 func (c Controller) Health(ctx context.Context, req Request) (RuntimeResult, error) {
 	client, node, err := c.dial(ctx, req.NodeID)
 	if err != nil {
-		if release, current := c.lockCurrentTransportResult(ctx, node, client); current {
-			c.recordHealthFailure(ctx, req.NodeID, err)
-			release()
-		}
+		c.recordHealthFailureIfCurrent(ctx, node, client, req.NodeID, err)
 		return RuntimeResult{}, friendlyNodeError("health", req.NodeID, err)
 	}
 
 	res, err := client.Control().Health(ctx, &nodev1.HealthRequest{IncludeMetrics: true})
 	if err != nil {
-		if release, current := c.lockCurrentTransportResult(ctx, node, client); current {
-			c.recordHealthFailure(ctx, req.NodeID, err)
-			release()
-		}
+		c.recordHealthFailureIfCurrent(ctx, node, client, req.NodeID, err)
 		return RuntimeResult{}, friendlyNodeError("health", req.NodeID, err)
 	}
 	release, current := c.lockCurrentTransportResult(ctx, node, client)
@@ -311,19 +315,13 @@ func (c Controller) Health(ctx context.Context, req Request) (RuntimeResult, err
 func (c Controller) Metrics(ctx context.Context, req Request) (RuntimeResult, error) {
 	client, node, err := c.dial(ctx, req.NodeID)
 	if err != nil {
-		if release, current := c.lockCurrentTransportResult(ctx, node, client); current {
-			c.recordHealthFailure(ctx, req.NodeID, err)
-			release()
-		}
+		c.recordHealthFailureIfCurrent(ctx, node, client, req.NodeID, err)
 		return RuntimeResult{}, friendlyNodeError("metrics", req.NodeID, err)
 	}
 
 	res, err := client.Runtime().Metrics(ctx, &nodev1.MetricsRequest{IncludeRuntime: true})
 	if err != nil {
-		if release, current := c.lockCurrentTransportResult(ctx, node, client); current {
-			c.recordHealthFailure(ctx, req.NodeID, err)
-			release()
-		}
+		c.recordHealthFailureIfCurrent(ctx, node, client, req.NodeID, err)
 		return RuntimeResult{}, friendlyNodeError("metrics", req.NodeID, err)
 	}
 	release, current := c.lockCurrentTransportResult(ctx, node, client)
