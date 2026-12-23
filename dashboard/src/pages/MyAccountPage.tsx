@@ -3,6 +3,7 @@ import { Badge } from "components/ui/badge";
 import { Button } from "components/ui/button";
 import { Spinner } from "components/ui/spinner";
 import { toast } from "components/ui/sonner";
+import { generateErrorMessage } from "utils/toastHandler";
 import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { Clipboard, Eye, EyeOff, Key, Plus, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
@@ -459,7 +460,7 @@ export const MyAccountPage: FC = () => {
 			if (result?.api_key) setClipboardValue(result.api_key);
 			toast.success(t("myaccount.apiKeyCreated"));
 			setGeneratedKey(result?.api_key ?? "");
-		},
+		},		onError: (error) => generateErrorMessage(error, toast),
 	});
 
 	const deleteKeyMutation = useMutation({
@@ -468,7 +469,7 @@ export const MyAccountPage: FC = () => {
 			queryClient.invalidateQueries({ queryKey: ["myaccount-api-keys"] });
 			toast.success(t("myaccount.apiKeyDeleted"));
 			closeDeleteDialog();
-		},
+		},		onError: (error) => generateErrorMessage(error, toast),
 	});
 
 	const closeCreateDialog = () => {
