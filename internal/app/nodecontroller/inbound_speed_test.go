@@ -37,3 +37,31 @@ func TestInboundSpeedTrackerSumsNodesAndDropsStaleOnes(t *testing.T) {
 		t.Fatalf("stale nodes must be ignored, got %v", got)
 	}
 }
+
+func TestInboundSpeedTrackerCanonicalizesVirtualTunnelTags(t *testing.T) {
+	tracker := newInboundSpeedTracker()
+	start := time.Unix(1_700_000_000, 0)
+	tracker.record(1, start, nil)
+	tracker.record(1, start.Add(5*time.Second), []InboundUsageDelta{
+		{Tag: "__rebecca_awg_tunnel__AmneziaWG (Nord US T)", Up: 500, Down: 1500},
+		{Tag: "__rebecca_wg_tunnel__wg-edge", Up: 100, Down: 200},
+		{Tag: "__rebecca_gre_tunnel__gre-edge", Up: 250, Down: 500},
+	})
+
+	snapshot := tracker.snapshot(start.Add(5 * time.Second))
+	if len(snapshot) != 3 {
+		t.Fatalf("unexpected snapshot keys: %+v", snapshot)
+	}
+	if got := snapshot["AmneziaWG (Nord US T)"]; got.UploadSpeed != 100 || got.DownloadSpeed != 300 {
+		t.Fatalf("AWG speed = %+v, want upload 100 download 300", got)
+	}
+	if got := snapshot["wg-edge"]; got.UploadSpeed != 20 || got.DownloadSpeed != 40 {
+		t.Fatalf("WG speed = %+v, want upload 20 download 40", got)
+	}
+	if got := snapshot["gre-edge"]; got.UploadSpeed != 50 || got.DownloadSpeed != 100 {
+		t.Fatalf("GRE speed = %+v, want upload 50 download 100", got)
+	}
+	if _, leaked := snapshot["__rebecca_awg_tunnel__AmneziaWG (Nord US T)"]; leaked {
+		t.Fatalf("internal runtime tunnel tag leaked into speeds: %+v", snapshot)
+	}
+}
