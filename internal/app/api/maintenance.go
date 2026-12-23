@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -181,9 +182,34 @@ func (s *Server) resolveNodeUpdateVersion(ctx context.Context, nodeID int64, cha
 			}
 			return "", systemapp.MaintenanceError{Status: status, Detail: err.Error()}
 		}
-		if item.NodeUpdateChannel != nil {
-			currentChannel = *item.NodeUpdateChannel
+		currentChannel = reportedNodeUpdateChannel(item)
+		if currentChannel == "" {
+			return "", systemapp.MaintenanceError{Status: http.StatusUnprocessableEntity, Detail: "This node did not report its update channel or version; choose Latest or Dev"}
 		}
 	}
 	return systemapp.ResolveUpdateVersion(ctx, s.maintenanceService().Updates, systemapp.NodeUpdateRepo, channel, version, currentChannel)
+}
+
+var nodeReleaseVersionPattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+`)
+
+func reportedNodeUpdateChannel(item nodecontroller.NodeListItem) string {
+	if item.NodeUpdateChannel != nil {
+		switch strings.ToLower(strings.TrimSpace(*item.NodeUpdateChannel)) {
+		case "dev":
+			return "dev"
+		case "latest", "stable", "release":
+			return "latest"
+		}
+	}
+	if item.NodeServiceVersion == nil {
+		return ""
+	}
+	version := strings.ToLower(strings.TrimSpace(*item.NodeServiceVersion))
+	switch {
+	case version == "dev" || strings.HasPrefix(version, "dev-"):
+		return "dev"
+	case nodeReleaseVersionPattern.MatchString(version):
+		return "latest"
+	}
+	return ""
 }
