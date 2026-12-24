@@ -33,6 +33,15 @@ type Monitoring struct {
 	TimeoutSeconds  *int   `json:"timeout_seconds,omitempty"`
 }
 
+// EffectiveMonitoring applies the same defaults and checks at render time,
+// after unavailable members have been filtered out.
+func (g Group) EffectiveMonitoring(outbounds int) (Monitoring, error) {
+	if outbounds < 1 {
+		return Monitoring{}, errors.New("monitoring requires at least one outbound")
+	}
+	return g.Monitoring.normalize(g.Strategy, g.FallbackHostID != nil, outbounds)
+}
+
 func (m Monitoring) normalize(strategy string, fallback bool, outbounds int) (Monitoring, error) {
 	required := fallback
 	switch strategy {

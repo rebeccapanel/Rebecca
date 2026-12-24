@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
@@ -34,7 +35,32 @@ func TestXrayCompositeWithOfficialXray(t *testing.T) {
 			if binary == "" {
 				t.Skipf("set %s to the official Xray binary", tc.env)
 			}
-			testCompositeRouting(t, binary, tc.current)
+			service, req := newCompositeSubscriptionTestService(t)
+			format := "v2ray-json"
+			if tc.current {
+				format = "xray-json"
+			}
+			for _, strategy := range []string{
+				compositehost.StrategyRandom, compositehost.StrategyRoundRobin,
+				compositehost.StrategyLeastPing, compositehost.StrategyLeastLoad,
+			} {
+				t.Run(strategy, func(t *testing.T) {
+					if _, err := service.repo.db.Exec(`UPDATE service_composite_hosts SET strategy = ?, monitoring = '{}' WHERE id = 10`, strategy); err != nil {
+						t.Fatal(err)
+					}
+					body := compositeSubscriptionBody(t, service, req, format)
+					var configs []map[string]any
+					if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 1 {
+						t.Fatalf("expected one composite profile, got %d: %v", len(configs), err)
+					}
+					balancers := listOfMaps(mapValue(configs[0]["routing"])["balancers"])
+					if len(balancers) != 1 || mapValue(balancers[0]["strategy"])["type"] != strategy {
+						t.Fatalf("expected a %s balancer, got %v", strategy, balancers)
+					}
+					assertOfficialXraySubscription(t, binary, body)
+				})
+			}
+			t.Run("live", func(t *testing.T) { testCompositeRouting(t, binary, tc.current) })
 		})
 	}
 }
@@ -55,11 +81,11 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 	}
 
 	const destination = "http://127.0.0.1:8080"
-	profile := xrayCompositeProfile{
-		id: 7, name: "Auto", fallbackHostID: 12,
-		probeURL: destination + "/health", probeInterval: 200 * time.Millisecond,
+	profile := compositehost.Group{
+		ID: new(int64(7)), Name: "Auto", Strategy: compositehost.StrategyRoundRobin, FallbackHostID: new(int64(12)),
+		Monitoring: compositehost.Monitoring{URL: destination + "/health", IntervalSeconds: new(1)},
 	}
-	config, err := profile.roundRobin(compositeTestRoutes(t, ports[1:], current))
+	config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), profile, compositeTestRoutes(t, ports[1:], current))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-	"time"
+
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 )
 
 const compositeTestUUID = "11111111-1111-4111-8111-111111111111"
@@ -24,12 +25,12 @@ func compositeTestRoutes(t *testing.T, ports []int, current bool) []xrayComposit
 }
 
 func TestXrayCompositeRoundRobin(t *testing.T) {
-	profile := xrayCompositeProfile{
-		id: 7, name: "Auto", fallbackHostID: 12,
-		probeURL: "http://127.0.0.1/health", probeInterval: 30 * time.Second,
+	profile := compositehost.Group{
+		ID: new(int64(7)), Name: "Auto", Strategy: compositehost.StrategyRoundRobin, FallbackHostID: new(int64(12)),
+		Monitoring: compositehost.Monitoring{URL: "http://127.0.0.1/health", IntervalSeconds: new(30)},
 	}
 	routes := compositeTestRoutes(t, []int{443, 8443, 9443}, false)
-	config, err := profile.roundRobin(routes)
+	config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), profile, routes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +65,13 @@ func TestXrayCompositeRoundRobin(t *testing.T) {
 	if !reflect.DeepEqual(balancer["selector"], []string{"rb-7-m-"}) || !reflect.DeepEqual(probe["subjectSelector"], balancer["selector"]) {
 		t.Fatalf("balancer and probe must select the same members: %v, %v", balancer, probe)
 	}
-	if probe["probeURL"] != profile.probeURL || probe["probeInterval"] != "30s" || probe["enableConcurrency"] != true {
+	if probe["probeURL"] != profile.Monitoring.URL || probe["probeInterval"] != "30s" || probe["enableConcurrency"] != true {
 		t.Fatalf("unexpected probe settings: %v", probe)
 	}
 }
 
 func TestXrayCompositeFallbackUsesFirstEligibleRoute(t *testing.T) {
-	profile := xrayCompositeProfile{id: 7, fallbackHostID: 12, probeURL: "http://127.0.0.1/health", probeInterval: time.Minute}
+	profile := compositehost.Group{ID: new(int64(7)), Strategy: compositehost.StrategyLeastPing}
 	routes := compositeTestRoutes(t, []int{443, 8443, 9443}, false)
 	routes[2].hostID = 12
 	for _, tc := range []struct {
@@ -83,8 +84,11 @@ func TestXrayCompositeFallbackUsesFirstEligibleRoute(t *testing.T) {
 		{"no preference", 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			profile.fallbackHostID = tc.hostID
-			config, err := profile.roundRobin(routes)
+			profile.FallbackHostID = nil
+			if tc.hostID != 0 {
+				profile.FallbackHostID = &tc.hostID
+			}
+			config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), profile, routes)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,22 +100,76 @@ func TestXrayCompositeFallbackUsesFirstEligibleRoute(t *testing.T) {
 	}
 }
 
+func TestXrayCompositeMonitoring(t *testing.T) {
+	routes := compositeTestRoutes(t, []int{443, 8443}, false)
+	for _, tc := range []struct {
+		strategy string
+		monitor  compositehost.Monitoring
+		want     string
+	}{
+		{compositehost.StrategyRandom, compositehost.Monitoring{}, ""},
+		{compositehost.StrategyRoundRobin, compositehost.Monitoring{}, ""},
+		{compositehost.StrategyRandom, compositehost.Monitoring{Enabled: new(true)}, "observatory"},
+		{compositehost.StrategyLeastPing, compositehost.Monitoring{}, "observatory"},
+		{compositehost.StrategyLeastLoad, compositehost.Monitoring{
+			URL: "https://probe.example/check", IntervalSeconds: new(10), Sampling: new(4), TimeoutSeconds: new(2),
+		}, "burstObservatory"},
+	} {
+		t.Run(tc.strategy+"/"+tc.want, func(t *testing.T) {
+			group := compositehost.Group{ID: new(int64(7)), Strategy: tc.strategy, Monitoring: tc.monitor}
+			config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), group, routes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			balancer := listOfMaps(mapValue(config["routing"])["balancers"])[0]
+			if mapValue(balancer["strategy"])["type"] != tc.strategy {
+				t.Fatalf("unexpected strategy: %v", balancer)
+			}
+			for _, key := range []string{"observatory", "burstObservatory"} {
+				if _, exists := config[key]; exists != (tc.want == key) {
+					t.Fatalf("unexpected %s presence: %t", key, exists)
+				}
+			}
+			if tc.want == "" {
+				if _, ok := balancer["fallbackTag"]; ok {
+					t.Fatal("unmonitored profiles cannot specify fallbackTag")
+				}
+				return
+			}
+			probe := mapValue(config[tc.want])
+			if balancer["fallbackTag"] != "rb-7-m-000001" || !reflect.DeepEqual(probe["subjectSelector"], balancer["selector"]) {
+				t.Fatalf("unexpected fallback or probe scope: %v, %v", balancer, probe)
+			}
+			if tc.want == "burstObservatory" {
+				want := map[string]any{"destination": tc.monitor.URL, "interval": "10s", "sampling": 4, "timeout": "2s"}
+				if !reflect.DeepEqual(probe["pingConfig"], want) {
+					t.Fatalf("unexpected pingConfig: %v", probe)
+				}
+			} else if probe["probeInterval"] != "30s" || probe["enableConcurrency"] != true {
+				t.Fatalf("unexpected probe defaults: %v", probe)
+			}
+		})
+	}
+}
+
 func TestXrayCompositeRejectsIncompleteBalancer(t *testing.T) {
-	profile := xrayCompositeProfile{probeURL: "http://127.0.0.1/health", probeInterval: time.Minute}
+	profile := compositehost.Group{ID: new(int64(7)), Strategy: compositehost.StrategyRoundRobin}
 	routes := compositeTestRoutes(t, []int{443, 8443}, false)
 	for _, tc := range []struct {
 		name    string
-		profile xrayCompositeProfile
+		profile compositehost.Group
 		routes  []xrayCompositeRoute
 	}{
 		{"empty", profile, nil},
 		{"single route", profile, routes[:1]},
 		{"missing outbound", profile, []xrayCompositeRoute{routes[0], {}}},
-		{"missing probe URL", xrayCompositeProfile{probeInterval: time.Minute}, routes},
-		{"missing interval", xrayCompositeProfile{probeURL: profile.probeURL}, routes},
+		{"missing id", compositehost.Group{Strategy: compositehost.StrategyRoundRobin}, routes},
+		{"unknown strategy", compositehost.Group{ID: profile.ID, Strategy: "unknown"}, routes},
+		{"disabled monitor with fallback", compositehost.Group{ID: profile.ID, Strategy: profile.Strategy, FallbackHostID: new(int64(12)), Monitoring: compositehost.Monitoring{Enabled: new(false)}}, routes},
+		{"invalid burst interval", compositehost.Group{ID: profile.ID, Strategy: compositehost.StrategyLeastLoad, Monitoring: compositehost.Monitoring{IntervalSeconds: new(1)}}, routes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if config, err := tc.profile.roundRobin(tc.routes); err == nil || config != nil {
+			if config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), tc.profile, tc.routes); err == nil || config != nil {
 				t.Fatalf("expected no config and an error, got %v, %v", config, err)
 			}
 		})
@@ -121,9 +179,8 @@ func TestXrayCompositeRejectsIncompleteBalancer(t *testing.T) {
 // Measure conversion of existing links through serialization of one profile.
 // Include sizes above the service limit so the cost can be reassessed.
 func BenchmarkXrayCompositeProfile(b *testing.B) {
-	profile := xrayCompositeProfile{
-		id: 7, name: "Auto", fallbackHostID: 2,
-		probeURL: "https://www.google.com/generate_204", probeInterval: 30 * time.Second,
+	profile := compositehost.Group{
+		ID: new(int64(7)), Name: "Auto", Strategy: compositehost.StrategyRoundRobin, FallbackHostID: new(int64(2)),
 	}
 	for _, size := range []int{8, 16, 32, 64, 128} {
 		b.Run(fmt.Sprintf("%d", size), func(b *testing.B) {
@@ -142,7 +199,7 @@ func BenchmarkXrayCompositeProfile(b *testing.B) {
 					}
 					routes[i] = xrayCompositeRoute{hostID: int64(i + 1), outbound: outbound}
 				}
-				config, err := profile.roundRobin(routes)
+				config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), profile, routes)
 				if err != nil {
 					b.Fatal(err)
 				}

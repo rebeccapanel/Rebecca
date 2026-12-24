@@ -1,0 +1,90 @@
+package user
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
+)
+
+func TestXrayCompositeTemplateRouting(t *testing.T) {
+	group := compositehost.Group{ID: new(int64(7)), Strategy: compositehost.StrategyRandom}
+	routes := compositeTestRoutes(t, []int{443, 8443}, false)
+	for _, tc := range []struct {
+		name, first, last string
+		wantRules         int
+	}{
+		{"append default", `"port":53`, `"domain":["example.org"]`, 4},
+		{"reuse proxy default", `"ip":["127.0.0.1"]`, `"network":"tcp,udp"`, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			template := jsonMap(`{
+				"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"block","protocol":"blackhole"}],
+				"routing":{
+					"domainStrategy":"IPIfNonMatch",
+					"balancers":[{"tag":"local","selector":["direct"]}],
+					"rules":[
+						{` + tc.first + `,"balancerTag":"local"},
+						{"network":"tcp,udp","protocol":["bittorrent"],"outboundTag":"block"},
+						{` + tc.last + `,"outboundTag":"proxy","ruleTag":"custom"}
+					]
+				}
+			}`)
+			config, err := buildXrayCompositeProfile(template, group, routes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outbounds := listOfMaps(config["outbounds"])
+			if len(outbounds) != 4 || outbounds[0]["tag"] != "rb-7-m-000001" || outbounds[2]["tag"] != "direct" || outbounds[3]["tag"] != "block" {
+				t.Fatal("expected members first, followed by template outbounds in order")
+			}
+			routing := mapValue(config["routing"])
+			balancers, rules := listOfMaps(routing["balancers"]), listOfMaps(routing["rules"])
+			if routing["domainStrategy"] != "IPIfNonMatch" || len(balancers) != 2 || balancers[0]["tag"] != "local" {
+				t.Fatalf("lost template routing: %v", routing)
+			}
+			if len(rules) != tc.wantRules || rules[0]["balancerTag"] != "local" || rules[1]["outboundTag"] != "block" ||
+				rules[2]["ruleTag"] != "custom" || rules[2]["outboundTag"] != nil || rules[2]["balancerTag"] != "rb-7" ||
+				rules[tc.wantRules-1]["balancerTag"] != "rb-7" || rules[tc.wantRules-1]["network"] != "tcp,udp" {
+				t.Fatalf("unexpected routing rules: %v", rules)
+			}
+		})
+	}
+}
+
+func TestXrayCompositeTemplateConflicts(t *testing.T) {
+	group := compositehost.Group{ID: new(int64(7)), Strategy: compositehost.StrategyRandom}
+	routes := compositeTestRoutes(t, []int{443, 8443}, false)
+	for _, tc := range []struct{ name, template, want string }{
+		{"script", `{"routing":{"script":"foo"}}`, "routing.script"},
+		{"observatory", `{"observatory":{}}`, "observatory"},
+		{"burst", `{"burstObservatory":{}}`, "burstObservatory"},
+		{"outbound", `{"outbounds":[{"tag":"rb-7-m-private"}]}`, "conflicts"},
+		{"duplicate proxy", `{"outbounds":[{"tag":"proxy"}]}`, "conflicts"},
+		{"chain", `{"outbounds":[{"streamSettings":{"sockopt":{"dialerProxy":"proxy"}}}]}`, "single proxy"},
+		{"balancer", `{"routing":{"balancers":[{"tag":"rb-7","selector":["direct"]}]}}`, "conflicts"},
+		{"fallback", `{"routing":{"balancers":[{"tag":"old","selector":["direct"],"fallbackTag":"proxy"}]}}`, "conflicts"},
+		{"short selector", `{"routing":{"balancers":[{"selector":["rb-"]}]}}`, "overlaps"},
+		{"long selector", `{"routing":{"balancers":[{"selector":["rb-7-m-000"]}]}}`, "overlaps"},
+		{"empty selector", `{"routing":{"balancers":[{"selector":["direct",""]}]}}`, "empty selector"},
+		{"two targets", `{"routing":{"rules":[{"outboundTag":"proxy","balancerTag":"other","port":53}]}}`, "conflicting"},
+		{"default direct", `{"routing":{"rules":[{"network":"tcp,udp","outboundTag":"direct"}]}}`, "catch-all"},
+		{"empty conditions", `{"routing":{"rules":[{"network":"UDP,TCP","ip":[],"domain":[],"attrs":{},"outboundTag":"block"}]}}`, "catch-all"},
+		{"full ports", `{"routing":{"rules":[{"port":"1-65535","outboundTag":"direct"}]}}`, "catch-all"},
+		{"second DNS pass", `{"routing":{"domainStrategy":"IPIfNonMatch","rules":[{"ip":["127.0.0.1"],"outboundTag":"direct"}]}}`, "IPIfNonMatch"},
+		{"bad rule", `{"routing":{"rules":[null]}}`, "routing.rules[0]"},
+		{"bad list", `{"outbounds":{}}`, "outbounds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var template map[string]any
+			if err := json.Unmarshal([]byte(tc.template), &template); err != nil {
+				t.Fatal(err)
+			}
+			config, err := buildXrayCompositeProfile(template, group, routes)
+			if config != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected no config and an error containing %q, got %v, %v", tc.want, config, err)
+			}
+		})
+	}
+}
