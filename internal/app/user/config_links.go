@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,18 +125,94 @@ func BuildConfigLinks(
 		hostsByTag[host.host.InboundTag] = append(hostsByTag[host.host.InboundTag], host)
 	}
 
+	bindings, err := configTagBindings(item, inbounds, inboundOrder, hostsByTag, masks)
+	if err != nil {
+		return ConfigLinksResponse{}, err
+	}
 	formatVariables := configFormatVariables(item)
+	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}}
+	var members map[int64]*hostLinkSource
+	if len(item.compositeHosts) > 0 {
+		// Retain per-host settings only for members of this service's groups.
+		members = make(map[int64]*hostLinkSource)
+		for _, group := range item.compositeHosts {
+			for _, member := range group.Members {
+				members[member.HostID] = nil
+			}
+		}
+	}
+
+	// Walk the personalized host order once. Only hosts with a usable binding
+	// can supply a composite route, even when several hosts share a tag.
+	for _, selected := range selectedHosts {
+		host := selected.host
+		inbound, ok := inbounds[host.InboundTag]
+		if !ok {
+			continue
+		}
+		if normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) == "wireguard" {
+			variables := hostLinkVariables(formatVariables, inbound, "wireguard")
+			remark, address, effective, ok := effectiveInboundForHost(wildcardSalt, variables, inbound, host)
+			if !ok {
+				continue
+			}
+			link, err := buildWGShareLink(item, remark, address, effective, host)
+			if err != nil {
+				return ConfigLinksResponse{}, err
+			}
+			if link != "" {
+				result.Links = append(result.Links, link)
+				metadata := configLinkMetadata(effective)
+				metadata.hostID = host.ID
+				result.Metadata = append(result.Metadata, metadata)
+			}
+			continue
+		}
+		binding, ok := bindings[host.InboundTag]
+		if !ok {
+			continue
+		}
+		source := hostLinkSource{
+			host: host, inbound: inbound, settings: binding.settings, wildcardSalt: wildcardSalt,
+			variables: hostLinkVariables(formatVariables, inbound, binding.protocol),
+		}
+		routes, err := source.build(nil)
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		for _, route := range routes {
+			result.Links = append(result.Links, route.link)
+			result.Metadata = append(result.Metadata, route.metadata)
+		}
+		if _, needed := members[host.ID]; needed {
+			source.inherited = routes
+			members[host.ID] = new(source)
+		}
+	}
+	if reverse {
+		slices.Reverse(result.Links)
+		slices.Reverse(result.Metadata)
+	}
+	if len(item.compositeHosts) > 0 {
+		result.composites, err = buildCompositeLinks(item.compositeHosts, members)
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+	}
+	return result, nil
+}
+
+type tagBinding struct {
+	settings map[string]any
+	protocol string
+}
+
+func configTagBindings(item ConfigLinkUser, inbounds map[string]ResolvedInbound, inboundOrder []string, hostsByTag map[string][]configHost, masks map[string][]byte) (map[string]tagBinding, error) {
 	proxies := mergeServiceProxies(
 		item.Proxies,
 		virtualServiceProxies(item.ServiceID, inbounds, inboundOrder, hostsByTag),
 	)
 
-	links := make([]string, 0)
-	metadata := make([]ConfigLinkMetadata, 0)
-	type tagBinding struct {
-		settings map[string]any
-		protocol string
-	}
 	// Resolve, per inbound tag, which proxy (protocol) and runtime settings it
 	// belongs to. A tag maps to a single protocol, so first match wins.
 	bindings := make(map[string]tagBinding)
@@ -146,7 +223,7 @@ func BuildConfigLinks(
 		}
 		settings, err := runtimeProxySettings(proxy.Settings, protocol, item.CredentialKey, item.Flow, masks)
 		if err != nil {
-			return ConfigLinksResponse{}, err
+			return nil, err
 		}
 		if protocol == "ssh" {
 			settings["username"] = item.Username
@@ -179,70 +256,19 @@ func BuildConfigLinks(
 		}
 	}
 
-	// Emit links following the service's configured host order (host-major).
-	// Iterating per protocol instead would group configs by protocol and, for
-	// virtual proxies whose protocols are sorted alphabetically, pull some
-	// protocols (e.g. shadowsocks) to the top regardless of the service order.
-	for _, selected := range selectedHosts {
-		host := selected.host
-		inbound, ok := inbounds[host.InboundTag]
-		if !ok {
-			continue
-		}
-		if normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) == "wireguard" {
-			inboundVariables := cloneFormatVariables(formatVariables)
-			inboundVariables["PROTOCOL"] = "wireguard"
-			inboundVariables["protocol"] = "wireguard"
-			inboundVariables["TRANSPORT"] = configTransportName(inbound)
-			inboundVariables["transport"] = strings.ToLower(inboundVariables["TRANSPORT"])
-			remark, address, effective, ok := effectiveInboundForHost(wildcardSalt, inboundVariables, inbound, host)
-			if !ok {
-				continue
-			}
-			link, err := buildWGShareLink(item, remark, address, effective, host)
-			if err != nil {
-				return ConfigLinksResponse{}, err
-			}
-			if link != "" {
-				links = append(links, link)
-				metadata = append(metadata, configLinkMetadata(effective))
-			}
-			continue
-		}
-		binding, ok := bindings[host.InboundTag]
-		if !ok {
-			continue
-		}
-		inboundVariables := cloneFormatVariables(formatVariables)
-		inboundVariables["PROTOCOL"] = strings.ToUpper(binding.protocol)
-		inboundVariables["protocol"] = binding.protocol
-		inboundVariables["TRANSPORT"] = configTransportName(inbound)
-		inboundVariables["transport"] = strings.ToLower(inboundVariables["TRANSPORT"])
-		remark, address, effective, ok := effectiveInboundForHost(wildcardSalt, inboundVariables, inbound, host)
-		if !ok {
-			continue
-		}
-		for _, port := range inboundLinkPorts(effective) {
-			variant := copyInbound(effective)
-			variant["port"] = port
-			link, err := buildShareLink(remark, address, variant, binding.settings)
-			if err != nil {
-				return ConfigLinksResponse{}, err
-			}
-			if link != "" {
-				links = append(links, link)
-				metadata = append(metadata, configLinkMetadata(variant))
-			}
-		}
-	}
+	return bindings, nil
+}
 
-	if reverse {
-		for i, j := 0, len(links)-1; i < j; i, j = i+1, j-1 {
-			links[i], links[j] = links[j], links[i]
-			metadata[i], metadata[j] = metadata[j], metadata[i]
-		}
+func hostLinkVariables(base map[string]string, inbound ResolvedInbound, protocol string) map[string]string {
+	variables := cloneFormatVariables(base)
+	variables["PROTOCOL"] = strings.ToUpper(protocol)
+	if protocol == "wireguard" {
+		variables["PROTOCOL"] = protocol
 	}
-	return ConfigLinksResponse{Links: links, Metadata: metadata}, nil
+	variables["protocol"] = protocol
+	variables["TRANSPORT"] = configTransportName(inbound)
+	variables["transport"] = strings.ToLower(variables["TRANSPORT"])
+	return variables
 }
 
 func configLinkMetadata(inbound ResolvedInbound) ConfigLinkMetadata {

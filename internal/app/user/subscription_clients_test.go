@@ -869,6 +869,27 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			host_id INTEGER,
 			sort BIGINT DEFAULT 0
 		)`,
+		`CREATE TABLE service_composite_hosts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			service_id INTEGER NOT NULL,
+			name VARCHAR(256) NOT NULL,
+			sort INTEGER NOT NULL DEFAULT 0,
+			strategy VARCHAR(16) NOT NULL,
+			fallback_host_id INTEGER NULL,
+			monitoring TEXT NOT NULL,
+			show_members_in_xray INTEGER NOT NULL DEFAULT 0,
+			other_clients VARCHAR(16) NOT NULL DEFAULT 'expand',
+			FOREIGN KEY(service_id) REFERENCES services(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE service_composite_host_members (
+			composite_id INTEGER NOT NULL,
+			host_id INTEGER NOT NULL,
+			sort INTEGER NOT NULL DEFAULT 0,
+			mode VARCHAR(16) NOT NULL,
+			options TEXT NOT NULL,
+			PRIMARY KEY (composite_id, host_id),
+			FOREIGN KEY(composite_id) REFERENCES service_composite_hosts(id) ON DELETE CASCADE
+		)`,
 		`CREATE TABLE wireguard_peer_addresses (
 			inbound_tag TEXT,
 			user_id INTEGER,

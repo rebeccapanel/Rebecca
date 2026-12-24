@@ -222,6 +222,12 @@ func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderReq
 	}
 	if remark := subscriptionPlaceholderRemark(user, settings); remark != "" {
 		user = redactPlaceholderUser(user, remark)
+	} else {
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser})
+		if err != nil {
+			return nil, err
+		}
+		user.Links = links.Links
 	}
 	announce, announceURL := subscriptionAnnounce(user, settings, req.URL)
 	vpnInfo, err := s.subscriptionVPNInfo(ctx, user, req.URL, settings)
@@ -506,7 +512,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 	if placeholderRemark != "" {
 		connectable = ConfigLinksResponse{Links: []string{subscriptionPlaceholderLink(placeholderRemark, config.Format)}, Metadata: []ConfigLinkMetadata{{}}}
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, Reverse: config.Reverse})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, Reverse: config.Reverse})
 		if err != nil {
 			return "", err
 		}
@@ -648,14 +654,19 @@ func connectableSubscriptionLinks(links []string) []string {
 	return connectableConfigLinks(ConfigLinksResponse{Links: links}).Links
 }
 
+func connectableConfigLink(link string) bool {
+	parsed, err := parseSubscriptionShareURL(link)
+	return err != nil || !strings.EqualFold(parsed.Hostname(), "x")
+}
+
 func connectableConfigLinks(response ConfigLinksResponse) ConfigLinksResponse {
 	filtered := ConfigLinksResponse{
-		Links:    make([]string, 0, len(response.Links)),
-		Metadata: make([]ConfigLinkMetadata, 0, len(response.Links)),
+		Links:      make([]string, 0, len(response.Links)),
+		Metadata:   make([]ConfigLinkMetadata, 0, len(response.Links)),
+		composites: response.composites,
 	}
 	for i, link := range response.Links {
-		parsed, err := parseSubscriptionShareURL(link)
-		if err == nil && strings.EqualFold(parsed.Hostname(), "x") {
+		if !connectableConfigLink(link) {
 			continue
 		}
 		filtered.Links = append(filtered.Links, link)
@@ -779,10 +790,10 @@ func (s Service) subscriptionTemplateContent(ctx context.Context, templateKey st
 }
 
 func (r Repository) subscriptionUserByID(ctx context.Context, id int64) (UserDetail, error) {
-	return r.UserGet(ctx, UserGetRequest{
+	return r.userGet(ctx, UserGetRequest{
 		UserID: id,
 		Admin:  AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
-	})
+	}, false)
 }
 
 func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
@@ -1205,7 +1216,7 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 	if placeholderRemark != "" {
 		rawLinks = append(rawLinks, subscriptionPlaceholderLink(placeholderRemark, "v2ray"))
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser})
 		if err != nil {
 			return "", err
 		}

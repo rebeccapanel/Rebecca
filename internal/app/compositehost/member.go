@@ -8,6 +8,32 @@ import (
 
 var errTooManyOutbounds = fmt.Errorf("a group may contain at most %d outbounds after expanding addresses, SNIs and ports", MaxOutbounds)
 
+// Selections checks stored choices against the current host before expanding
+// them. A nil result without an error means reuse the host's ordinary links.
+// The caller expands each pair over the effective ports.
+func (m Member) Selections(h HostOptions) ([]Pair, error) {
+	m, count, err := m.normalize(h)
+	if err != nil {
+		return nil, err
+	}
+	switch m.Mode {
+	case ModeInherit:
+		return nil, nil
+	case ModePairs:
+		return m.Pairs, nil
+	}
+	if len(m.SNIs) == 0 {
+		m.SNIs = []string{""}
+	}
+	pairs := make([]Pair, 0, count/h.PortCount)
+	for _, address := range m.Addresses {
+		for _, sni := range m.SNIs {
+			pairs = append(pairs, Pair{Address: address, SNI: sni})
+		}
+	}
+	return pairs, nil
+}
+
 // normalize counts the product before allocating selections. The order in
 // each list is significant for both round-robin and fallback selection.
 func (m Member) normalize(h HostOptions) (Member, int, error) {

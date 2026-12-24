@@ -3,6 +3,7 @@ package user
 import (
 	"encoding/json"
 
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
 )
 
@@ -62,17 +63,33 @@ type ConfigLinksRequest struct {
 }
 
 type ConfigLinksResponse struct {
-	Links    []string             `json:"links"`
-	Metadata []ConfigLinkMetadata `json:"-"`
+	Links      []string             `json:"links"`
+	Metadata   []ConfigLinkMetadata `json:"-"`
+	composites []compositeConfigLinks
 }
 
 type ConfigLinkMetadata struct {
+	hostID         int64
 	FinalMask      map[string]any
 	MuxEnabled     bool
 	ClientSettings map[string]any
 }
 
+// Keep explicit member links private until the subscription format is known.
+// Each route carries its own settings, including when a host has several ports.
+type configRoute struct {
+	link     string
+	metadata ConfigLinkMetadata
+}
+
+type compositeConfigLinks struct {
+	group  compositehost.Group
+	routes []configRoute
+	before int // number of visible standalone links preceding this profile
+}
+
 type ConfigLinkUser struct {
+	compositeHosts       []compositehost.Group
 	RuntimeUsername      string                        `json:"-"`
 	ID                   int64                         `json:"id"`
 	Username             string                        `json:"username"`
@@ -132,6 +149,7 @@ type UsersResponse struct {
 
 type UserDetail struct {
 	subscriptionRevision   int64
+	configUser             *ConfigLinkUser
 	ID                     int64                     `json:"id"`
 	RuntimeUsername        string                    `json:"-"`
 	Username               string                    `json:"username"`

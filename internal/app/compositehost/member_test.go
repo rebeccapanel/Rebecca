@@ -8,6 +8,42 @@ import (
 	"testing"
 )
 
+func TestMemberSelections(t *testing.T) {
+	host := HostOptions{Addresses: []string{"a", "{SERVER_IP}"}, SNIs: []string{"x", "y"}, PortCount: 2}
+	plain := HostOptions{Addresses: host.Addresses, PortCount: 2}
+	product := Member{Mode: ModeProduct, Addresses: []string{"{server_ip}", "a"}, SNIs: []string{"Y", "x"}}
+	for _, tc := range []struct {
+		name string
+		host HostOptions
+		m    Member
+		want []Pair
+	}{
+		{"inherit", host, Member{Mode: ModeInherit}, nil},
+		{"pairs", host, Member{Mode: ModePairs, Pairs: []Pair{{"{server_ip}", "Y"}, {"a", "x"}}},
+			[]Pair{{"{SERVER_IP}", "y"}, {"a", "x"}}},
+		{"address then SNI", host, product,
+			[]Pair{{"{SERVER_IP}", "y"}, {"{SERVER_IP}", "x"}, {"a", "y"}, {"a", "x"}}},
+		{"addresses only", plain, Member{Mode: ModeProduct, Addresses: product.Addresses},
+			[]Pair{{Address: "{SERVER_IP}"}, {Address: "a"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.m.Selections(tc.host)
+			if err != nil || (got == nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
+				t.Fatalf("got %+v, %v, want %+v", got, err, tc.want)
+			}
+		})
+	}
+	for _, changed := range []HostOptions{
+		{Addresses: []string{"a"}, SNIs: host.SNIs, PortCount: 2},
+		{Addresses: host.Addresses, SNIs: []string{"y"}, PortCount: 2},
+		{Addresses: host.Addresses, SNIs: host.SNIs, PortCount: MaxOutbounds/4 + 1},
+	} {
+		if got, err := product.Selections(changed); err == nil || got != nil {
+			t.Errorf("stale selection for %+v returned %+v, %v", changed, got, err)
+		}
+	}
+}
+
 func TestMemberNormalize(t *testing.T) {
 	const address, sni = "{SERVER_IP}", "*.{USERNAME}.example"
 	host := HostOptions{Addresses: []string{"192.0.2.1", address}, SNIs: []string{"edge.example", sni}}

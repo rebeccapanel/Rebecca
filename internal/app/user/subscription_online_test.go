@@ -104,6 +104,7 @@ func TestSubscriptionAnnounceAndContext(t *testing.T) {
 
 func TestRedactPlaceholderUserDropsRealConfigs(t *testing.T) {
 	user := UserDetail{
+		configUser:    &ConfigLinkUser{CredentialKey: "key"},
 		Links:         []string{"vless://real"},
 		Proxies:       map[string]map[string]any{"vless": {"id": "secret"}},
 		Credentials:   map[string]string{"pass": "secret"},
@@ -114,7 +115,7 @@ func TestRedactPlaceholderUserDropsRealConfigs(t *testing.T) {
 	if len(out.Links) != 1 || out.Links[0] == "vless://real" {
 		t.Fatalf("links not replaced: %v", out.Links)
 	}
-	if len(out.Proxies) != 0 || out.Credentials != nil || out.CredentialKey != "" || out.LinkData != nil {
+	if out.configUser != nil || len(out.Proxies) != 0 || out.Credentials != nil || out.CredentialKey != "" || out.LinkData != nil {
 		t.Fatalf("secrets left in placeholder user: %+v", out)
 	}
 }

@@ -315,6 +315,65 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 	return item, nil
 }
 
+// Share host filtering and link generation with admin detail requests.
+// Only the subscription service supplies composite groups.
+func (r Repository) buildConfigLinks(ctx context.Context, item ConfigLinkUser, reverse bool) (ConfigLinksResponse, error) {
+	if item.ServiceID != nil {
+		if serviceFlows, err := r.serviceFlows(ctx); err != nil {
+			return ConfigLinksResponse{}, err
+		} else if serviceFlows != nil {
+			if flow, ok := serviceFlows[*item.ServiceID]; ok {
+				item.Flow = flow
+			}
+		}
+	}
+	if item.Username == "" {
+		return ConfigLinksResponse{}, fmt.Errorf("username is required")
+	}
+
+	inboundOrder := item.XrayInboundOrder
+	if len(item.XrayInboundsByTag) == 0 {
+		inbounds, order, err := r.ResolvedInboundsByTag(ctx)
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		item.XrayInboundsByTag = inbounds
+		inboundOrder = order
+	}
+	if len(item.Hosts) == 0 {
+		hosts, err := r.hosts(ctx)
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		item.Hosts = hosts
+	}
+	if item.ServiceID != nil && item.ServiceHostOrders == nil {
+		orders, err := r.serviceHostOrders(ctx, []int64{*item.ServiceID})
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		item.ServiceHostOrders = orders[*item.ServiceID]
+	}
+	if item.HostPreferences == nil && item.AdminID != nil {
+		prefs, err := r.AdminHostPreferences(ctx, []int64{*item.AdminID})
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		item.HostPreferences = prefs[*item.AdminID]
+	}
+	masks, err := r.uuidMasks(ctx)
+	if err != nil {
+		return ConfigLinksResponse{}, err
+	}
+	if strings.TrimSpace(item.ServerIP) == "" {
+		item.ServerIP = r.configServerIP(ctx)
+	}
+	if err := r.populateWGAddresses(ctx, &item, item.XrayInboundsByTag); err != nil {
+		return ConfigLinksResponse{}, err
+	}
+	return BuildConfigLinks(item, item.XrayInboundsByTag, inboundOrder, item.Hosts, masks, reverse)
+}
+
 func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]ResolvedInbound, []string, error) {
 	return resolvedInboundsByTag(ctx, r.db)
 }
