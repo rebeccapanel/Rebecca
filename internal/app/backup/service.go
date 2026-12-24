@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -889,6 +890,18 @@ func mysqlOptionValue(value string) string {
 	return `"` + replacer.Replace(value) + `"`
 }
 
+var mysqlDefinerPattern = regexp.MustCompile("(?i)\\bDEFINER\\s*=\\s*" + mysqlAccountPart + "@" + mysqlAccountPart)
+
+const mysqlAccountPart = "(?:`(?:[^`]|``)*`|'[^']*'|[^\\s*`'@]+)"
+
+func stripMySQLDefiner(line string) string {
+	upper := strings.ToUpper(strings.TrimSpace(line))
+	if !strings.HasPrefix(upper, "CREATE") && !strings.HasPrefix(upper, "/*!") && !strings.HasPrefix(upper, "/*M!") {
+		return line
+	}
+	return mysqlDefinerPattern.ReplaceAllString(line, "")
+}
+
 func filterMySQLDumpForDatabase(inputPath string, outputPath string) error {
 	input, err := os.Open(inputPath)
 	if err != nil {
@@ -914,7 +927,7 @@ func filterMySQLDumpForDatabase(inputPath string, outputPath string) error {
 			strings.HasPrefix(upper, "-- CURRENT DATABASE:") {
 			continue
 		}
-		if _, err := writer.WriteString(line + "\n"); err != nil {
+		if _, err := writer.WriteString(stripMySQLDefiner(line) + "\n"); err != nil {
 			return err
 		}
 	}
