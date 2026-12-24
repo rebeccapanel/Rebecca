@@ -316,7 +316,18 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 }
 
 func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]ResolvedInbound, []string, error) {
-	rawConfigs, err := r.rawXrayConfigs(ctx)
+	return resolvedInboundsByTag(ctx, r.db)
+}
+
+// Both subscriptions and service validation need the same merged inbounds and
+// HAProxy listener overrides. Use the caller's transaction for uncommitted edits.
+type inboundQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func resolvedInboundsByTag(ctx context.Context, db inboundQuerier) (map[string]ResolvedInbound, []string, error) {
+	rawConfigs, err := rawXrayConfigs(ctx, db)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -345,7 +356,7 @@ func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]Resol
 			order = append(order, tag)
 		}
 	}
-	publicPorts, err := r.haproxyPublicPorts(ctx)
+	publicPorts, err := haproxyPublicPorts(ctx, db)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -357,8 +368,8 @@ func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]Resol
 	return result, order, nil
 }
 
-func (r Repository) haproxyPublicPorts(ctx context.Context) (map[string]int, error) {
-	rows, err := r.db.QueryContext(ctx, `
+func haproxyPublicPorts(ctx context.Context, db inboundQuerier) (map[string]int, error) {
+	rows, err := db.QueryContext(ctx, `
 SELECT ht.listeners
 FROM haproxy_targets ht
 JOIN haproxy_configs hc ON hc.id = ht.config_id
@@ -405,10 +416,10 @@ WHERE hc.enabled = 1`)
 	return ports, rows.Err()
 }
 
-func (r Repository) rawXrayConfigs(ctx context.Context) ([]map[string]any, error) {
+func rawXrayConfigs(ctx context.Context, db inboundQuerier) ([]map[string]any, error) {
 	result := make([]map[string]any, 0, 2)
 	var master any
-	err := r.db.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&master)
+	err := db.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&master)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
@@ -418,7 +429,7 @@ func (r Repository) rawXrayConfigs(ctx context.Context) ([]map[string]any, error
 		}
 	}
 
-	rows, err := r.db.QueryContext(ctx, `SELECT xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
 	if err != nil {
 		return result, nil
 	}

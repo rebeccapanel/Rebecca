@@ -546,7 +546,7 @@ LEFT JOIN service_hosts sh ON sh.host_id = h.id`)
 }
 
 func (r Repository) resolvedInboundsByTagTx(ctx context.Context, tx *sql.Tx) (map[string]ResolvedInbound, []string, error) {
-	rawConfigs, err := r.rawXrayConfigsTx(ctx, tx)
+	rawConfigs, err := rawXrayConfigs(ctx, tx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -576,36 +576,6 @@ func (r Repository) resolvedInboundsByTagTx(ctx context.Context, tx *sql.Tx) (ma
 		}
 	}
 	return result, order, nil
-}
-
-func (r Repository) rawXrayConfigsTx(ctx context.Context, tx *sql.Tx) ([]map[string]any, error) {
-	result := make([]map[string]any, 0, 2)
-	var master any
-	err := tx.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&master)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, err
-	}
-	if err == nil {
-		if parsed := jsonMap(master); len(parsed) > 0 {
-			result = append(result, parsed)
-		}
-	}
-
-	rows, err := tx.QueryContext(ctx, `SELECT xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
-	if err != nil {
-		return result, nil
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw any
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if parsed := jsonMap(raw); len(parsed) > 0 {
-			result = append(result, parsed)
-		}
-	}
-	return result, rows.Err()
 }
 
 func (r Repository) replaceProxiesTx(ctx context.Context, tx *sql.Tx, userID int64, proxies ProxyPayload, inbounds map[string][]string, serviceID *int64, catalog MutationContext) error {

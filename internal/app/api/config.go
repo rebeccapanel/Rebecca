@@ -98,6 +98,9 @@ func (s *Server) handleCoreConfigTargetPath(w http.ResponseWriter, r *http.Reque
 }
 
 func writeConfigError(w http.ResponseWriter, err error) {
+	if writeCompositeConflict(w, err) {
+		return
+	}
 	detail := err.Error()
 	lowered := strings.ToLower(detail)
 	var syntaxErr *json.SyntaxError

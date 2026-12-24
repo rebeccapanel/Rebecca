@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -427,6 +429,11 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 			return nil, err
 		}
 		if err := s.replaceHostsForInboundTx(r, tx, inboundTag, inboundProtocols[inboundTag], payload[inboundTag], allKeptIDs, affectedServices, beforeServiceTags); err != nil {
+			return nil, err
+		}
+	}
+	if len(affectedServices) > 0 {
+		if err := userapp.ValidateCompositeHostsTx(r.Context(), tx, slices.Sorted(maps.Keys(affectedServices))); err != nil {
 			return nil, err
 		}
 	}

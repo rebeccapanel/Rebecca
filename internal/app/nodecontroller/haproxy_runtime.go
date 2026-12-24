@@ -18,6 +18,7 @@ import (
 	"time"
 
 	certificateapp "github.com/rebeccapanel/rebecca/internal/app/certificates"
+	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
 )
 
 type HAProxyConfig struct {
@@ -294,6 +295,9 @@ func (r Repository) SaveHAProxyConfig(ctx context.Context, input HAProxyConfig) 
 		}
 		input.Targets[index].GeneratedConfig, _ = renderHAProxyConfig(input.Settings, input.ID, input.Targets[index])
 	}
+	if err := userapp.ValidateCompositeHostsTx(ctx, tx, nil); err != nil {
+		return HAProxyConfig{}, nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return HAProxyConfig{}, nil, err
 	}
@@ -337,6 +341,9 @@ func (r Repository) DeleteHAProxyConfig(ctx context.Context, configID int64) ([]
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil, fmt.Errorf("HAProxy config not found")
+	}
+	if err := userapp.ValidateCompositeHostsTx(ctx, tx, nil); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

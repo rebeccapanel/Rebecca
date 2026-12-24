@@ -98,6 +98,7 @@ func TestRunMigrationsFreshSQLiteAndDoubleRun(t *testing.T) {
 	assertTableColumns(t, ctx, db, "sqlite", "services", []string{"id", "name", "description", "flow", "used_traffic", "lifetime_used_traffic", "users_usage", "subscription_placeholder_settings"})
 	assertTableColumns(t, ctx, db, "sqlite", "service_admins", []string{"admin_id", "service_id", "used_traffic", "lifetime_used_traffic", "created_traffic", "data_limit", "users_limit", "traffic_limit_mode", "show_user_traffic", "delete_user_usage_limit", "deleted_users_usage"})
 	assertTableColumns(t, ctx, db, "sqlite", "service_hosts", []string{"service_id", "host_id", "sort", "created_at"})
+	assertCompositeHostSchema(t, ctx, db, "sqlite")
 	assertTableColumns(t, ctx, db, "sqlite", "settings", []string{"dashboard_path", "record_node_usage", "phpmyadmin_enabled", "phpmyadmin_port", "phpmyadmin_path", "phpmyadmin_public_url", "phpmyadmin_login_mode", "phpmyadmin_username", "phpmyadmin_password"})
 	assertTableColumns(t, ctx, db, "sqlite", "subscription_settings", []string{"subscription_profile_title", "subscription_support_url", "subscription_aliases", "subscription_path", "subscription_ports", "happ_subscription_template", "incy_subscription_template", "client_routing_rules", "subscription_placeholder_enabled", "subscription_placeholder_remark", "subscription_web_push_enabled"})
 	assertTableColumns(t, ctx, db, "sqlite", "subscription_domains", []string{"domain", "admin_id", "email", "provider", "alt_names"})
@@ -178,6 +179,7 @@ func TestRunMigrationsExternalDatabase(t *testing.T) {
 	if !version.HasGoose || version.GooseVersion != latestGooseVersion {
 		t.Fatalf("unexpected external version: %#v", version)
 	}
+	assertCompositeHostSchema(t, ctx, pool.DB, pool.Dialect)
 	for _, table := range []string{"admins", "users", "nodes", "services", "subscription_settings", "goose_db_version"} {
 		hasTable, err := HasTable(ctx, pool.DB, pool.Dialect, table)
 		if err != nil {

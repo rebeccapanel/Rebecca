@@ -19,13 +19,14 @@ const (
 )
 
 type Repository struct {
-	db                   *sql.DB
-	dialect              string
-	now                  func() time.Time
-	recentActionRecorder RecentActionRecorder
-	writeControlSettings func(context.Context, *sql.Tx, int64) error
-	allowAddressless     bool
-	proxyPasswords       *ProxyPasswords
+	db                     *sql.DB
+	dialect                string
+	now                    func() time.Time
+	recentActionRecorder   RecentActionRecorder
+	validateCompositeHosts func(context.Context, *sql.Tx) error
+	writeControlSettings   func(context.Context, *sql.Tx, int64) error
+	allowAddressless       bool
+	proxyPasswords         *ProxyPasswords
 }
 
 type RecentActionRecorder func(context.Context, *sql.Tx, string, string, string, string) error
@@ -46,6 +47,12 @@ func (r Repository) WithProxyPasswords(passwords *ProxyPasswords) Repository {
 
 func (r Repository) WithRecentActionRecorder(recorder RecentActionRecorder) Repository {
 	r.recentActionRecorder = recorder
+	return r
+}
+
+// WithCompositeHostValidator checks custom inbounds before committing node changes.
+func (r Repository) WithCompositeHostValidator(validate func(context.Context, *sql.Tx) error) Repository {
+	r.validateCompositeHosts = validate
 	return r
 }
 
@@ -110,6 +117,7 @@ func (r Repository) CreateNode(ctx context.Context, payload NodeCreate) (NodeRes
 	if configMode != XrayConfigModeCustom {
 		payload.XrayConfig = nil
 	}
+	xrayConfig := nullableJSON(payload.XrayConfig)
 	now := r.now().UTC()
 	res, err := tx.ExecContext(ctx, `
 INSERT INTO nodes (
@@ -135,7 +143,7 @@ INSERT INTO nodes (
 		nullableInt64PtrIf(payload.ProxyPort, payload.ProxyEnabled),
 		nullableProxyCredential(payload.ProxyUsername, payload.ProxyEnabled),
 		configMode,
-		nullableJSON(payload.XrayConfig),
+		xrayConfig,
 	)
 	if err != nil {
 		if isUniqueConstraint(err) {
@@ -147,6 +155,11 @@ INSERT INTO nodes (
 	if err != nil || nodeID == 0 {
 		if scanErr := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE name = ? ORDER BY id DESC LIMIT 1`, payload.Name).Scan(&nodeID); scanErr != nil {
 			return NodeResponse{}, errors.Join(err, scanErr)
+		}
+	}
+	if xrayConfig != nil && r.validateCompositeHosts != nil {
+		if err := r.validateCompositeHosts(ctx, tx); err != nil {
+			return NodeResponse{}, err
 		}
 	}
 	if payload.ProxyEnabled && payload.ProxyPassword != nil && *payload.ProxyPassword != "" {
@@ -308,7 +321,8 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 	if payload.GeoMode != nil {
 		add("geo_mode", defaultString(*payload.GeoMode, GeoModeDefault))
 	}
-	if len(payload.XrayConfig) > 0 {
+	xrayConfigChanged := len(payload.XrayConfig) > 0
+	if xrayConfigChanged {
 		add("xray_config", string(payload.XrayConfig))
 		add("xray_config_mode", XrayConfigModeCustom)
 		markConnectionChanged()
@@ -322,6 +336,7 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 		case XrayConfigModeCustom:
 			if current.XrayConfigMode != XrayConfigModeCustom {
 				add("xray_config_mode", XrayConfigModeCustom)
+				xrayConfigChanged = currentHasStoredConfig
 				markConnectionChanged()
 			}
 		case XrayConfigModeDefault:
@@ -366,6 +381,11 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 			if isUniqueConstraint(err) {
 				return NodeResponse{}, typedError(ErrorConflict, "Node name already exists")
 			}
+			return NodeResponse{}, err
+		}
+	}
+	if xrayConfigChanged && r.validateCompositeHosts != nil {
+		if err := r.validateCompositeHosts(ctx, tx); err != nil {
 			return NodeResponse{}, err
 		}
 	}
@@ -425,6 +445,11 @@ WHERE id = ? AND LOWER(COALESCE(status, '')) <> ?`, deletedName, StatusDeleted, 
 	}
 	if err := requireActiveNodeUpdate(result); err != nil {
 		return err
+	}
+	if node.XrayConfigMode == XrayConfigModeCustom && r.validateCompositeHosts != nil {
+		if err := r.validateCompositeHosts(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE node_operations
 SET status = 'failed', last_error = 'node deleted', updated_at = ?

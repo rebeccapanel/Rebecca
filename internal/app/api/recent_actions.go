@@ -832,6 +832,9 @@ func (s *Server) handleRecentActionRollback(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := s.configRepo.RestoreMutationSnapshot(r.Context(), actionID, action.AfterHash, snapshot.Before, snapshot.ConfigPatches); err != nil {
+		if writeCompositeConflict(w, err) {
+			return
+		}
 		if errors.Is(err, xrayconfig.ErrRollbackConflict) {
 			var conflict *xrayconfig.RollbackConflictError
 			if errors.As(err, &conflict) && len(conflict.Paths) > 0 {

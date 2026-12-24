@@ -35,7 +35,7 @@ func TestHAProxyPublicPortsUsesSharedPortAndRejectsConflicts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ports, err := NewRepository(db, "sqlite").haproxyPublicPorts(context.Background())
+	ports, err := haproxyPublicPorts(context.Background(), db)
 	if err != nil {
 		t.Fatal(err)
 	}

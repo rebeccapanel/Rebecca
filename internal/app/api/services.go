@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/usage"
 	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
@@ -29,6 +31,7 @@ type serviceWritePayload struct {
 	Name             string                  `json:"name"`
 	Description      *string                 `json:"description"`
 	Hosts            []serviceHostAssignment `json:"hosts"`
+	CompositeHosts   []compositehost.Group   `json:"-"` // decoded strictly from the optional field below
 	AdminIDs         []int64                 `json:"admin_ids"`
 	UsageCoefficient *float64                `json:"usage_coefficient"`
 }
@@ -91,10 +94,11 @@ type serviceAdminResponse struct {
 
 type serviceDetailResponse struct {
 	serviceBaseResponse
-	Admins   []serviceAdminResponse `json:"admins"`
-	Hosts    []serviceHostResponse  `json:"hosts"`
-	AdminIDs []int64                `json:"admin_ids"`
-	HostIDs  []int64                `json:"host_ids"`
+	CompositeHosts *[]compositehost.Group `json:"composite_hosts,omitempty"`
+	Admins         []serviceAdminResponse `json:"admins"`
+	Hosts          []serviceHostResponse  `json:"hosts"`
+	AdminIDs       []int64                `json:"admin_ids"`
+	HostIDs        []int64                `json:"host_ids"`
 }
 
 func (s *Server) handleServicesRoot(w http.ResponseWriter, r *http.Request) {
@@ -277,6 +281,11 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 		if err := syncServiceHostsTx(r.Context(), tx, serviceID, payload.Hosts); err != nil {
 			return err
 		}
+		if payload.CompositeHosts != nil {
+			if err := replaceServiceCompositesTx(r.Context(), tx, serviceID, payload.CompositeHosts); err != nil {
+				return err
+			}
+		}
 		if err := syncServiceAdminsTx(r.Context(), tx, serviceID, payload.AdminIDs); err != nil {
 			return err
 		}
@@ -299,7 +308,7 @@ func (s *Server) handleServiceDetail(w http.ResponseWriter, r *http.Request, ser
 		writeServiceError(w, err)
 		return
 	}
-	detail, err := s.serviceDetail(r.Context(), serviceID)
+	detail, err := s.serviceDetail(r.Context(), serviceID, requireHostsPermission(r) == nil)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -358,7 +367,7 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request, ser
 			assignments = append(assignments, "usage_coefficient = ?")
 			args = append(args, roundServiceUsageCoefficient(*payload.UsageCoefficient))
 		}
-		if len(assignments) > 0 {
+		if len(assignments) > 0 || payload.CompositeHosts != nil {
 			assignments = append(assignments, "updated_at = ?")
 			args = append(args, dbTimestamp(time.Now().UTC()))
 			args = append(args, serviceID)
@@ -382,6 +391,15 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request, ser
 				if err := enqueueAffectedServicesUsersTx(r.Context(), tx, map[int64]bool{serviceID: true}); err != nil {
 					return err
 				}
+			}
+		}
+		if payload.CompositeHosts != nil {
+			if err := replaceServiceCompositesTx(r.Context(), tx, serviceID, payload.CompositeHosts); err != nil {
+				return err
+			}
+		} else if _, changed := fields["hosts"]; changed {
+			if err := userapp.ValidateCompositeHostsTx(r.Context(), tx, []int64{serviceID}); err != nil {
+				return err
 			}
 		}
 		if _, ok := fields["admin_ids"]; ok {
@@ -462,6 +480,9 @@ func (s *Server) handleServiceDelete(w http.ResponseWriter, r *http.Request, ser
 			return statusError{status: http.StatusBadRequest, detail: "Invalid delete mode"}
 		}
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM service_admins WHERE service_id = ?`, serviceID); err != nil {
+			return err
+		}
+		if err := compositehost.ReplaceTx(r.Context(), tx, serviceID, []compositehost.Group{}, nil); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM service_hosts WHERE service_id = ?`, serviceID); err != nil {
@@ -874,7 +895,7 @@ func decodeServiceWritePayload(w http.ResponseWriter, r *http.Request, create bo
 	}
 	fields := map[string]json.RawMessage{}
 	if len(strings.TrimSpace(string(raw))) > 0 {
-		if err := json.Unmarshal(raw, &fields); err != nil {
+		if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 			return serviceWritePayload{}, nil, statusError{status: http.StatusBadRequest, detail: "invalid request body"}
 		}
 	}
@@ -886,6 +907,13 @@ func decodeServiceWritePayload(w http.ResponseWriter, r *http.Request, create bo
 	}
 	if _, present := fields["flow"]; present {
 		return serviceWritePayload{}, nil, statusError{status: http.StatusBadRequest, detail: "Flow is configured on VLESS inbounds, not services"}
+	}
+	if data, present := fields["composite_hosts"]; present {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&payload.CompositeHosts); err != nil || payload.CompositeHosts == nil {
+			return serviceWritePayload{}, nil, statusError{status: http.StatusBadRequest, detail: "composite_hosts must be an array of valid groups"}
+		}
 	}
 	if create {
 		fields["name"] = nil
@@ -1079,7 +1107,7 @@ ORDER BY s.created_at DESC, s.id DESC`
 	return services, total, rows.Err()
 }
 
-func (s *Server) serviceDetail(ctx context.Context, serviceID int64) (serviceDetailResponse, error) {
+func (s *Server) serviceDetail(ctx context.Context, serviceID int64, includeComposites bool) (serviceDetailResponse, error) {
 	base, err := s.serviceBase(ctx, serviceID)
 	if err != nil {
 		return serviceDetailResponse{}, err
@@ -1092,8 +1120,17 @@ func (s *Server) serviceDetail(ctx context.Context, serviceID int64) (serviceDet
 	if err != nil {
 		return serviceDetailResponse{}, err
 	}
+	var composites *[]compositehost.Group
+	if includeComposites {
+		groups, err := compositehost.List(ctx, s.db, serviceID)
+		if err != nil {
+			return serviceDetailResponse{}, err
+		}
+		composites = &groups
+	}
 	return serviceDetailResponse{
 		serviceBaseResponse: base,
+		CompositeHosts:      composites,
 		Admins:              admins,
 		Hosts:               hosts,
 		AdminIDs:            adminIDs,
@@ -1272,7 +1309,7 @@ func scanServiceAdmin(scanner serviceBaseScanner) (serviceAdminResponse, error) 
 }
 
 func (s *Server) writeServiceDetail(w http.ResponseWriter, r *http.Request, serviceID int64, status int) {
-	detail, err := s.serviceDetail(r.Context(), serviceID)
+	detail, err := s.serviceDetail(r.Context(), serviceID, requireHostsPermission(r) == nil)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -1318,6 +1355,14 @@ func ensureAdminServiceLinkExistsTx(ctx context.Context, tx *sql.Tx, adminID int
 	err := tx.QueryRowContext(ctx, `SELECT admin_id FROM service_admins WHERE admin_id = ? AND service_id = ? LIMIT 1`, adminID, serviceID).Scan(&id)
 	if err == sql.ErrNoRows {
 		return statusError{status: http.StatusNotFound, detail: "Admin service link not found"}
+	}
+	return err
+}
+
+func replaceServiceCompositesTx(ctx context.Context, tx *sql.Tx, serviceID int64, groups []compositehost.Group) error {
+	err := userapp.ReplaceCompositeHostsTx(ctx, tx, serviceID, groups)
+	if errors.Is(err, compositehost.ErrInvalid) {
+		return statusError{status: http.StatusBadRequest, detail: err.Error()}
 	}
 	return err
 }
@@ -1626,7 +1671,20 @@ func (s *Server) serviceUsersListRequest(r *http.Request, principal adminPrincip
 	}, nil
 }
 
+// An invalid persisted group is a dependency conflict. Invalid groups in a
+// replacement request are reported separately as bad input.
+func writeCompositeConflict(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, compositehost.ErrInvalid) {
+		return false
+	}
+	writeError(w, http.StatusConflict, err.Error())
+	return true
+}
+
 func writeServiceError(w http.ResponseWriter, err error) {
+	if writeCompositeConflict(w, err) {
+		return
+	}
 	var tagged statusError
 	if errors.As(err, &tagged) {
 		writeError(w, tagged.status, tagged.detail)

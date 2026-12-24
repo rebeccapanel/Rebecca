@@ -19,6 +19,10 @@ type MutationRecorder func(context.Context, *sql.Tx, Mutation) error
 // RollbackMarker updates the source action in the same transaction as its restore.
 type RollbackMarker func(context.Context, *sql.Tx, int64) error
 
+// CompositeHostValidator checks subscription dependencies in the same
+// transaction, after all target changes and host replacements are complete.
+type CompositeHostValidator func(context.Context, *sql.Tx) error
+
 type Mutation struct {
 	ActionType   string
 	ResourceType string
@@ -242,6 +246,11 @@ func (r Repository) RestoreMutationSnapshot(ctx context.Context, originalActionI
 }
 
 func (r Repository) recordMutationTx(ctx context.Context, tx *sql.Tx, mutation Mutation) error {
+	if r.options.ValidateCompositeHosts != nil {
+		if err := r.options.ValidateCompositeHosts(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if r.options.MutationRecorder == nil {
 		return nil
 	}
@@ -390,6 +399,11 @@ func (r Repository) restoreConfigPatchesTx(ctx context.Context, tx *sql.Tx, patc
 func (r Repository) restoreMutationSnapshotTx(ctx context.Context, tx *sql.Tx, snapshot MutationSnapshot, current MutationSnapshot, targetIDs []string) error {
 	if err := restoreInboundHostsTx(ctx, tx, snapshot, current); err != nil {
 		return err
+	}
+	if r.options.ValidateCompositeHosts != nil {
+		if err := r.options.ValidateCompositeHosts(ctx, tx); err != nil {
+			return err
+		}
 	}
 	if len(targetIDs) > 0 {
 		if err := r.enqueueSyncForTargetsTx(ctx, tx, targetIDs); err != nil {

@@ -122,6 +122,7 @@ type Options struct {
 	UseVerifyPeerCertByName *bool
 	MutationRecorder        MutationRecorder
 	RollbackMarker          RollbackMarker
+	ValidateCompositeHosts  CompositeHostValidator
 }
 
 type Config struct {
