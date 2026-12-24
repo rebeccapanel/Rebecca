@@ -117,3 +117,41 @@ func TestXrayCompositeRejectsIncompleteBalancer(t *testing.T) {
 		})
 	}
 }
+
+// Measure conversion of existing links through serialization of one profile.
+// Include sizes above the service limit so the cost can be reassessed.
+func BenchmarkXrayCompositeProfile(b *testing.B) {
+	profile := xrayCompositeProfile{
+		id: 7, name: "Auto", fallbackHostID: 2,
+		probeURL: "https://www.google.com/generate_204", probeInterval: 30 * time.Second,
+	}
+	for _, size := range []int{8, 16, 32, 64, 128} {
+		b.Run(fmt.Sprintf("%d", size), func(b *testing.B) {
+			links := make([]string, size)
+			for i := range links {
+				links[i] = fmt.Sprintf("vless://%s@192.0.2.%d:443?encryption=none&security=tls&sni=example.com&type=ws&path=%%2Fproxy#node", compositeTestUUID, i+1)
+			}
+			var body string
+			b.ReportAllocs()
+			for b.Loop() {
+				routes := make([]xrayCompositeRoute, size)
+				for i, link := range links {
+					_, outbound, ok := v2rayOutboundFromShareLinkForDialect(link, false)
+					if !ok {
+						b.Fatal("invalid benchmark link")
+					}
+					routes[i] = xrayCompositeRoute{hostID: int64(i + 1), outbound: outbound}
+				}
+				config, err := profile.roundRobin(routes)
+				if err != nil {
+					b.Fatal(err)
+				}
+				body, err = marshalPretty([]map[string]any{config})
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(body)), "JSON-bytes/op")
+		})
+	}
+}

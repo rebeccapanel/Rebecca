@@ -891,7 +891,7 @@ func validatePortAvailable(config map[string]any, inbound map[string]any, skipTa
 
 func inboundRuntimePorts(inbound map[string]any) []int {
 	ports := make([]int, 0, 2)
-	if listed, err := parseConfigPortList(inbound["port"]); err == nil {
+	if listed, err := ParseConfigPortList(inbound["port"]); err == nil {
 		ports = append(ports, listed...)
 	}
 	protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
