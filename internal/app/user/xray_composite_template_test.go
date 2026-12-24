@@ -69,6 +69,8 @@ func TestXrayCompositeTemplateConflicts(t *testing.T) {
 		{"long selector", `{"routing":{"balancers":[{"selector":["rb-7-m-000"]}]}}`, "overlaps"},
 		{"empty selector", `{"routing":{"balancers":[{"selector":["direct",""]}]}}`, "empty selector"},
 		{"two targets", `{"routing":{"rules":[{"outboundTag":"proxy","balancerTag":"other","port":53}]}}`, "conflicting"},
+		{"missing condition", `{"routing":{"rules":[{"outboundTag":"proxy"}]}}`, "no effective conditions"},
+		{"no effective conditions", `{"routing":{"rules":[{"type":"field","ip":[],"domain":[],"outboundTag":"proxy"}]}}`, "no effective conditions"},
 		{"default direct", `{"routing":{"rules":[{"network":"tcp,udp","outboundTag":"direct"}]}}`, "catch-all"},
 		{"empty conditions", `{"routing":{"rules":[{"network":"UDP,TCP","ip":[],"domain":[],"attrs":{},"outboundTag":"block"}]}}`, "catch-all"},
 		{"full ports", `{"routing":{"rules":[{"port":"1-65535","outboundTag":"direct"}]}}`, "catch-all"},

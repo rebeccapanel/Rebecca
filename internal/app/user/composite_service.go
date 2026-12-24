@@ -23,6 +23,19 @@ func ReplaceCompositeHostsTx(ctx context.Context, tx *sql.Tx, serviceID int64, g
 	return compositehost.ReplaceTx(ctx, tx, serviceID, groups, options[serviceID])
 }
 
+// CompositeHostConflict identifies the service whose group would break.
+// Host editors can have access to a host but not to every service using it.
+type CompositeHostConflict struct {
+	ServiceID int64
+	cause     error
+}
+
+func (e *CompositeHostConflict) Error() string {
+	return fmt.Sprintf("service %d: %v", e.ServiceID, e.cause)
+}
+
+func (e *CompositeHostConflict) Unwrap() error { return e.cause }
+
 // ValidateCompositeHostsTx checks preserved groups without rewriting them.
 // A nil filter rechecks all groups after a change to shared inbound settings.
 // Check after all writes, since restores and reordering can temporarily remove
@@ -42,7 +55,7 @@ func ValidateCompositeHostsTx(ctx context.Context, tx *sql.Tx, serviceIDs []int6
 			existing[*g.ID] = struct{}{}
 		}
 		if _, err := compositehost.Normalize(groups[id], options[id], existing); err != nil {
-			return fmt.Errorf("service %d: %w", id, err)
+			return &CompositeHostConflict{ServiceID: id, cause: err}
 		}
 	}
 	return nil
@@ -91,7 +104,7 @@ func compositeOptionsTx(ctx context.Context, tx *sql.Tx, groups map[int64][]comp
 		h.SNIOptions = parseHostOptionJSON(snis)
 		options, err := CompositeHostOptions(h, inbounds[h.InboundTag])
 		if err != nil {
-			return nil, fmt.Errorf("%w: service %d group %q: %v", compositehost.ErrInvalid, serviceID, group, err)
+			return nil, &CompositeHostConflict{ServiceID: serviceID, cause: fmt.Errorf("%w: group %q: %v", compositehost.ErrInvalid, group, err)}
 		}
 		result[serviceID][h.ID] = options
 	}

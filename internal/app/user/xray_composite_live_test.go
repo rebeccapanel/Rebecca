@@ -35,6 +35,7 @@ func TestXrayCompositeWithOfficialXray(t *testing.T) {
 			if binary == "" {
 				t.Skipf("set %s to the official Xray binary", tc.env)
 			}
+			t.Parallel()
 			service, req := newCompositeSubscriptionTestService(t)
 			format := "v2ray-json"
 			if tc.current {
@@ -60,12 +61,50 @@ func TestXrayCompositeWithOfficialXray(t *testing.T) {
 					assertOfficialXraySubscription(t, binary, body)
 				})
 			}
-			t.Run("live", func(t *testing.T) { testCompositeRouting(t, binary, tc.current) })
+			for _, test := range []struct {
+				strategy string
+				mode     string
+			}{
+				{compositehost.StrategyRandom, "unmonitored"},
+				{compositehost.StrategyRandom, "monitored"},
+				{compositehost.StrategyRoundRobin, "unmonitored"},
+				{compositehost.StrategyRoundRobin, "monitored"},
+				{compositehost.StrategyLeastPing, "monitored"},
+				{compositehost.StrategyLeastLoad, "monitored"},
+				{compositehost.StrategyLeastLoad, "jitter"},
+			} {
+				t.Run("live/"+test.strategy+"/"+test.mode, func(t *testing.T) {
+					t.Parallel()
+					testCompositeRouting(t, binary, tc.current, test.strategy, test.mode)
+				})
+			}
 		})
 	}
 }
 
-func testCompositeRouting(t *testing.T, binary string, current bool) {
+// Each phase has its own counters. A late response from the previous phase
+// must not be mistaken for a fresh observation after a failure or recovery.
+type compositeProbePhase struct {
+	failed            string
+	delay             [3]time.Duration
+	jitter            [3]time.Duration
+	started, finished [3]atomic.Int32
+}
+
+func (p *compositeProbePhase) probe(i int) {
+	defer p.finished[i].Add(1)
+	if strings.Contains(p.failed, string("ABC"[i])) {
+		// Both observatories can measure an HTTP error response as a success.
+		panic(http.ErrAbortHandler)
+	}
+	d := p.delay[i]
+	if p.started[i].Add(1)%2 == 0 {
+		d += p.jitter[i]
+	}
+	time.Sleep(d)
+}
+
+func testCompositeRouting(t *testing.T, binary string, current bool, strategy, mode string) {
 	// Reserve distinct loopback ports for the HTTP client proxy and three
 	// VLESS receivers. Release them just before starting the local core.
 	var listeners []net.Listener
@@ -81,9 +120,23 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 	}
 
 	const destination = "http://127.0.0.1:8080"
-	profile := compositehost.Group{
-		ID: new(int64(7)), Name: "Auto", Strategy: compositehost.StrategyRoundRobin, FallbackHostID: new(int64(12)),
-		Monitoring: compositehost.Monitoring{URL: destination + "/health", IntervalSeconds: new(1)},
+	profile := compositehost.Group{ID: new(int64(7)), Name: "Auto", Strategy: strategy}
+	probeTimeout := 5 * time.Second
+	if mode != "unmonitored" {
+		profile.FallbackHostID = new(int64(12)) // B
+		profile.Monitoring = compositehost.Monitoring{URL: destination + "/health", IntervalSeconds: new(1)}
+		if strategy == compositehost.StrategyLeastLoad {
+			samples := 1
+			if mode == "jitter" {
+				samples = 2
+			}
+			profile.Monitoring.IntervalSeconds = new(10)
+			profile.Monitoring.Sampling = &samples
+			profile.Monitoring.TimeoutSeconds = new(3)
+			// Burst probes are scheduled randomly in a 10s window per sample.
+			// A transition may occur immediately after the last probe in a window.
+			probeTimeout = time.Duration(20*samples+5) * time.Second
+		}
 	}
 	config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), profile, compositeTestRoutes(t, ports[1:], current))
 	if err != nil {
@@ -100,17 +153,33 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 
 	// Run both ends in the same process. Only VLESS receiver traffic is
 	// redirected to the marker servers. The HTTP proxy uses the generated rule.
-	var failedProbes atomic.Value
-	failedProbes.Store("")
+	var probes atomic.Pointer[compositeProbePhase]
+	initial := &compositeProbePhase{}
+	switch strategy {
+	case compositehost.StrategyLeastPing, compositehost.StrategyLeastLoad:
+		initial.delay = [3]time.Duration{10 * time.Millisecond, 120 * time.Millisecond, 240 * time.Millisecond}
+		if mode == "jitter" {
+			// A has a lower mean latency than C. Only C is stable.
+			initial.jitter = [3]time.Duration{300 * time.Millisecond, 400 * time.Millisecond, 0}
+		}
+	}
+	probes.Store(initial)
+	// Hold probes until we have observed the no-sample routing decision.
+	gate, release := context.WithCancel(t.Context())
+	defer release()
 	inbounds := []any{map[string]any{"listen": "127.0.0.1", "port": ports[0], "protocol": "http"}}
 	outbounds := jsonvalue.ListAny(config["outbounds"])
 	var serverRules []any
 	for i, port := range ports[1:] {
 		marker := string("ABC"[i])
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/health" && strings.Contains(failedProbes.Load().(string), marker) {
-				// The observatory accepts any HTTP status, so fail the transport.
-				panic(http.ErrAbortHandler)
+			if r.URL.Path == "/health" {
+				select {
+				case <-gate.Done():
+					probes.Load().probe(i)
+				case <-r.Context().Done():
+					return
+				}
 			}
 			w.Header().Set("X-Route", marker)
 			w.WriteHeader(http.StatusNoContent)
@@ -147,7 +216,7 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 	for _, l := range listeners {
 		_ = l.Close()
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*probeTimeout+15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "run", "-config", path)
 	var log bytes.Buffer
@@ -166,8 +235,21 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{
 		Proxy: http.ProxyURL(proxy), DisableKeepAlives: true,
 	}}
-	// Startup and changes to probe results are asynchronous. Only count
-	// consecutive successful requests with an unambiguous route marker.
+	// Wait on the actual probes instead of assuming a fixed scheduler offset.
+	awaitProbes := func(phase *compositeProbePhase, count int32) {
+		t.Helper()
+		probes.Store(phase)
+		for deadline := time.Now().Add(probeTimeout); time.Now().Before(deadline); {
+			if phase.finished[0].Load() >= count && phase.finished[1].Load() >= count && phase.finished[2].Load() >= count {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("waiting for %d probes per route: A=%d B=%d C=%d", count,
+			phase.finished[0].Load(), phase.finished[1].Load(), phase.finished[2].Load())
+	}
+	// Count only consecutive successful requests with a valid member marker.
+	// An empty sequence asks for membership only, never a random distribution.
 	expectRoutes := func(want string) {
 		t.Helper()
 		var got string
@@ -184,7 +266,7 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 					t.Fatalf("unexpected response: status %d, route %q", response.StatusCode, marker)
 				}
 				got += marker
-				if strings.HasSuffix(got, want) {
+				if (want == "" && len(got) >= 12) || (want != "" && strings.HasSuffix(got, want)) {
 					return
 				}
 			}
@@ -192,13 +274,48 @@ func testCompositeRouting(t *testing.T, binary string, current bool) {
 		}
 		t.Fatalf("expected routes %s, got %q (last error: %v)", want, got, lastErr)
 	}
-	expectRoutes("ABCABC")
-	// First prove that the configured fallback is no longer a healthy
-	// candidate. Its reappearance when all probes fail must be fallback.
-	failedProbes.Store("B")
-	expectRoutes("ACACAC")
-	failedProbes.Store("ABC")
+
+	switch strategy {
+	case compositehost.StrategyRandom:
+		expectRoutes("")
+	case compositehost.StrategyRoundRobin:
+		expectRoutes("ABCABC")
+	default:
+		expectRoutes("BBB") // No observation yet, even for the first route.
+	}
+	release()
+	if mode == "unmonitored" {
+		return
+	}
+	if mode == "jitter" {
+		// One immediate plus two scheduled measurements per member fill
+		// the rolling two-sample window, even if the first probe overlaps.
+		awaitProbes(initial, 3)
+		expectRoutes("CCCCCC")
+		return
+	}
+	awaitProbes(initial, 1)
+	switch strategy {
+	case compositehost.StrategyRoundRobin:
+		awaitProbes(&compositeProbePhase{failed: "B"}, 1)
+		expectRoutes("ACACAC")
+	case compositehost.StrategyRandom:
+		awaitProbes(&compositeProbePhase{failed: "BC"}, 1)
+		expectRoutes("AAAAAA")
+	case compositehost.StrategyLeastPing:
+		expectRoutes("AAAAAA")
+		// All remain healthy, but now C has the lowest latency.
+		awaitProbes(&compositeProbePhase{delay: [3]time.Duration{240 * time.Millisecond, 120 * time.Millisecond, 10 * time.Millisecond}}, 1)
+		expectRoutes("CCCCCC")
+	case compositehost.StrategyLeastLoad:
+		expectRoutes("AAAAAA")
+	}
+	awaitProbes(&compositeProbePhase{failed: "ABC"}, 1)
 	expectRoutes("BBBBBB")
-	failedProbes.Store("")
-	expectRoutes("ABCABC")
+	awaitProbes(&compositeProbePhase{failed: "AB"}, 1)
+	expectRoutes("CCCCCC")
+	if strategy == compositehost.StrategyRoundRobin {
+		awaitProbes(&compositeProbePhase{}, 1)
+		expectRoutes("ABCABC")
+	}
 }

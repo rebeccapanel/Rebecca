@@ -45,6 +45,8 @@ func testRepository(t *testing.T) (Repository, *sql.DB) {
 		)`,
 		`CREATE TABLE inbounds (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL UNIQUE, uplink INTEGER NOT NULL DEFAULT 0, downlink INTEGER NOT NULL DEFAULT 0, usage_coefficient REAL NOT NULL DEFAULT 1)`,
 		`CREATE TABLE hosts (id INTEGER PRIMARY KEY AUTOINCREMENT, remark TEXT NULL, address TEXT NULL, inbound_tag TEXT NULL)`,
+		`CREATE TABLE admin_host_preferences (admin_id INTEGER NOT NULL, host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+			remark TEXT, sort INTEGER DEFAULT 0, enabled BOOLEAN DEFAULT 1, PRIMARY KEY (admin_id, host_id))`,
 		`INSERT INTO nodes (id, name, address, status, xray_config_mode) VALUES (7, 'de-1', '192.0.2.7', 'connected', 'default')`,
 		`INSERT INTO nodes (id, name, address, status, xray_config_mode, xray_config) VALUES (8, 'custom-1', '192.0.2.8', 'error', 'custom', '{"inbounds":[{"tag":"custom-ss","protocol":"shadowsocks","port":8080,"settings":{"clients":[],"network":"tcp,udp"}}],"outbounds":[{"tag":"DIRECT","protocol":"freedom"}]}')`,
 		`INSERT INTO nodes (id, name, address, status, xray_config_mode, xray_config) VALUES (9, 'deleted-1', '192.0.2.9', 'deleted', 'custom', '{"inbounds":[{"tag":"deleted-vless","protocol":"vless","port":9443,"settings":{"decryption":"none"}}]}')`,
@@ -394,9 +396,15 @@ func TestXrayServiceInboundsRoundTripWithoutHosts(t *testing.T) {
 	if !configHasInbound(raw, "svc-wg") {
 		t.Fatalf("node config lacks the wireguard inbound: %#v", raw)
 	}
+	// Removing a service-only inbound must preserve unrelated My Hosts filters.
+	if _, err := db.Exec(`INSERT INTO hosts(id, remark, address, inbound_tag) VALUES (10, 'edge', 'edge.example', 'custom-ss');
+		INSERT INTO admin_host_preferences(admin_id, host_id, enabled) VALUES (1, 10, 0)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := repo.DeleteInbound(ctx, "svc-wg"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
+	assertRepoCount(t, db, `SELECT COUNT(*) FROM admin_host_preferences WHERE admin_id=1 AND host_id=10 AND enabled=0`, 1)
 	if _, err := repo.GetInbound(ctx, "svc-wg"); err == nil {
 		t.Fatal("deleted inbound is still readable")
 	}

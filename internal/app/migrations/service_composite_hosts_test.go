@@ -19,6 +19,47 @@ func assertCompositeHostSchema(t *testing.T, ctx context.Context, db *sql.DB, di
 	assertIndex(t, ctx, db, dialect, "service_composite_host_members", "ix_service_composite_host_members_host")
 }
 
+// Exercise the actual foreign keys on SQLite and the CI MySQL/MariaDB servers.
+func assertCompositeHostServiceCascade(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	insert := func(query string, args ...any) int64 {
+		t.Helper()
+		result, err := tx.ExecContext(ctx, query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := result.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	serviceID := insert(`INSERT INTO services (name) VALUES (?)`, t.Name())
+	groupID := insert(`INSERT INTO service_composite_hosts (service_id, name, strategy, monitoring)
+		VALUES (?, 'Auto', 'random', '{"enabled":false}')`, serviceID)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO service_composite_host_members (composite_id, host_id, sort, mode, options)
+		VALUES (?, 12, 0, 'inherit', '{}'), (?, 11, 1, 'inherit', '{}')`, groupID, groupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, serviceID); err != nil {
+		t.Fatal(err)
+	}
+	var groups, members int
+	if err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM service_composite_hosts WHERE id = ?),
+		(SELECT COUNT(*) FROM service_composite_host_members WHERE composite_id = ?)`, groupID, groupID).Scan(&groups, &members); err != nil {
+		t.Fatal(err)
+	}
+	if groups != 0 || members != 0 {
+		t.Fatalf("deleting a service left %d composite hosts and %d members", groups, members)
+	}
+}
+
 func TestServiceCompositeHostsUpgradeFromSchema83(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLiteTestDB(t)
@@ -85,4 +126,5 @@ func TestServiceCompositeHostsUpgradeFromSchema83(t *testing.T) {
 	assertDBInt64Migration(t, db, `SELECT COUNT(*) FROM service_composite_host_members WHERE composite_id = 1`, 0)
 	assertDBInt64Migration(t, db, `SELECT COUNT(*) FROM service_composite_host_members WHERE composite_id = 2`, 2)
 	assertDBInt64Migration(t, db, `SELECT COUNT(*) FROM service_hosts WHERE service_id = 7`, 2)
+	assertCompositeHostServiceCascade(t, ctx, db)
 }

@@ -150,6 +150,10 @@ func TestHostsMoveUsesConfigInboundMissingFromRegistry(t *testing.T) {
 	sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM hosts WHERE id = 100 AND inbound_tag = 'fresh-in'`, 1)
 }
 
+func itoa(value int64) string {
+	return strconv.FormatInt(value, 10)
+}
+
 func sqliteAdminToken(t *testing.T, server *Server) string {
 	t.Helper()
 	rec := sqliteJSONRequest(server, http.MethodPost, "/api/admin/token", "", `{"username":"root","password":"pass123"}`)

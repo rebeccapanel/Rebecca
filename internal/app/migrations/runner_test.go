@@ -180,6 +180,9 @@ func TestRunMigrationsExternalDatabase(t *testing.T) {
 		t.Fatalf("unexpected external version: %#v", version)
 	}
 	assertCompositeHostSchema(t, ctx, pool.DB, pool.Dialect)
+	if NormalizeDialect(pool.Dialect) == "mysql" {
+		assertCompositeHostServiceCascade(t, ctx, pool.DB)
+	}
 	for _, table := range []string{"admins", "users", "nodes", "services", "subscription_settings", "goose_db_version"} {
 		hasTable, err := HasTable(ctx, pool.DB, pool.Dialect, table)
 		if err != nil {

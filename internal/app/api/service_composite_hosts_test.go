@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
 	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/nodecontroller"
 )
@@ -133,29 +132,97 @@ func TestServiceCompositeHostWritesAreAtomic(t *testing.T) {
 func TestServiceCompositeHostPermissionsAndDeletion(t *testing.T) {
 	server, owner := newCompositeHostDependencyServer(t)
 	db := server.db
-	insertMasterAPIAdmin(t, db, 2, "seller", "pass123", adminapp.RoleStandard, adminapp.StatusActive)
-	token := adminBearerToken(t, server, "seller", "pass123")
+	execIntegritySQL(t, db, `INSERT INTO admins (id, username, hashed_password, role, permissions, status)
+		SELECT 2, 'seller', hashed_password, 'standard', '{}', 'active' FROM admins WHERE id=1`)
+	rec := sqliteJSONRequest(server, http.MethodPost, "/api/admin/token", "", `{"username":"seller","password":"pass123"}`)
+	var login struct {
+		Token string `json:"access_token"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &login) != nil || login.Token == "" {
+		t.Fatalf("seller login status=%d", rec.Code)
+	}
+	token := "Bearer " + login.Token
 	const path = "/api/v2/services/7"
-	rec := adminJSONRequest(t, server, http.MethodGet, path, token, "")
+	rec = sqliteJSONRequest(server, http.MethodGet, path, token, "")
 	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Auto Edge") {
 		t.Fatalf("unassigned service: %d %s", rec.Code, rec.Body.String())
 	}
 	execIntegritySQL(t, db, `INSERT INTO service_admins (service_id,admin_id) VALUES (7,2)`)
-	rec = adminJSONRequest(t, server, http.MethodGet, path, token, "")
+	rec = sqliteJSONRequest(server, http.MethodGet, path, token, "")
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "composite_hosts") {
 		t.Fatalf("seller detail: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = adminJSONRequest(t, server, http.MethodPut, path, token, `{"composite_hosts":[]}`)
+	execIntegritySQL(t, db, `UPDATE admins SET permissions='{"sections":{"hosts":true}}' WHERE id=2`)
+	detail := compositeServiceRequest(t, server, token, http.MethodGet, path, "", http.StatusOK)
+	if len(*detail.CompositeHosts) != 1 || (*detail.CompositeHosts)[0].Name != "Auto Edge" {
+		t.Fatal("assigned admin with Hosts permission should see the group")
+	}
+	rec = sqliteJSONRequest(server, http.MethodPut, "/api/hosts", token, `{"label-in":[]}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Auto Edge") {
+		t.Fatalf("assigned host editor should see the conflict: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = sqliteJSONRequest(server, http.MethodPut, path, token, `{"composite_hosts":[]}`)
 	if rec.Code != 403 {
 		t.Fatalf("seller replaced groups: %d %s", rec.Code, rec.Body.String())
 	}
 	assertCompositeHostDependencies(t, server, "first")
+	execIntegritySQL(t, db, `DELETE FROM service_admins WHERE service_id=7 AND admin_id=2`)
+	rec = sqliteJSONRequest(server, http.MethodGet, path, token, "")
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Auto Edge") {
+		t.Fatalf("Hosts permission granted access to an unassigned service: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = sqliteJSONRequest(server, http.MethodPut, "/api/hosts", token, `{"label-in":[]}`)
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "Auto Edge") || strings.Contains(rec.Body.String(), "service 7") {
+		t.Fatalf("host edit disclosed another service's group: %d %s", rec.Code, rec.Body.String())
+	}
+	assertCompositeHostDependencies(t, server, "first")
+	execIntegritySQL(t, db, `INSERT INTO service_admins (service_id,admin_id) VALUES (7,2)`)
 	rec = sqliteJSONRequest(server, http.MethodDelete, path, owner, `{"mode":"delete_users","unlink_admins":true}`)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
 	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM service_composite_host_members WHERE composite_id=9`, 0)
 	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM service_composite_hosts WHERE service_id=7`, 0)
+}
+
+func TestServiceCompositeHostTransferRollsBackOnQueueFailure(t *testing.T) {
+	server, token := newCompositeHostDependencyServer(t)
+	db := server.db
+	const root = "/api/v2/services"
+	target := compositeServiceRequest(t, server, token, http.MethodPost, root,
+		`{"name":"Legacy","hosts":[{"host_id":11},{"host_id":12}]}`, http.StatusCreated)
+	if len(*target.CompositeHosts) != 0 {
+		t.Fatal("a legacy service creation must start without groups")
+	}
+	id := itoa(target.ID)
+	target = compositeServiceRequest(t, server, token, http.MethodPut, root+"/"+id,
+		`{"composite_hosts":[{"name":"Target","strategy":"random","members":[{"host_id":12,"mode":"inherit"},{"host_id":11,"mode":"inherit"}]}]}`, http.StatusOK)
+	execIntegritySQL(t, db,
+		`INSERT INTO users (id, username, admin_id, status, service_id) VALUES (23, 'transferred', 1, 'active', 7)`,
+		`CREATE TRIGGER fail_transfer BEFORE INSERT ON node_operations WHEN NEW.operation_type='update_user'
+			BEGIN SELECT RAISE(ABORT,'transfer queue failed'); END`)
+	body := `{"mode":"transfer_users","target_service_id":` + id + `}`
+	rec := sqliteJSONRequest(server, http.MethodDelete, root+"/7", token, body)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "transfer queue failed") {
+		t.Fatalf("failed transfer status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	assertCompositeHostDependencies(t, server, "first")
+	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM users WHERE id=23 AND service_id=7`, 1)
+	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM node_operations WHERE user_id=23`, 0)
+
+	execIntegritySQL(t, db, `DROP TRIGGER fail_transfer`)
+	rec = sqliteJSONRequest(server, http.MethodDelete, root+"/7", token, body)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("transfer status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM users WHERE id=23 AND service_id=?`, 1, target.ID)
+	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM node_operations WHERE user_id=23 AND operation_type='update_user'`, 1)
+	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM service_composite_host_members WHERE composite_id=9`, 0)
+	sqliteAssertCount(t, db, `SELECT COUNT(*) FROM service_composite_hosts WHERE service_id=7`, 0)
+	after := compositeServiceRequest(t, server, token, http.MethodGet, root+"/"+id, "", http.StatusOK)
+	if !reflect.DeepEqual(target.CompositeHosts, after.CompositeHosts) {
+		t.Fatal("transferring users changed the target service's groups")
+	}
 }
 
 func TestServiceCompositeHostUsesEffectivePorts(t *testing.T) {

@@ -161,7 +161,11 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 		if len(stringList(rule["ip"])) > 0 {
 			hasIPRule = true
 		}
-		if compositeCatchAll(rule) {
+		catchAll, err := compositeCatchAll(rule)
+		if err != nil {
+			return fmt.Errorf("template routing.rules[%d]: %w", i, err)
+		}
+		if catchAll {
 			if out != "proxy" {
 				return fmt.Errorf("template routing.rules[%d] is a catch-all that bypasses the balancer", i)
 			}
@@ -208,7 +212,8 @@ func compositeObjects(raw any, field string) ([]map[string]any, error) {
 
 // Xray ignores unrecognized fields and empty condition lists. Metadata such
 // as ruleTag and webhook therefore cannot narrow a broad network/port rule.
-func compositeCatchAll(rule map[string]any) bool {
+func compositeCatchAll(rule map[string]any) (bool, error) {
+	unconditional := false
 	for key, value := range rule {
 		switch strings.ToLower(key) {
 		case "network":
@@ -218,22 +223,31 @@ func compositeCatchAll(rule map[string]any) bool {
 				udp = udp || strings.EqualFold(network, "udp")
 			}
 			if tcp != udp {
-				return false
+				return false, nil
 			}
+			unconditional = unconditional || (tcp && udp)
 		case "port", "sourceport", "localport", "vlessroute":
-			if port := jsonvalue.String(value); port != "" && port != "1-65535" && port != "0-65535" {
-				return false
+			switch jsonvalue.String(value) {
+			case "1-65535", "0-65535":
+				unconditional = true
+			case "":
+				continue
+			default:
+				return false, nil
 			}
 		case "attrs":
 			if len(mapValue(value)) > 0 {
-				return false
+				return false, nil
 			}
 		case "ip", "domain", "domains", "source", "sourceip", "user", "inboundtag",
 			"protocol", "localip", "process", "localos":
 			if len(stringList(value)) > 0 {
-				return false
+				return false, nil
 			}
 		}
 	}
-	return true
+	if !unconditional {
+		return false, fmt.Errorf("rule has no effective conditions")
+	}
+	return true, nil
 }

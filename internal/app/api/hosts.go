@@ -25,6 +25,7 @@ import (
 	"time"
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
 	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
@@ -245,6 +246,16 @@ func (s *Server) handleHostsRoot(w http.ResponseWriter, r *http.Request) {
 			return s.modifyHosts(r, payload)
 		})
 		if err != nil {
+			// A shared host can be assigned to services outside the editor's scope.
+			principal, _ := r.Context().Value(adminContextKey).(adminPrincipal)
+			admin := principal.Context.Admin
+			if !admin.Role.IsGlobal() && errors.Is(err, compositehost.ErrInvalid) {
+				var conflict *userapp.CompositeHostConflict
+				if !errors.As(err, &conflict) || s.ensureServiceVisible(r.Context(), conflict.ServiceID, admin) != nil {
+					writeError(w, http.StatusConflict, "Host is required by a composite host")
+					return
+				}
+			}
 			writeServiceError(w, err)
 			return
 		}
