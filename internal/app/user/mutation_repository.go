@@ -523,6 +523,9 @@ func (r Repository) resetUserMutation(ctx context.Context, admin adminapp.Admin,
 			return MutationResult{}, err
 		}
 	}
+	if err := r.chargeUsageResetTx(ctx, tx, existing, now); err != nil {
+		return MutationResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return MutationResult{}, err
 	}
