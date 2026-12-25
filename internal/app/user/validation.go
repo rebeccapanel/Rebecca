@@ -385,8 +385,6 @@ func validateUserBase(payload *UserPayloadBase, catalog MutationContext) error {
 	return nil
 }
 
-// parseOnHoldTimeout also keeps common shorter forms that worked while the
-// value went to the database as sent.
 func parseOnHoldTimeout(value string) (time.Time, error) {
 	if parsed, err := parseSubscriptionTime(value); err == nil {
 		return parsed, nil

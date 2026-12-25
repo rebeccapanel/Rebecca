@@ -25,7 +25,6 @@ func TestOnHoldTimeoutIsStoredInTheColumnForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !external {
-		// Open caches the pool of an external URL for the other tests.
 		t.Cleanup(func() { _ = pool.DB.Close() })
 	}
 	db := pool.DB
