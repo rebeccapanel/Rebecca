@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
+	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 )
 
 // A source exists only after service, admin, inbound and credential filtering.
@@ -47,6 +48,10 @@ func (s *hostLinkSource) build(selection *compositehost.Pair) ([]configRoute, er
 		if link != "" {
 			metadata := configLinkMetadata(variant)
 			metadata.hostID = host.ID
+			// A hopping URI can start with a different port than this variant.
+			if strings.HasPrefix(link, "hysteria2://") {
+				metadata.hysteriaPort = jsonvalue.Int(port)
+			}
 			routes = append(routes, configRoute{link: link, metadata: metadata, placeholder: placeholder})
 		}
 	}
@@ -113,29 +118,42 @@ func buildCompositeLinks(groups []compositehost.Group, sources map[int64]*hostLi
 	return result, nil
 }
 
-// forClient selects ordinary links once, in display order. A shared host is
-// visible if any of its groups requests it. Explicit routes stay inside their
-// profile and never replace the host's normal address or SNI.
+// A shared host is visible if any of its groups requests it.
+type memberVisibility map[int64]bool
+
+func (v memberVisibility) include(group compositehost.Group, xray bool) {
+	show := group.OtherClients == compositehost.OtherExpand
+	if xray {
+		show = group.ShowMembersInXray
+	}
+	for _, member := range group.Members {
+		v[member.HostID] = v[member.HostID] || show
+	}
+}
+
+func (v memberVisibility) hidden(id int64) bool {
+	show, member := v[id]
+	return member && !show
+}
+
+// forClient selects ordinary links once, in display order. Explicit routes
+// stay inside their profile and never replace the host's normal address or SNI.
 func (r ConfigLinksResponse) forClient(xray bool) ConfigLinksResponse {
 	if len(r.composites) == 0 {
 		return r
 	}
-	visible := make(map[int64]bool)
+	visible := make(memberVisibility)
 	byHost := make(map[int64][]int)
 	for i, profile := range r.composites {
-		show := profile.group.OtherClients == compositehost.OtherExpand
+		visible.include(profile.group, xray)
 		if xray {
-			show = profile.group.ShowMembersInXray
-		}
-		for _, member := range profile.group.Members {
-			id := member.HostID
-			visible[id] = visible[id] || show
-			if xray {
+			for _, member := range profile.group.Members {
+				id := member.HostID
 				byHost[id] = append(byHost[id], i)
 			}
 		}
 	}
-	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}}
+	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}, hasGroups: r.hasGroups}
 	placed := make([]bool, len(r.composites))
 	place := func(i int) {
 		if !placed[i] && len(r.composites[i].routes) > 0 {
@@ -150,7 +168,7 @@ func (r ConfigLinksResponse) forClient(xray bool) ConfigLinksResponse {
 		for _, index := range byHost[metadata.hostID] {
 			place(index)
 		}
-		if show, member := visible[metadata.hostID]; member && !show {
+		if visible.hidden(metadata.hostID) {
 			continue
 		}
 		result.Links = append(result.Links, link)

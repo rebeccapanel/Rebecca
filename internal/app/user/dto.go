@@ -57,19 +57,22 @@ type LinkPrerequisitesRequest struct {
 }
 
 type ConfigLinksRequest struct {
-	UserID  int64           `json:"user_id,omitempty"`
-	User    *ConfigLinkUser `json:"user,omitempty"`
-	Reverse bool            `json:"reverse,omitempty"`
+	ordinaryOnly bool
+	UserID       int64           `json:"user_id,omitempty"`
+	User         *ConfigLinkUser `json:"user,omitempty"`
+	Reverse      bool            `json:"reverse,omitempty"`
 }
 
 type ConfigLinksResponse struct {
 	Links      []string             `json:"links"`
 	Metadata   []ConfigLinkMetadata `json:"-"`
+	hasGroups  bool                 // Also true when all members are omitted before link generation.
 	composites []compositeConfigLinks
 }
 
 type ConfigLinkMetadata struct {
 	hostID         int64
+	hysteriaPort   int
 	FinalMask      map[string]any
 	MuxEnabled     bool
 	ClientSettings map[string]any
@@ -91,6 +94,7 @@ type compositeConfigLinks struct {
 
 type ConfigLinkUser struct {
 	compositeHosts       []compositehost.Group
+	ordinaryOnly         bool
 	RuntimeUsername      string                        `json:"-"`
 	ID                   int64                         `json:"id"`
 	Username             string                        `json:"username"`

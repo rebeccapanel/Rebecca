@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -49,9 +50,15 @@ func (s Service) xraySubscription(ctx context.Context, adminID *int64, client Su
 func (r xraySubscriptionRenderer) render(links ConfigLinksResponse, content string, reverse bool) (string, error) {
 	r.template = defaultV2RayClientConfig()
 	if strings.TrimSpace(content) != "" {
-		err := json.Unmarshal([]byte(content), &r.template)
-		if err == nil && r.template == nil {
+		var custom map[string]any
+		err := json.Unmarshal([]byte(content), &custom)
+		if err == nil && custom == nil {
 			err = fmt.Errorf("expected a JSON object")
+		}
+		// Resolve aliases before applying defaults, so e.g. Routing replaces
+		// the default routing object just like its canonical spelling.
+		if err == nil && len(links.composites) > 0 {
+			err = compositeTemplateFields(custom)
 		}
 		if err != nil {
 			if len(links.composites) > 0 {
@@ -59,6 +66,7 @@ func (r xraySubscriptionRenderer) render(links ConfigLinksResponse, content stri
 			}
 			return "", fmt.Errorf("invalid v2ray subscription template: %w", err)
 		}
+		maps.Copy(r.template, custom)
 	}
 
 	// Positions count visible links, including links not convertible to Xray.
@@ -125,10 +133,11 @@ func (r xraySubscriptionRenderer) composite(profile compositeConfigLinks) (map[s
 		routes = append(routes, xrayCompositeRoute{hostID: route.metadata.hostID, outbound: outbound})
 	}
 	if len(routes) == 1 {
-		if err := validateCompositeRoutingDialect(r.template, r.current); err != nil {
+		config := r.single(profile.group.Name, routes[0].outbound)
+		if err := prepareCompositeRouting(config, r.current); err != nil {
 			return nil, err
 		}
-		return r.single(profile.group.Name, routes[0].outbound), nil
+		return config, nil
 	}
 	return buildXrayCompositeProfileForDialect(cloneJSONMap(r.template), profile.group, routes, r.current)
 }

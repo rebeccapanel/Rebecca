@@ -38,6 +38,30 @@ func TestConcurrentServiceCompositeReplacements(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{db: pool.DB, dialect: pool.Dialect}
+	t.Run("reader sees one service version", func(t *testing.T) {
+		f := newConcurrentCompositeService(t, ctx, s)
+		tx, err := xrayconfig.BeginConfigRead(ctx, s.db, s.dialect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := serviceBaseTx(ctx, tx, f.serviceID); err != nil {
+			t.Fatal(err)
+		}
+		// The writer must be able to commit while the reader continues to
+		// see an empty group list, even on a READ COMMITTED server.
+		if err := f.pendingGroup(t, "new").Commit(); err != nil {
+			t.Fatal(err)
+		}
+		detail, err := serviceDetailTx(ctx, tx, f.serviceID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if detail.CompositeHosts == nil || len(*detail.CompositeHosts) != 0 {
+			t.Fatal("snapshot includes a group committed after the first read")
+		}
+		f.assertGroup(t, "new")
+	})
 	t.Run("service and host edits", func(t *testing.T) {
 		f := newConcurrentCompositeService(t, ctx, s)
 		first := f.pendingGroup(t, "first")

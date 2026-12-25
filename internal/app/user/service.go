@@ -9,7 +9,6 @@ import (
 	"time"
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
-	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	settingsapp "github.com/rebeccapanel/rebecca/internal/app/settings"
 )
 
@@ -71,12 +70,9 @@ func (s Service) ConfigLinks(ctx context.Context, req ConfigLinksRequest) (Confi
 		}
 		item = loaded
 	}
-	if item.ServiceID != nil && *item.ServiceID > 0 {
-		groups, err := compositehost.List(ctx, s.repo.db, *item.ServiceID)
-		if err != nil {
-			return ConfigLinksResponse{}, err
-		}
-		item.compositeHosts = groups
+	item.ordinaryOnly = req.ordinaryOnly
+	if err := s.repo.loadConfigLinkInputs(ctx, &item, true); err != nil {
+		return ConfigLinksResponse{}, err
 	}
 	return s.repo.buildConfigLinks(ctx, item, req.Reverse)
 }

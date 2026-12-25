@@ -51,16 +51,6 @@ func (r Repository) userGet(ctx context.Context, req UserGetRequest, includeLink
 		row.NextPlans = plans
 	}
 
-	if row.ServiceID != nil {
-		orders, err := r.serviceHostOrders(ctx, []int64{*row.ServiceID})
-		if err != nil {
-			return UserDetail{}, err
-		}
-		row.ServiceHostOrders = intOrders(orders[*row.ServiceID])
-	} else {
-		row.ServiceHostOrders = map[int64]int{}
-	}
-
 	settings, err := r.subscriptionSettings(ctx)
 	if err != nil {
 		return UserDetail{}, err
@@ -116,7 +106,6 @@ func (r Repository) userGet(ctx context.Context, req UserGetRequest, includeLink
 		CredentialKey:        row.CredentialKey,
 		Proxies:              proxies,
 		Inbounds:             row.Inbounds,
-		ServiceHostOrders:    int64Orders(row.ServiceHostOrders),
 	}
 	if row.Flow != nil {
 		configUser.Flow = *row.Flow
@@ -124,9 +113,21 @@ func (r Repository) userGet(ctx context.Context, req UserGetRequest, includeLink
 	// Build subscription links only after access and placeholder checks.
 	// Keep the authenticated credentials, service and original proxy order.
 	if !includeLinks {
+		if row.ServiceID != nil {
+			orders, err := r.serviceHostOrders(ctx, []int64{*row.ServiceID})
+			if err != nil {
+				return UserDetail{}, err
+			}
+			configUser.ServiceHostOrders = orders[*row.ServiceID]
+		}
+		row.ServiceHostOrders = intOrders(configUser.ServiceHostOrders)
 		row.configUser = &configUser
 		return row, nil
 	}
+	if err := r.loadConfigLinkInputs(ctx, &configUser, false); err != nil {
+		return UserDetail{}, err
+	}
+	row.ServiceHostOrders = intOrders(configUser.ServiceHostOrders)
 	links, err := r.buildConfigLinks(ctx, configUser, false)
 	if err != nil {
 		return UserDetail{}, err
@@ -277,14 +278,6 @@ func intOrders(values map[int64]int64) map[int64]int {
 	result := make(map[int64]int, len(values))
 	for key, value := range values {
 		result[key] = int(value)
-	}
-	return result
-}
-
-func int64Orders(values map[int64]int) map[int64]int64 {
-	result := make(map[int64]int64, len(values))
-	for key, value := range values {
-		result[key] = int64(value)
 	}
 	return result
 }

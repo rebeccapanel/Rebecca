@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,17 +19,48 @@ type xrayCompositeRoute struct {
 	outbound map[string]any
 }
 
-// Stable Xray ignores localOS. A rule limited to one OS could otherwise
-// become an unconditional bypass or have no effective conditions at all.
-func validateCompositeRoutingDialect(template map[string]any, current bool) error {
-	if current {
-		return nil
+// Xray decodes JSON into Go structs, matching names case-insensitively. Only
+// normalize fields we inspect or write. Header names, attrs and other keys
+// controlled by the template must keep their original spelling.
+func compositeFields(obj map[string]any, paths ...string) error {
+	for _, path := range paths {
+		fields := obj
+		for name := range strings.SplitSeq(path, ".") {
+			for key, value := range fields {
+				if key == name || !strings.EqualFold(key, name) {
+					continue
+				}
+				if _, exists := fields[name]; exists {
+					return fmt.Errorf("conflicting spellings for template field %q", path)
+				}
+				fields[name] = value
+				delete(fields, key)
+			}
+			fields, _ = fields[name].(map[string]any)
+		}
+	}
+	return nil
+}
+
+func compositeTemplateFields(template map[string]any) error {
+	return compositeFields(template, "remarks", "outbounds", "observatory", "burstObservatory",
+		"routing.rules", "routing.balancers", "routing.domainStrategy", "routing.script")
+}
+
+func prepareCompositeRouting(template map[string]any, current bool) error {
+	if err := compositeTemplateFields(template); err != nil {
+		return err
 	}
 	for i, rule := range listOfMaps(mapValue(template["routing"])["rules"]) {
-		for key, value := range rule {
-			if strings.EqualFold(key, "localOS") && len(stringList(value)) > 0 {
-				return fmt.Errorf("template routing.rules[%d].localOS requires xray-json with Xray 26.9.8 or newer", i)
-			}
+		if err := compositeFields(rule, "outboundTag", "balancerTag", "network", "port", "sourcePort", "localPort",
+			"vlessRoute", "attrs", "ip", "domain", "domains", "source", "sourceIP", "user", "inboundTag",
+			"protocol", "localIP", "process", "localOS"); err != nil {
+			return fmt.Errorf("template routing.rules[%d]: %w", i, err)
+		}
+		// Stable Xray ignores localOS. That could turn an OS-specific
+		// exception into an unconditional bypass.
+		if !current && len(stringList(rule["localOS"])) > 0 {
+			return fmt.Errorf("template routing.rules[%d].localOS requires xray-json with Xray 26.9.8 or newer", i)
 		}
 	}
 	return nil
@@ -42,9 +74,6 @@ func buildXrayCompositeProfileForDialect(template map[string]any, group composit
 	}
 	if group.ID == nil || *group.ID <= 0 {
 		return nil, fmt.Errorf("missing composite host ID")
-	}
-	if err := validateCompositeRoutingDialect(template, current); err != nil {
-		return nil, err
 	}
 	monitor, err := group.EffectiveMonitoring(len(routes))
 	if err != nil {
@@ -75,7 +104,7 @@ func buildXrayCompositeProfileForDialect(template map[string]any, group composit
 			fallbackTag = memberTag
 		}
 	}
-	if err := mergeCompositeRouting(template, tag, prefix); err != nil {
+	if err := mergeCompositeRouting(template, tag, prefix, current); err != nil {
 		return nil, err
 	}
 	if *monitor.Enabled {
@@ -110,9 +139,12 @@ func buildXrayCompositeProfileForDialect(template map[string]any, group composit
 
 // Preserve the template's exceptions in their original order. Only references
 // to the ordinary generated proxy can be redirected to the new balancer.
-func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
+func mergeCompositeRouting(template map[string]any, tag, prefix string, current bool) error {
 	if template == nil {
 		return fmt.Errorf("Xray template must be an object")
+	}
+	if err := prepareCompositeRouting(template, current); err != nil {
+		return err
 	}
 	for _, key := range []string{"observatory", "burstObservatory"} {
 		if template[key] != nil {
@@ -144,6 +176,9 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 	}
 	reserved := func(name string) bool { return name == tag || strings.HasPrefix(name, prefix) }
 	for _, outbound := range outbounds {
+		if err := compositeFields(outbound, "tag", "proxySettings.tag", "streamSettings.sockopt.dialerProxy"); err != nil {
+			return err
+		}
 		name := jsonvalue.String(outbound["tag"])
 		if name == "proxy" || reserved(name) {
 			return fmt.Errorf("template outbound tag %q conflicts with the generated profile", name)
@@ -155,6 +190,9 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 		}
 	}
 	for _, b := range balancers {
+		if err := compositeFields(b, "tag", "selector", "fallbackTag"); err != nil {
+			return err
+		}
 		name := jsonvalue.String(b["tag"])
 		if reserved(name) || b["fallbackTag"] == "proxy" || reserved(jsonvalue.String(b["fallbackTag"])) {
 			return fmt.Errorf("template balancer %q conflicts with the generated profile", name)
@@ -171,6 +209,7 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 	}
 
 	tcp, udp := compositePorts{{1, 65535}}, compositePorts{{1, 65535}}
+	var exceptions []compositeRule
 	hasIPRule, usesBalancer := false, false
 	for i, rule := range rules {
 		out, bal := jsonvalue.String(rule["outboundTag"]), jsonvalue.String(rule["balancerTag"])
@@ -183,16 +222,23 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 		if len(stringList(rule["ip"])) > 0 {
 			hasIPRule = true
 		}
-		networks, ports, err := compositeDefaultPorts(rule)
+		match, err := parseCompositeRule(rule, current)
 		if err != nil {
 			return fmt.Errorf("template routing.rules[%d]: %w", i, err)
 		}
-		// Xray stops at the first match. A default for both networks may
-		// apply to only one network or a subset of ports after earlier rules.
-		matchedTCP := networks&compositeTCP != 0 && tcp.take(ports)
-		matchedUDP := networks&compositeUDP != 0 && udp.take(ports)
+		// Only unconditional rules consume whole destination ports. A
+		// conditional proxy may still be reachable before a direct default.
+		switch {
+		case len(match.conditions) == 0:
+			if match.take(&tcp, &udp) && out == "proxy" {
+				usesBalancer = true
+			}
+		case !usesBalancer && out == "proxy":
+			usesBalancer = match.reachable(tcp, udp, exceptions)
+		case !usesBalancer:
+			exceptions = append(exceptions, match)
+		}
 		if out == "proxy" {
-			usesBalancer = usesBalancer || matchedTCP || matchedUDP
 			delete(rule, "outboundTag")
 			rule["balancerTag"] = tag
 		} else if !usesBalancer && len(tcp)+len(udp) == 0 {
@@ -241,30 +287,80 @@ const (
 	compositeAllNetworks = compositeTCP | compositeUDP
 )
 
-// Only rules without other restrictions can cover a whole destination port.
+type compositeRule struct {
+	networks   compositeNetworks
+	ports      compositePorts
+	conditions map[string]any
+}
+
+func (r compositeRule) take(tcp, udp *compositePorts) bool {
+	matchedTCP := r.networks&compositeTCP != 0 && tcp.take(r.ports)
+	matchedUDP := r.networks&compositeUDP != 0 && udp.take(r.ports)
+	return matchedTCP || matchedUDP
+}
+
+// Check the remaining ports on a private copy. An earlier exception with
+// the same conditions (or a subset) wins on the networks and ports it covers.
+func (r compositeRule) reachable(tcp, udp compositePorts, exceptions []compositeRule) bool {
+prior:
+	for _, earlier := range exceptions {
+		for key, value := range earlier.conditions {
+			// A list of domains is an OR. Matching a subset of a previous
+			// list cannot reach a new target on the same ports.
+			if key == "domain" && r.conditions[key] != nil {
+				for _, domain := range r.conditions[key].([]string) {
+					if !slices.Contains(value.([]string), domain) {
+						continue prior
+					}
+				}
+				continue
+			}
+			if !reflect.DeepEqual(r.conditions[key], value) {
+				continue prior
+			}
+		}
+		earlier.take(&tcp, &udp)
+	}
+	return r.take(&tcp, &udp)
+}
+
+// Xray splits scalar lists without trimming whitespace. Array entries are
+// literal values, including any commas.
+func compositeStringList(value any) []string {
+	switch v := value.(type) {
+	case string:
+		return strings.Split(v, ",")
+	case []string:
+		return v
+	case []any:
+		names := make([]string, len(v))
+		for i, name := range v {
+			names[i], _ = name.(string)
+		}
+		return names
+	}
+	return nil
+}
+
 // Xray ignores unknown fields, metadata like ruleTag and empty condition lists.
-func compositeDefaultPorts(rule map[string]any) (compositeNetworks, compositePorts, error) {
+func parseCompositeRule(rule map[string]any, current bool) (compositeRule, error) {
 	networks := compositeAllNetworks
 	ports := compositePorts{{1, 65535}}
-	hasCondition, restricted := false, false
-	for key, value := range rule {
-		field := strings.ToLower(key)
+	hasCondition := false
+	conditions := make(map[string]any)
+	// Stable Xray combines domain and domains. Current Xray uses domains
+	// instead of domain whenever the former is present.
+	domains := compositeStringList(rule["domains"])
+	if !current || rule["domains"] == nil {
+		domains = slices.Concat(compositeStringList(rule["domain"]), domains)
+	}
+	if len(domains) > 0 {
+		conditions["domain"] = domains
+	}
+	for field, value := range rule {
 		switch field {
 		case "network":
-			// Xray splits scalar network lists without trimming whitespace.
-			// Array entries are literal network names, including any commas.
-			var names []string
-			switch v := value.(type) {
-			case string:
-				names = strings.Split(v, ",")
-			case []string:
-				names = v
-			case []any:
-				names = make([]string, len(v))
-				for i, name := range v {
-					names[i], _ = name.(string)
-				}
-			}
+			names := compositeStringList(value)
 			if len(names) == 0 {
 				continue
 			}
@@ -278,13 +374,13 @@ func compositeDefaultPorts(rule map[string]any) (compositeNetworks, compositePor
 				}
 			}
 			hasCondition = true
-		case "port", "sourceport", "localport", "vlessroute":
+		case "port", "sourcePort", "localPort", "vlessRoute":
 			if value == nil {
 				continue
 			}
 			ranges, err := parseCompositePorts(jsonvalue.String(value))
 			if err != nil {
-				return 0, nil, err
+				return compositeRule{}, err
 			}
 			hasCondition = true
 			if field == "port" {
@@ -292,25 +388,33 @@ func compositeDefaultPorts(rule map[string]any) (compositeNetworks, compositePor
 				continue
 			}
 			all := compositePorts{{1, 65535}}
-			if field == "vlessroute" {
+			if field == "vlessRoute" {
 				all[0].first = 0 // Ordinary client traffic has no VLESS route.
 			}
 			all.take(ranges)
-			restricted = restricted || len(all) > 0
+			if len(all) > 0 {
+				conditions[field] = ranges
+			}
 		case "attrs":
-			restricted = restricted || len(mapValue(value)) > 0
-		case "ip", "domain", "domains", "source", "sourceip", "user", "inboundtag",
-			"protocol", "localip", "process", "localos":
-			restricted = restricted || len(stringList(value)) > 0
+			if len(mapValue(value)) > 0 {
+				conditions[field] = value
+			}
+		case "source":
+			if rule["sourceIP"] != nil {
+				continue
+			}
+			field = "sourceIP"
+			fallthrough
+		case "ip", "sourceIP", "user", "inboundTag", "protocol", "localIP", "process", "localOS":
+			if len(stringList(value)) > 0 {
+				conditions[field] = value
+			}
 		}
 	}
-	if restricted {
-		return 0, nil, nil
+	if !hasCondition && len(conditions) == 0 {
+		return compositeRule{}, fmt.Errorf("rule has no effective conditions")
 	}
-	if !hasCondition {
-		return 0, nil, fmt.Errorf("rule has no effective conditions")
-	}
-	return networks, ports, nil
+	return compositeRule{networks: networks, ports: ports, conditions: conditions}, nil
 }
 
 type compositePortRange struct{ first, last int }

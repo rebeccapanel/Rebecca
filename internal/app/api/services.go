@@ -141,7 +141,7 @@ func (s *Server) handleServicePath(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 1 {
 		switch r.Method {
 		case http.MethodGet:
-			s.handleServiceDetail(w, r, serviceID)
+			s.writeServiceDetail(w, r, serviceID, http.StatusOK)
 		case http.MethodPut:
 			s.handleServiceUpdate(w, r, serviceID)
 		case http.MethodDelete:
@@ -298,17 +298,13 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 	s.writeServiceDetail(w, r, serviceID, http.StatusCreated)
 }
 
-func (s *Server) handleServiceDetail(w http.ResponseWriter, r *http.Request, serviceID int64) {
+func (s *Server) writeServiceDetail(w http.ResponseWriter, r *http.Request, serviceID int64, status int) {
 	principal, ok := r.Context().Value(adminContextKey).(adminPrincipal)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "missing admin context")
 		return
 	}
-	if err := s.ensureServiceVisible(r.Context(), serviceID, principal.Context.Admin); err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	detail, err := s.serviceDetail(r.Context(), serviceID, requireHostsPermission(r) == nil)
+	detail, err := s.serviceDetail(r.Context(), serviceID, principal.Context.Admin, requireHostsPermission(r) == nil)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -325,7 +321,7 @@ func (s *Server) handleServiceDetail(w http.ResponseWriter, r *http.Request, ser
 		detail.Admins = own
 		detail.AdminIDs = ownIDs
 	}
-	writeJSON(w, http.StatusOK, detail)
+	writeJSON(w, status, detail)
 }
 
 func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request, serviceID int64) {
@@ -1112,22 +1108,38 @@ ORDER BY s.created_at DESC, s.id DESC`
 	return services, total, rows.Err()
 }
 
-func (s *Server) serviceDetail(ctx context.Context, serviceID int64, includeComposites bool) (serviceDetailResponse, error) {
-	base, err := s.serviceBase(ctx, serviceID)
+func (s *Server) serviceDetail(ctx context.Context, serviceID int64, viewer adminapp.Admin, includeComposites bool) (serviceDetailResponse, error) {
+	// A service update can change admin access, hosts and groups in one commit.
+	// The visibility check and every field of the response must agree.
+	tx, err := xrayconfig.BeginConfigRead(ctx, s.db, s.dialect)
 	if err != nil {
 		return serviceDetailResponse{}, err
 	}
-	hosts, hostIDs, err := s.serviceHosts(ctx, serviceID)
+	defer tx.Rollback()
+	if !viewer.Role.IsGlobal() {
+		if err := ensureServiceAssignment(ctx, tx, serviceID, viewer.ID); err != nil {
+			return serviceDetailResponse{}, err
+		}
+	}
+	return serviceDetailTx(ctx, tx, serviceID, includeComposites)
+}
+
+func serviceDetailTx(ctx context.Context, tx *sql.Tx, serviceID int64, includeComposites bool) (serviceDetailResponse, error) {
+	base, err := serviceBaseTx(ctx, tx, serviceID)
 	if err != nil {
 		return serviceDetailResponse{}, err
 	}
-	admins, adminIDs, err := s.serviceAdmins(ctx, serviceID)
+	hosts, hostIDs, err := serviceHostsTx(ctx, tx, serviceID)
+	if err != nil {
+		return serviceDetailResponse{}, err
+	}
+	admins, adminIDs, err := serviceAdminsTx(ctx, tx, serviceID)
 	if err != nil {
 		return serviceDetailResponse{}, err
 	}
 	var composites *[]compositehost.Group
 	if includeComposites {
-		groups, err := compositehost.List(ctx, s.db, serviceID)
+		groups, err := compositehost.List(ctx, tx, serviceID)
 		if err != nil {
 			return serviceDetailResponse{}, err
 		}
@@ -1143,8 +1155,8 @@ func (s *Server) serviceDetail(ctx context.Context, serviceID int64, includeComp
 	}, nil
 }
 
-func (s *Server) serviceBase(ctx context.Context, serviceID int64) (serviceBaseResponse, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT
+func serviceBaseTx(ctx context.Context, tx *sql.Tx, serviceID int64) (serviceBaseResponse, error) {
+	row := tx.QueryRowContext(ctx, `SELECT
 	s.id,
 	s.name,
 	s.description,
@@ -1168,8 +1180,8 @@ GROUP BY s.id, s.name, s.description, s.used_traffic, s.lifetime_used_traffic, s
 	return item, err
 }
 
-func (s *Server) serviceHosts(ctx context.Context, serviceID int64) ([]serviceHostResponse, []int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT h.id, COALESCE(h.remark, ''), COALESCE(h.inbound_tag, ''), COALESCE(h.address, ''), h.port, COALESCE(sh.sort, 0), COALESCE(h.is_disabled, 0)
+func serviceHostsTx(ctx context.Context, tx *sql.Tx, serviceID int64) ([]serviceHostResponse, []int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT h.id, COALESCE(h.remark, ''), COALESCE(h.inbound_tag, ''), COALESCE(h.address, ''), h.port, COALESCE(sh.sort, 0), COALESCE(h.is_disabled, 0)
 FROM service_hosts sh
 JOIN hosts h ON h.id = sh.host_id
 WHERE sh.service_id = ?
@@ -1198,8 +1210,8 @@ ORDER BY COALESCE(sh.sort, 0), h.id`, serviceID)
 	return hosts, hostIDs, rows.Err()
 }
 
-func (s *Server) serviceAdmins(ctx context.Context, serviceID int64) ([]serviceAdminResponse, []int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT
+func serviceAdminsTx(ctx context.Context, tx *sql.Tx, serviceID int64) ([]serviceAdminResponse, []int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT
 	a.id,
 	a.username,
 	COALESCE(l.used_traffic, 0),
@@ -1313,21 +1325,20 @@ func scanServiceAdmin(scanner serviceBaseScanner) (serviceAdminResponse, error) 
 	return item, nil
 }
 
-func (s *Server) writeServiceDetail(w http.ResponseWriter, r *http.Request, serviceID int64, status int) {
-	detail, err := s.serviceDetail(r.Context(), serviceID, requireHostsPermission(r) == nil)
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	writeJSON(w, status, detail)
-}
-
 func (s *Server) ensureServiceVisible(ctx context.Context, serviceID int64, dbadmin adminapp.Admin) error {
 	if dbadmin.Role.IsGlobal() {
 		return ensureServiceExistsDB(ctx, s.db, serviceID)
 	}
+	return ensureServiceAssignment(ctx, s.db, serviceID, dbadmin.ID)
+}
+
+type serviceRowQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func ensureServiceAssignment(ctx context.Context, db serviceRowQueryer, serviceID, adminID int64) error {
 	var exists int64
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_admins WHERE admin_id = ? AND service_id = ?`, dbadmin.ID, serviceID).Scan(&exists)
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_admins WHERE admin_id = ? AND service_id = ?`, adminID, serviceID).Scan(&exists)
 	if err != nil {
 		return err
 	}

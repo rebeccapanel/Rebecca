@@ -2,10 +2,12 @@ package user
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
+	settingsapp "github.com/rebeccapanel/rebecca/internal/app/settings"
 )
 
 func TestXrayCompositeTemplateRouting(t *testing.T) {
@@ -63,18 +65,65 @@ func TestXrayCompositeTemplateRouting(t *testing.T) {
 }
 
 func TestXrayCompositeTemplatePartiallyShadowedDefault(t *testing.T) {
-	for _, field := range []string{`"network":"tcp"`, `"port":"80,443"`, `"network":"tcp,udp"`} {
+	for _, field := range []string{
+		`"network":"tcp"`, `"port":"80,443"`, `"network":"tcp,udp"`,
+		`"domain":["domain:example.org"]`, `"ip":["127.0.0.1"]`, `"inboundTag":["socks"]`,
+		`"network":"tcp","port":"443","protocol":["tls"]`,
+	} {
 		template := jsonMap(`{"routing":{"rules":[
 			{` + field + `,"outboundTag":"proxy"},
 			{"network":"tcp,udp","outboundTag":"direct"}
 		]}}`)
-		if err := mergeCompositeRouting(template, "rb-7", "rb-7-m-"); err != nil {
+		if err := mergeCompositeRouting(template, "rb-7", "rb-7-m-", false); err != nil {
 			t.Fatalf("%s: %v", field, err)
 		}
 		rules := listOfMaps(mapValue(template["routing"])["rules"])
 		if len(rules) != 2 || rules[0]["balancerTag"] != "rb-7" || rules[1]["outboundTag"] != "direct" {
 			t.Fatalf("unexpected routing rules: %v", rules)
 		}
+	}
+}
+
+func TestXrayCompositeTemplateCaseInsensitiveFields(t *testing.T) {
+	service, req := newCompositeSubscriptionTestService(t)
+	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
+		if key == "mux_template" {
+			return settingsapp.TemplateContent{}, nil
+		}
+		return settingsapp.TemplateContent{Content: `{
+			"Outbounds":[{"Tag":"direct","protocol":"freedom"}],
+			"Routing":{"Rules":[
+				{"Network":"udp","OutboundTag":"direct"},
+				{"Domain":["domain:example.org"],"OutboundTag":"proxy"},
+				{"Network":"tcp,udp","OutboundTag":"direct"}
+			]}
+		}`}, nil
+	})
+	for format, env := range map[string]string{
+		"v2ray-json": "REBECCA_XRAY_STABLE_TEST_BINARY",
+		"xray-json":  "REBECCA_XRAY_CURRENT_TEST_BINARY",
+	} {
+		t.Run(format, func(t *testing.T) {
+			body := compositeSubscriptionBody(t, service, req, format)
+			var configs []map[string]any
+			if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 1 {
+				t.Fatalf("expected a single profile: %v", err)
+			}
+			config := configs[0]
+			outbounds := listOfMaps(config["outbounds"])
+			if len(outbounds) != 4 || outbounds[3]["tag"] != "direct" || config["Outbounds"] != nil {
+				t.Fatal("lost template outbound or emitted duplicate outbound lists")
+			}
+			rules := listOfMaps(mapValue(config["routing"])["rules"])
+			if len(rules) != 3 || config["Routing"] != nil || rules[0]["outboundTag"] != "direct" ||
+				rules[1]["balancerTag"] != "rb-10" || rules[1]["OutboundTag"] != nil ||
+				strings.Join(stringList(rules[1]["domain"]), ",") != "domain:example.org" || rules[2]["outboundTag"] != "direct" {
+				t.Fatalf("lost or shadowed the domain exception: %v", rules)
+			}
+			if binary := os.Getenv(env); binary != "" {
+				assertOfficialXraySubscription(t, binary, body)
+			}
+		})
 	}
 }
 
@@ -97,13 +146,27 @@ func TestXrayCompositeTemplateLocalOSRequiresCurrent(t *testing.T) {
 	}
 }
 
+func TestXrayCompositeTemplateDomainAliases(t *testing.T) {
+	const template = `{"routing":{"rules":[
+		{"domain":["domain:example.org"],"domains":["domain:example.net"],"outboundTag":"direct"},
+		{"domain":["domain:example.org"],"outboundTag":"proxy"},
+		{"network":"tcp,udp","outboundTag":"block"}
+	]}}`
+	if err := mergeCompositeRouting(jsonMap(template), "rb-7", "rb-7-m-", false); err == nil || !strings.Contains(err.Error(), "catch-all") {
+		t.Fatalf("stable combines both lists, leaving the proxy unreachable: %v", err)
+	}
+	if err := mergeCompositeRouting(jsonMap(template), "rb-7", "rb-7-m-", true); err != nil {
+		t.Fatalf("current uses only domains, leaving example.org reachable: %v", err)
+	}
+}
+
 func TestXrayCompositeTemplateFirstNetworkRuleWins(t *testing.T) {
 	template := jsonMap(`{"routing":{"rules":[
 		{"network":"tcp","outboundTag":"proxy"},
 		{"network":"tcp","outboundTag":"direct"},
 		{"network":"udp","outboundTag":"block"}
 	]}}`)
-	if err := mergeCompositeRouting(template, "rb-7", "rb-7-m-"); err != nil {
+	if err := mergeCompositeRouting(template, "rb-7", "rb-7-m-", false); err != nil {
 		t.Fatal(err)
 	}
 	rules := listOfMaps(mapValue(template["routing"])["rules"])
@@ -120,6 +183,13 @@ func TestXrayCompositeTemplateConflicts(t *testing.T) {
 		{"observatory", `{"observatory":{}}`, "observatory"},
 		{"burst", `{"burstObservatory":{}}`, "burstObservatory"},
 		{"outbound", `{"outbounds":[{"tag":"rb-7-m-private"}]}`, "conflicts"},
+		{"case folded outbound", `{"outbounds":[{"Tag":"rb-7-m-private","protocol":"freedom"}]}`, "conflicts"},
+		{"conflicting outbound aliases", `{"outbounds":[{"tag":"direct","Tag":"rb-7-m-private"}]}`, "conflicting"},
+		{"conflicting rules aliases", `{"routing":{"rules":[],"Rules":[]}}`, "conflicting"},
+		{"conflicting network aliases", `{"routing":{"rules":[{"network":"tcp","Network":"udp","outboundTag":"proxy"}]}}`, "conflicting"},
+		{"case folded selector", `{"Routing":{"Balancers":[{"Selector":["rb-"]}]}}`, "overlaps"},
+		{"case folded chain", `{"Outbounds":[{"StreamSettings":{"Sockopt":{"DialerProxy":"proxy"}}}]}`, "single proxy"},
+		{"case folded observatory", `{"BurstObservatory":{}}`, "burstObservatory"},
 		{"duplicate proxy", `{"outbounds":[{"tag":"proxy"}]}`, "conflicts"},
 		{"chain", `{"outbounds":[{"streamSettings":{"sockopt":{"dialerProxy":"proxy"}}}]}`, "single proxy"},
 		{"balancer", `{"routing":{"balancers":[{"tag":"rb-7","selector":["direct"]}]}}`, "conflicts"},
@@ -145,6 +215,21 @@ func TestXrayCompositeTemplateConflicts(t *testing.T) {
 			{"network":["TCP"],"domain":[],"balancerTag":"local"},
 			{"network":"tcp,udp","outboundTag":"proxy"}
 		]}}`, "catch-all"},
+		{"shadowed conditional network", `{"routing":{"rules":[
+			{"network":"tcp","outboundTag":"direct"},
+			{"network":"tcp","domain":["domain:example.org"],"outboundTag":"proxy"},
+			{"network":"tcp,udp","outboundTag":"block"}
+		]}}`, "catch-all"},
+		{"shadowed conditional ports", `{"routing":{"rules":[
+			{"port":"1-443","outboundTag":"direct"},
+			{"port":"80,443","domain":["domain:example.org"],"outboundTag":"proxy"},
+			{"network":"tcp,udp","outboundTag":"block"}
+		]}}`, "catch-all"},
+		{"shadowed domain", `{"routing":{"rules":[
+			{"domains":["domain:example.org","domain:example.net"],"outboundTag":"direct","ruleTag":"first"},
+			{"domain":["domain:example.org"],"port":443,"outboundTag":"proxy"},
+			{"network":"tcp,udp","outboundTag":"block"}
+		]}}`, "catch-all"},
 		{"empty conditions", `{"routing":{"rules":[{"network":"UDP,TCP","ip":[],"domain":[],"attrs":{},"outboundTag":"block"}]}}`, "catch-all"},
 		{"full ports", `{"routing":{"rules":[{"port":"1-65535","outboundTag":"direct"}]}}`, "catch-all"},
 		{"combined port ranges", `{"routing":{"rules":[{"port":"1024-65535, 1-1024","outboundTag":"direct"}]}}`, "catch-all"},
@@ -156,6 +241,8 @@ func TestXrayCompositeTemplateConflicts(t *testing.T) {
 			{"network":"udp","port":"1024-1999","outboundTag":"block"}
 		]}}`, "catch-all"},
 		{"second DNS pass", `{"routing":{"domainStrategy":"IPIfNonMatch","rules":[{"ip":["127.0.0.1"],"outboundTag":"direct"}]}}`, "IPIfNonMatch"},
+		{"case folded IP", `{"routing":{"domainStrategy":"IPIfNonMatch","rules":[{"IP":["127.0.0.1"],"outboundTag":"block"}]}}`, "IPIfNonMatch"},
+		{"case folded strategy", `{"Routing":{"DomainStrategy":"IPIfNonMatch","Rules":[{"ip":["127.0.0.1"],"outboundTag":"block"}]}}`, "IPIfNonMatch"},
 		{"bad rule", `{"routing":{"rules":[null]}}`, "routing.rules[0]"},
 		{"bad list", `{"outbounds":{}}`, "outbounds"},
 	} {

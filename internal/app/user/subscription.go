@@ -222,11 +222,11 @@ func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderReq
 	if remark := subscriptionPlaceholderRemark(user, settings); remark != "" {
 		user = redactPlaceholderUser(user, remark)
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, ordinaryOnly: true})
 		if err != nil {
 			return nil, err
 		}
-		user.Links = links.forClient(false).Links
+		user.Links = links.Links
 	}
 	announce, announceURL := subscriptionAnnounce(user, settings, req.URL)
 	vpnInfo, err := s.subscriptionVPNInfo(ctx, user, req.URL, settings)
@@ -507,20 +507,20 @@ func (s Service) effectiveSettings(ctx context.Context, adminID, serviceID *int6
 }
 
 func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail, config SubscriptionClientConfig, placeholderRemark string) (string, error) {
+	xray := config.Format == "v2ray-json" || config.Format == "xray-json"
 	connectable := ConfigLinksResponse{}
 	if placeholderRemark != "" {
 		connectable = ConfigLinksResponse{Links: []string{subscriptionPlaceholderLink(placeholderRemark, config.Format)}, Metadata: []ConfigLinkMetadata{{}}}
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, Reverse: config.Reverse})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, Reverse: config.Reverse, ordinaryOnly: !xray})
 		if err != nil {
 			return "", err
 		}
 		connectable = connectableConfigLinks(links)
 	}
-	// Apply the policy for the resolved format before checking compatibility.
-	// A hidden member must not prevent a client from using its other links.
-	grouped := len(connectable.composites) > 0
-	connectable = connectable.forClient(config.Format == "v2ray-json" || config.Format == "xray-json")
+	if xray {
+		connectable = connectable.forClient(true)
+	}
 	raw := connectable.Links
 	switch config.Format {
 	case "v2ray":
@@ -564,13 +564,13 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 			raw,
 			s.subscriptionTemplateContent(ctx, templateKey, user.AdminID),
 			s.subscriptionTemplateContent(ctx, "singbox_settings_template", user.AdminID),
-			grouped,
+			connectable.hasGroups,
 		)
 	case "clash", "clash-meta":
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("Mihomo cannot safely represent Xray FinalMask; use xray-json output")
 		}
-		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", grouped)
+		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", connectable.hasGroups)
 	default:
 		return "", clientError(404, "Unsupported client type")
 	}
@@ -658,6 +658,7 @@ func connectableConfigLinks(response ConfigLinksResponse) ConfigLinksResponse {
 	filtered := ConfigLinksResponse{
 		Links:      make([]string, 0, len(response.Links)),
 		Metadata:   make([]ConfigLinkMetadata, 0, len(response.Links)),
+		hasGroups:  response.hasGroups,
 		composites: response.composites,
 	}
 	for i, link := range response.Links {
@@ -1221,11 +1222,11 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 	if placeholderRemark != "" {
 		rawLinks = append(rawLinks, subscriptionPlaceholderLink(placeholderRemark, "v2ray"))
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, ordinaryOnly: true})
 		if err != nil {
 			return "", err
 		}
-		rawLinks = append(rawLinks, links.forClient(false).Links...)
+		rawLinks = append(rawLinks, links.Links...)
 	}
 	path := req.URL
 	if parsed, err := url.Parse(req.URL); err == nil {
@@ -2331,6 +2332,10 @@ func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLin
 }
 
 func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMetadata, muxTemplateContent string, finalMaskInLink, current bool) error {
+	if metadata.hysteriaPort > 0 && outbound["protocol"] == "hysteria" {
+		// Keep the full udpHop port set while restoring this route's primary port.
+		mapValue(outbound["settings"])["port"] = metadata.hysteriaPort
+	}
 	if len(metadata.FinalMask) > 0 && !finalMaskInLink {
 		finalMask := cloneJSONMap(metadata.FinalMask)
 		if err := prepareV2RayFinalMask(finalMask, current); err != nil {

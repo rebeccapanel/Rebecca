@@ -5,6 +5,16 @@ import (
 	"database/sql"
 )
 
+// BeginConfigRead keeps related queries on a single snapshot without taking
+// the locks used by editors. SQLite pins a snapshot at the first read.
+func BeginConfigRead(ctx context.Context, db *sql.DB, dialect string) (*sql.Tx, error) {
+	opts := &sql.TxOptions{ReadOnly: true}
+	if dialect == "mysql" || dialect == "mariadb" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	return db.BeginTx(ctx, opts)
+}
+
 // LockConfigReadTx lets independent services be edited concurrently while
 // keeping their host, inbound and port definitions stable through commit.
 // Lock before the first consistent read. Under InnoDB REPEATABLE READ a

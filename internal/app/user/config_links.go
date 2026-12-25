@@ -119,6 +119,16 @@ func BuildConfigLinks(
 		hosts, item.ServiceHostOrders = applyHostPreferences(hosts, item.ServiceHostOrders, item.HostPreferences)
 	}
 	selectedHosts := selectConfigHosts(hosts, item.ServiceID)
+	if item.ordinaryOnly && len(item.compositeHosts) > 0 {
+		// Omitted hosts can have settings that a share URI cannot represent.
+		visible := make(memberVisibility)
+		for _, group := range item.compositeHosts {
+			visible.include(group, false)
+		}
+		selectedHosts = slices.DeleteFunc(selectedHosts, func(h configHost) bool {
+			return visible.hidden(h.host.ID)
+		})
+	}
 	sortConfigHosts(selectedHosts, item.ServiceHostOrders, inboundIndex)
 	hostsByTag := make(map[string][]configHost)
 	for _, host := range selectedHosts {
@@ -130,9 +140,9 @@ func BuildConfigLinks(
 		return ConfigLinksResponse{}, err
 	}
 	formatVariables := configFormatVariables(item)
-	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}}
+	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}, hasGroups: len(item.compositeHosts) > 0}
 	var members map[int64]*hostLinkSource
-	if len(item.compositeHosts) > 0 {
+	if result.hasGroups && !item.ordinaryOnly {
 		// Retain per-host settings only for members of this service's groups.
 		members = make(map[int64]*hostLinkSource)
 		for _, group := range item.compositeHosts {
@@ -182,6 +192,8 @@ func BuildConfigLinks(
 		}
 		for _, route := range routes {
 			result.Links = append(result.Links, route.link)
+			// Standalone links keep the primary port advertised by their URI.
+			route.metadata.hysteriaPort = 0
 			result.Metadata = append(result.Metadata, route.metadata)
 		}
 		if _, needed := members[host.ID]; needed {
@@ -193,7 +205,7 @@ func BuildConfigLinks(
 		slices.Reverse(result.Links)
 		slices.Reverse(result.Metadata)
 	}
-	if len(item.compositeHosts) > 0 {
+	if len(members) > 0 {
 		result.composites, err = buildCompositeLinks(item.compositeHosts, members)
 		if err != nil {
 			return ConfigLinksResponse{}, err
@@ -221,6 +233,10 @@ func configTagBindings(item ConfigLinkUser, inbounds map[string]ResolvedInbound,
 		if _, ok := proxyProtocols[protocol]; !ok {
 			continue
 		}
+		tags := selectProxyInboundTags(item, proxy, protocol, inbounds, inboundOrder, hostsByTag)
+		if item.ordinaryOnly && len(item.compositeHosts) > 0 && len(tags) == 0 {
+			continue
+		}
 		settings, err := runtimeProxySettings(proxy.Settings, protocol, item.CredentialKey, item.Flow, masks)
 		if err != nil {
 			return nil, err
@@ -228,7 +244,7 @@ func configTagBindings(item ConfigLinkUser, inbounds map[string]ResolvedInbound,
 		if protocol == "ssh" {
 			settings["username"] = item.Username
 		}
-		for _, tag := range selectProxyInboundTags(item, proxy, protocol, inbounds, inboundOrder, hostsByTag) {
+		for _, tag := range tags {
 			inbound, ok := inbounds[tag]
 			if !ok {
 				continue
