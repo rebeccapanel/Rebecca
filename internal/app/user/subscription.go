@@ -546,10 +546,16 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		return marshalPretty(map[string]any{"servers": servers})
 	case "v2ray-json", "xray-json":
 		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "v2ray_subscription_template")
-		current := config.Format == "xray-json" || (config.AutoCurrent && configLinksRequireCurrentFinalMask(connectable))
+		hostTemplates := config.Format == "xray-json"
+		if hostTemplates {
+			if err := s.repo.attachHostXrayTemplates(ctx, connectable); err != nil {
+				return "", err
+			}
+		}
+		current := hostTemplates || (config.AutoCurrent && configLinksRequireCurrentFinalMask(connectable))
 		return renderXraySubscription(raw, connectable.Metadata, false, xraySubscriptionOptions{
 			current:       current,
-			hostTemplates: config.Format == "xray-json",
+			hostTemplates: hostTemplates,
 			template:      func() string { return s.subscriptionTemplateContent(ctx, templateKey, user.AdminID) },
 			mux:           s.subscriptionTemplateContent(ctx, "mux_template", user.AdminID),
 		})

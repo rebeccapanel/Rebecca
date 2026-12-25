@@ -496,7 +496,7 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 		port, path, sni, sni_options, COALESCE(sni_selection_mode, ''), sni_ttl_seconds,
 		host, host_options, COALESCE(host_selection_mode, ''), host_ttl_seconds,
 		security, alpn, fingerprint, COALESCE(verify_peer_cert_by_name, ''), COALESCE(pinned_peer_cert_sha256, ''), COALESCE(host_encryption, ''), allowinsecure, is_disabled, mux_enable,
-		fragment_setting, noise_setting, finalmask, random_user_agent, use_sni_as_host, client_settings, xray_json_template
+		fragment_setting, noise_setting, finalmask, random_user_agent, use_sni_as_host, client_settings
 		FROM hosts ORDER BY inbound_tag, id`)
 	if err != nil {
 		return nil, err
@@ -512,7 +512,7 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 		var allowInsecure sql.NullBool
 		var disabled, mux, randomUA, useSNI sql.NullBool
 		var fragment, noise, finalMask sql.NullString
-		var clientSettings, xrayTemplate sql.NullString
+		var clientSettings sql.NullString
 		if err := rows.Scan(
 			&item.ID,
 			&item.InboundTag,
@@ -548,12 +548,10 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 			&randomUA,
 			&useSNI,
 			&clientSettings,
-			&xrayTemplate,
 		); err != nil {
 			return nil, err
 		}
 		item.Port = int64Ptr(port)
-		item.XrayJSONTemplate = xrayTemplate.String
 		if clientSettings.Valid {
 			item.ClientSettings = jsonMap(clientSettings.String)
 		}
@@ -588,6 +586,51 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// Fetch large templates only after service selection, host preferences and link
+// filtering. A host with multiple ports can produce several links in any order.
+func (r Repository) attachHostXrayTemplates(ctx context.Context, links ConfigLinksResponse) error {
+	ids := make([]int64, 0, len(links.Metadata))
+	positions := make(map[int64][]int)
+	for i, meta := range links.Metadata {
+		if i >= len(links.Links) || meta.HostID <= 0 || meta.XrayJSONTemplate != "" {
+			continue
+		}
+		if scheme, supported := supportedSubscriptionScheme(links.Links[i], nil); !supported && scheme != "masque" {
+			continue
+		}
+		if _, seen := positions[meta.HostID]; !seen {
+			ids = append(ids, meta.HostID)
+		}
+		positions[meta.HostID] = append(positions[meta.HostID], i)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	query := fmt.Sprintf(
+		`SELECT id, xray_json_template FROM hosts WHERE id IN (%s) AND xray_json_template IS NOT NULL`,
+		placeholders(len(ids)),
+	)
+	rows, err := r.db.QueryContext(ctx, query, int64Args(ids)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		if raw == "" {
+			return fmt.Errorf("host %d has an empty xray_json_template", id)
+		}
+		for _, i := range positions[id] {
+			links.Metadata[i].XrayJSONTemplate = raw
+		}
+	}
+	return rows.Err()
 }
 
 func parseHostOptionJSON(value sql.NullString) []string {

@@ -67,6 +67,7 @@ type ConfigLinksResponse struct {
 }
 
 type ConfigLinkMetadata struct {
+	HostID           int64
 	XrayJSONTemplate string
 	FinalMask        map[string]any
 	MuxEnabled       bool

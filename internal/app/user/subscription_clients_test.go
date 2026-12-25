@@ -1044,6 +1044,71 @@ func decodeSubscriptionTestBody(body string) string {
 	return body
 }
 
+func TestStoredXrayJSONTemplatesOnlyReadSelectedHosts(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	db := service.repo.db
+	// SQLite evaluates the failing JSON expression only for rows whose template
+	// is actually read. This catches broad queries even if Go discards the value.
+	if _, err := db.Exec(`
+		INSERT INTO hosts (id, inbound_tag, remark, address) VALUES
+			(7, 'vless-main', 'other-service', 'other.example.com'),
+			(8, 'vless-main', 'disabled', 'disabled.example.com');
+		UPDATE hosts SET is_disabled = 1 WHERE id = 8;
+		INSERT INTO service_hosts (service_id, host_id, sort) VALUES (2, 7, 0), (1, 8, 6);
+		ALTER TABLE hosts RENAME COLUMN xray_json_template TO stored_template;
+		ALTER TABLE hosts RENAME TO stored_hosts;
+		CREATE VIEW hosts AS SELECT *, CASE WHEN id IN (1, 6) THEN stored_template
+			ELSE json('invalid') END AS xray_json_template FROM stored_hosts;
+		UPDATE stored_hosts SET stored_template = '{"dns":{"servers":["9.9.9.9"]}}' WHERE id = 1;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	render := func(format string) (SubscriptionHTTPResponse, error) {
+		return service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: format, ReadOnly: true})
+	}
+	response, err := render("xray-json")
+	if err != nil || !strings.Contains(string(response.Body), "9.9.9.9") {
+		t.Fatalf("selected Xray template missing: %v, %s", err, response.Body)
+	}
+	if _, err := db.Exec(`UPDATE stored_hosts SET stored_template = '' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := render("xray-json"); err == nil || !strings.Contains(err.Error(), "xray_json_template") {
+		t.Fatalf("expected a corrupt template error, got %v", err)
+	}
+
+	// No other format should even reference the template column.
+	if _, err := db.Exec(`DROP VIEW hosts; ALTER TABLE stored_hosts RENAME TO hosts`); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"v2ray", "v2ray-json", "happ", "incy"} {
+		if _, err := render(format); err != nil {
+			t.Errorf("%s unexpectedly required the template column: %v", format, err)
+		}
+	}
+}
+
+func TestStoredXrayJSONTemplatesPreserveLinkOrderAndPorts(t *testing.T) {
+	service, _ := newSubscriptionClientTestService(t)
+	const first = `{"log":{"loglevel":"debug"}}`
+	const second = `{"log":{"loglevel":"error"}}`
+	if _, err := service.repo.db.Exec(`UPDATE hosts SET xray_json_template = CASE id WHEN 1 THEN ? WHEN 6 THEN ? END`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	links := ConfigLinksResponse{
+		Links:    []string{"ss://server:8080", "vless://server:443", "ss://server:8081"},
+		Metadata: []ConfigLinkMetadata{{HostID: 6}, {HostID: 1}, {HostID: 6}},
+	}
+	if err := service.repo.attachHostXrayTemplates(t.Context(), links); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{second, first, second} {
+		if got := links.Metadata[i].XrayJSONTemplate; got != want {
+			t.Fatalf("link %d template = %s, want %s", i, got, want)
+		}
+	}
+}
+
 func TestStoredXrayJSONTemplatesByHostAndFormat(t *testing.T) {
 	service, key := newSubscriptionClientTestService(t)
 	db := service.repo.db

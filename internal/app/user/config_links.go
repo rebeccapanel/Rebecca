@@ -206,6 +206,7 @@ func BuildConfigLinks(
 			if link != "" {
 				links = append(links, link)
 				meta := configLinkMetadata(effective)
+				meta.HostID = host.ID
 				meta.XrayJSONTemplate = host.XrayJSONTemplate
 				metadata = append(metadata, meta)
 			}
@@ -234,6 +235,7 @@ func BuildConfigLinks(
 			if link != "" {
 				links = append(links, link)
 				meta := configLinkMetadata(variant)
+				meta.HostID = host.ID
 				meta.XrayJSONTemplate = host.XrayJSONTemplate
 				metadata = append(metadata, meta)
 			}

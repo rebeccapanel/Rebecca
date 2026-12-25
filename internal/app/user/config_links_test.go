@@ -1147,6 +1147,9 @@ func TestBuildConfigLinksKeepsMetadataAlignedWhenReversed(t *testing.T) {
 	if links.Metadata[0].MuxEnabled || !links.Metadata[1].MuxEnabled {
 		t.Fatalf("mux metadata lost reverse alignment: %#v", links.Metadata)
 	}
+	if links.Metadata[0].HostID != 2 || links.Metadata[1].HostID != 1 {
+		t.Fatalf("host IDs lost reverse alignment: %#v", links.Metadata)
+	}
 	if got := mapValue(links.Metadata[0].FinalMask["quicParams"])["congestion"]; got != "cubic" {
 		t.Fatalf("FinalMask metadata lost reverse alignment: %#v", links.Metadata)
 	}
