@@ -179,7 +179,7 @@ REBECCA_NODE_BINARY_DEV_BRANCH="${REBECCA_NODE_BINARY_DEV_BRANCH:-dev}"
 REBECCA_NODE_BINARY_DEV_RELEASE_TAG="${REBECCA_NODE_BINARY_DEV_RELEASE_TAG:-dev-binaries}"
 REBECCA_NODE_BINARY_WORKFLOW_NAME="${REBECCA_NODE_BINARY_WORKFLOW_NAME:-binary-build}"
 REBECCA_NODE_BINARY_ARTIFACT_PREFIX="${REBECCA_NODE_BINARY_ARTIFACT_PREFIX:-rebecca-node-binaries}"
-DEFAULT_XRAY_CORE_VERSION="${DEFAULT_XRAY_CORE_VERSION:-v26.5.9}"
+DEFAULT_XRAY_CORE_VERSION="${DEFAULT_XRAY_CORE_VERSION:-v26.11.9}"
 
 # Default node channel values
 BRANCH="master"
@@ -802,7 +802,7 @@ select_xray_core_version() {
     colorized_echo cyan "Select Xray-core version:"
     colorized_echo yellow "  1) Default ($DEFAULT_XRAY_CORE_VERSION)"
     colorized_echo yellow "  2) Latest Xray release"
-    colorized_echo yellow "  3) Enter a version manually (for example, v26.5.9)"
+    colorized_echo yellow "  3) Enter a version manually (for example, v26.11.9)"
     local choice custom_version
     while true; do
         read -r -p "Xray version [1]: " choice
@@ -1928,7 +1928,7 @@ quick_install_command() (
         REBECCA_NODE_BINARY_OVERRIDE="$tmp/node"
         REBECCA_SCRIPT_BASE_URL="$INSTALL_API/node-install"
         export REBECCA_XRAY_SKIP_GLOBAL_LINKS=1 REBECCA_XRAY_VERIFY_ARCHIVE=1
-        XRAY_CORE_VERSION=v26.5.9
+        XRAY_CORE_VERSION=v26.11.9
         own_unit=1
         install_binary_rebecca_node "custom" "0"
         [[ -x "$DATA_DIR/xray-core/xray" ]]

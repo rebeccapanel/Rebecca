@@ -2,7 +2,7 @@
 
 # Download the default Xray core used by Rebecca node installs.
 
-DEFAULT_XRAY_CORE_VERSION="${DEFAULT_XRAY_CORE_VERSION:-v26.5.9}"
+DEFAULT_XRAY_CORE_VERSION="${DEFAULT_XRAY_CORE_VERSION:-v26.11.9}"
 RELEASE_TAG="${XRAY_CORE_VERSION:-$DEFAULT_XRAY_CORE_VERSION}"
 DATA_DIR="${REBECCA_DATA_DIR:-/var/lib/rebecca}"
 INSTALL_DIR="${XRAY_INSTALL_DIR:-$DATA_DIR/xray-core}"
@@ -97,18 +97,18 @@ download_xray() {
     fi
 }
 
-# SHA-256 digests published for the v26.5.9 XTLS/Xray-core release assets.
+# SHA-256 digests published for the v26.11.9 XTLS/Xray-core release assets.
 verify_quick_install_archive() {
     local digest
-    [[ "$RELEASE_TAG" == v26.5.9 ]] || { echo "Unsupported quick-install Xray release." >&2; return 1; }
+    [[ "$RELEASE_TAG" == v26.11.9 ]] || { echo "Unsupported quick-install Xray release." >&2; return 1; }
     case "$ARCH" in
-        32) digest=05c981b55c903f03e05fb795c213cb413d515b1aea4a5cd38fa9285b1556690c ;;
-        64) digest=f56c106b7c0159ad386bccd340faa5bbf55fd5c15821ec9e63e6a6ba11d3d1c7 ;;
-        arm32-v5) digest=64be869fc6ccd363715af1faf48a94595d4a9e1e020e5075c865e43fa744d642 ;;
-        arm32-v6) digest=462c2ae672adbaf0097273108ecbe181996eebad8accd2cbb95a2a0e80339b49 ;;
-        arm32-v7a) digest=06df8861fe0ba46c4a8c871594f423617a814d5617df6fa9b3bc53eca9c4df8e ;;
-        arm64-v8a) digest=7bc1da606e26e4ac2d7831181745bb3bcf4dca0fd7825f41388ae032e1247d15 ;;
-        s390x) digest=d44e0db97406601a4883b889c31eef1a7d75962cdbceacea6ee5363199d00aa1 ;;
+        32) digest=225343a01db48e23c1d3091e7fa45971b0d12c20943927846a4a87da374e384d ;;
+        64) digest=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82 ;;
+        arm32-v5) digest=b6c0ace0208f57a7dfbdd5320566ec92b84d276bdc0d911a239bbc3433e84612 ;;
+        arm32-v6) digest=955be2b84854ba566b2afc6c20186967e5a0ce7b2078e0f4e9a99e3aac662f38 ;;
+        arm32-v7a) digest=19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3 ;;
+        arm64-v8a) digest=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be ;;
+        s390x) digest=5657912fbd7429d8a0202dccd8815a297fe49d009216a5359af238ebb6f0db4c ;;
         *) echo "Unsupported quick-install Xray architecture." >&2; return 1 ;;
     esac
     printf '%s  %s\n' "$digest" "$ZIP_FILE" | sha256sum --check --status
