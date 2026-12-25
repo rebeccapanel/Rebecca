@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
 )
@@ -365,8 +366,15 @@ func validateUserBase(payload *UserPayloadBase, catalog MutationContext) error {
 	if payload.OnHoldExpireDuration != nil && *payload.OnHoldExpireDuration <= 0 {
 		payload.OnHoldExpireDuration = nil
 	}
-	if payload.OnHoldTimeout != nil && strings.TrimSpace(*payload.OnHoldTimeout) == "" {
-		payload.OnHoldTimeout = nil
+	if payload.OnHoldTimeout != nil {
+		value := strings.TrimSpace(*payload.OnHoldTimeout)
+		if value == "" {
+			payload.OnHoldTimeout = nil
+		} else if parsed, err := parseOnHoldTimeout(value); err != nil {
+			return ValidationError{Detail: "Invalid on_hold_timeout format"}
+		} else {
+			*payload.OnHoldTimeout = dbTime(parsed)
+		}
 	}
 	if err := validateNextPlans(payload.NextPlans); err != nil {
 		return err
@@ -375,6 +383,20 @@ func validateUserBase(payload *UserPayloadBase, catalog MutationContext) error {
 		return err
 	}
 	return nil
+}
+
+// parseOnHoldTimeout also keeps common shorter forms that worked while the
+// value went to the database as sent.
+func parseOnHoldTimeout(value string) (time.Time, error) {
+	if parsed, err := parseSubscriptionTime(value); err == nil {
+		return parsed, nil
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05Z07:00", "2006-01-02T15:04Z07:00", "2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid time")
 }
 
 func validateUsername(value string) error {
