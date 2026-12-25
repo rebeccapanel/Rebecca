@@ -419,24 +419,10 @@ func outboundConfigID(outbound map[string]any) string {
 }
 
 func outboundAddressPort(protocol string, outbound map[string]any) (string, *int64) {
-	settings, _ := outbound["settings"].(map[string]any)
 	switch strings.ToLower(strings.TrimSpace(protocol)) {
-	case "vmess", "vless":
-		items := jsonvalue.ListAny(settings["vnext"])
-		if len(items) == 0 {
-			return "", nil
-		}
-		item, _ := items[0].(map[string]any)
-		return stringFromAny(item["address"]), int64PtrFromAny(item["port"])
-	case "trojan", "shadowsocks", "socks", "http":
-		items := jsonvalue.ListAny(settings["servers"])
-		if len(items) == 0 {
-			return "", nil
-		}
-		item, _ := items[0].(map[string]any)
-		return stringFromAny(item["address"]), int64PtrFromAny(item["port"])
-	case "hysteria":
-		return stringFromAny(settings["address"]), int64PtrFromAny(settings["port"])
+	case "vmess", "vless", "trojan", "shadowsocks", "socks", "http", "hysteria":
+		server := xrayconfig.OutboundServerSettings(outbound)
+		return stringFromAny(server["address"]), int64PtrFromAny(server["port"])
 	default:
 		return "", nil
 	}

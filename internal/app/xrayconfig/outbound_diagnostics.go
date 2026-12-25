@@ -24,19 +24,18 @@ func ManagedOutboundProvider(outbound map[string]any) string {
 }
 
 func managedOutboundError(outbound map[string]any, provider string) error {
-	servers := listOfMaps(mapValue(outbound["settings"])["servers"])
-	if strings.ToLower(jsonvalue.String(outbound["protocol"])) != "socks" || len(servers) == 0 {
+	server := OutboundServerSettings(outbound)
+	if strings.ToLower(jsonvalue.String(outbound["protocol"])) != "socks" || jsonvalue.String(server["address"]) == "" {
 		return fmt.Errorf("Outbound %q is classified as %s but uses protocol %q; the managed service requires a local SOCKS server", jsonvalue.String(outbound["tag"]), provider, jsonvalue.String(outbound["protocol"]))
 	}
-	server := servers[0]
 	address := strings.Trim(strings.TrimSpace(jsonvalue.String(server["address"])), "[]")
 	port, err := parseConfigPort(server["port"])
 	if (address != "127.0.0.1" && address != "::1" && !strings.EqualFold(address, "localhost")) || err != nil || port < 1024 || port > 65535 {
 		return fmt.Errorf("Managed %s outbound %q requires a loopback SOCKS address and port 1024–65535", provider, jsonvalue.String(outbound["tag"]))
 	}
 	if provider == "windscribe" {
-		users := listOfMaps(server["users"])
-		if len(users) == 0 || jsonvalue.String(users[0]["user"]) == "" || jsonvalue.String(users[0]["pass"]) == "" {
+		user := OutboundUserSettings(outbound)
+		if jsonvalue.String(user["user"]) == "" || jsonvalue.String(user["pass"]) == "" {
 			return fmt.Errorf("Windscribe outbound %q is missing SOCKS proxy credentials; configure its account and proxy on the target node", jsonvalue.String(outbound["tag"]))
 		}
 	}
@@ -63,8 +62,7 @@ func outboundIssues(target string, config map[string]any) []ConfigIssue {
 			add(err)
 			continue
 		}
-		server := listOfMaps(mapValue(outbound["settings"])["servers"])[0]
-		port, _ := parseConfigPort(server["port"])
+		port, _ := parseConfigPort(OutboundServerSettings(outbound)["port"])
 		if previous := ports[port]; previous != "" {
 			add(fmt.Errorf("managed outbounds %q and %q both use local SOCKS port %d", previous, tag, port))
 		}
