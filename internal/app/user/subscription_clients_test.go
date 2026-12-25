@@ -860,7 +860,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			fragment_setting TEXT NULL,
 			noise_setting TEXT NULL,
 			finalmask TEXT NULL,
-			client_settings TEXT NULL,
+			xray_json_template TEXT, client_settings TEXT NULL,
 			random_user_agent INTEGER NOT NULL DEFAULT 0,
 			use_sni_as_host INTEGER NOT NULL DEFAULT 0
 		)`,

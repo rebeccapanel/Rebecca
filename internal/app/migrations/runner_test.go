@@ -71,7 +71,7 @@ func TestRunMigrationsFreshSQLiteAndDoubleRun(t *testing.T) {
 	assertNoTable(t, ctx, db, "sqlite", "template_inbounds_association")
 	assertNoTable(t, ctx, db, "sqlite", "exclude_inbounds_association")
 	assertNoTable(t, ctx, db, "sqlite", "access_insights")
-	assertTableColumns(t, ctx, db, "sqlite", "hosts", []string{"id", "remark", "inbound_tag", "noise_setting", "finalmask", "random_user_agent", "dns_primary", "dns_secondary"})
+	assertTableColumns(t, ctx, db, "sqlite", "hosts", []string{"id", "remark", "inbound_tag", "noise_setting", "finalmask", "random_user_agent", "dns_primary", "dns_secondary", "xray_json_template"})
 	assertNoColumn(t, ctx, db, "sqlite", "hosts", "sort")
 	assertTableColumns(t, ctx, db, "sqlite", "nodes", []string{"id", "name", "note", "certificate", "certificate_key", "xray_config_mode"})
 	assertNoColumn(t, ctx, db, "sqlite", "nodes", "use_nobetci")
@@ -178,6 +178,7 @@ func TestRunMigrationsExternalDatabase(t *testing.T) {
 	if !version.HasGoose || version.GooseVersion != latestGooseVersion {
 		t.Fatalf("unexpected external version: %#v", version)
 	}
+	assertTableColumns(t, ctx, pool.DB, pool.Dialect, "hosts", []string{"xray_json_template"})
 	for _, table := range []string{"admins", "users", "nodes", "services", "subscription_settings", "goose_db_version"} {
 		hasTable, err := HasTable(ctx, pool.DB, pool.Dialect, table)
 		if err != nil {

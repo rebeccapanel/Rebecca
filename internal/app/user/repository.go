@@ -496,7 +496,7 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 		port, path, sni, sni_options, COALESCE(sni_selection_mode, ''), sni_ttl_seconds,
 		host, host_options, COALESCE(host_selection_mode, ''), host_ttl_seconds,
 		security, alpn, fingerprint, COALESCE(verify_peer_cert_by_name, ''), COALESCE(pinned_peer_cert_sha256, ''), COALESCE(host_encryption, ''), allowinsecure, is_disabled, mux_enable,
-		fragment_setting, noise_setting, finalmask, random_user_agent, use_sni_as_host, client_settings
+		fragment_setting, noise_setting, finalmask, random_user_agent, use_sni_as_host, client_settings, xray_json_template
 		FROM hosts ORDER BY inbound_tag, id`)
 	if err != nil {
 		return nil, err
@@ -512,7 +512,7 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 		var allowInsecure sql.NullBool
 		var disabled, mux, randomUA, useSNI sql.NullBool
 		var fragment, noise, finalMask sql.NullString
-		var clientSettings sql.NullString
+		var clientSettings, xrayTemplate sql.NullString
 		if err := rows.Scan(
 			&item.ID,
 			&item.InboundTag,
@@ -548,10 +548,12 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 			&randomUA,
 			&useSNI,
 			&clientSettings,
+			&xrayTemplate,
 		); err != nil {
 			return nil, err
 		}
 		item.Port = int64Ptr(port)
+		item.XrayJSONTemplate = xrayTemplate.String
 		if clientSettings.Valid {
 			item.ClientSettings = jsonMap(clientSettings.String)
 		}
