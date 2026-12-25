@@ -3422,7 +3422,7 @@
           "Hosts"
         ],
         "summary": "List hosts",
-        "description": "Return subscription hosts grouped by inbound tag.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin with host/service permissions. Host updates can affect service config output.",
+        "description": "Return subscription hosts grouped by inbound tag. Each host includes xray_json_template, either a client template object or null for the admin/global default.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin with host/service permissions. Host updates can affect service config output.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/JSON"
@@ -3435,9 +3435,35 @@
           "Hosts"
         ],
         "summary": "Update hosts",
-        "description": "Bulk modify host definitions and service host links. Host order is now controlled by service host assignments, not by standalone host records.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin with host/service permissions. Host updates can affect service config output.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Bulk modify host definitions and service host links. For xray-json only, a non-empty xray_json_template object replaces the entire admin/global template. Omit it on update to preserve the stored template, or send null to reset. The server supplies remarks and prepends the user outbound tagged proxy. Rules may reference proxy but cannot redefine it. Invalid templates return 400 and roll back the batch. Host order is now controlled by service host assignments, not by standalone host records.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin with host/service permissions. Host updates can affect service config output.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
         "requestBody": {
-          "$ref": "#/components/requestBodies/JSON"
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "xray_json_template": {
+                        "type": "object",
+                        "nullable": true,
+                        "minProperties": 1,
+                        "description": "Xray client configuration, up to 256 KiB. Only supported client fields and protocols are accepted. Contents are delivered to subscribers.",
+                        "example": {
+                          "dns": { "servers": ["1.1.1.1"] },
+                          "inbounds": [{ "protocol": "socks", "listen": "127.0.0.1", "port": 10808 }],
+                          "routing": { "rules": [{ "network": "tcp,udp", "outboundTag": "proxy" }] }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         },
         "responses": {
           "200": {
