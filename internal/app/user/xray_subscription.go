@@ -94,7 +94,7 @@ func (r xraySubscriptionRenderer) render(links ConfigLinksResponse, content stri
 			return "", err
 		}
 		if outbound != nil {
-			configs = append(configs, r.single(remark, outbound))
+			configs = append(configs, singleXrayProfile(cloneJSONMap(r.template), remark, outbound))
 		}
 	}
 	if r.current {
@@ -108,8 +108,7 @@ func (r xraySubscriptionRenderer) render(links ConfigLinksResponse, content stri
 	return marshalPretty(configs)
 }
 
-func (r xraySubscriptionRenderer) single(remark string, outbound map[string]any) map[string]any {
-	config := cloneJSONMap(r.template)
+func singleXrayProfile(config map[string]any, remark string, outbound map[string]any) map[string]any {
 	config["remarks"] = remark
 	config["outbounds"] = append([]any{outbound}, jsonvalue.ListAny(config["outbounds"])...)
 	return config
@@ -132,14 +131,14 @@ func (r xraySubscriptionRenderer) composite(profile compositeConfigLinks) (map[s
 		}
 		routes = append(routes, xrayCompositeRoute{hostID: route.metadata.hostID, outbound: outbound})
 	}
+	config := cloneJSONMap(r.template)
 	if len(routes) == 1 {
-		config := r.single(profile.group.Name, routes[0].outbound)
-		if err := prepareCompositeRouting(config, r.current); err != nil {
+		if err := validateSingleCompositeRouting(config, r.current); err != nil {
 			return nil, err
 		}
-		return config, nil
+		return singleXrayProfile(config, profile.group.Name, routes[0].outbound), nil
 	}
-	return buildXrayCompositeProfileForDialect(cloneJSONMap(r.template), profile.group, routes, r.current)
+	return buildXrayCompositeProfileForDialect(config, profile.group, routes, r.current)
 }
 
 // Use identical protocol, dialect and metadata checks for group members and

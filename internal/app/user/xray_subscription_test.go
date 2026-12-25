@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -119,17 +120,35 @@ func TestCompositeSubscriptionRejectsIncompatibleTemplate(t *testing.T) {
 }
 
 func TestCompositeSubscriptionUnreadableMuxWithVision(t *testing.T) {
+	for _, flow := range []string{"xtls-rprx-vision", "xtls-rprx-vision-udp443"} {
+		t.Run(flow, func(t *testing.T) {
+			testCompositeVisionMux(t, flow)
+		})
+	}
+}
+
+func testCompositeVisionMux(t *testing.T, flow string) {
+	t.Helper()
 	service, req := newCompositeSubscriptionTestService(t)
 	// Host 1 has two explicit Vision routes with mux enabled on the host.
 	// Keep the VMess host outside the group to exercise standalone defaults.
 	if _, err := service.repo.db.Exec(`
 		UPDATE xray_config SET data = json_set(data,
-			'$.inbounds[0].settings.flow', 'xtls-rprx-vision',
 			'$.inbounds[0].streamSettings.network', 'tcp',
 			'$.inbounds[#]', json('{"tag":"vmess","protocol":"vmess","port":8443}')) WHERE id = 1;
 		UPDATE hosts SET inbound_tag = 'vmess', mux_enable = 1 WHERE id = 6;
 		DELETE FROM service_composite_host_members WHERE composite_id = 10 AND host_id = 6;
 	`); err != nil {
+		t.Fatal(err)
+	}
+	if flow == "xtls-rprx-vision-udp443" {
+		// Conflicting legacy flows remain on services until the inbound is edited.
+		if _, err := service.repo.db.Exec(`ALTER TABLE services ADD COLUMN flow TEXT;
+			UPDATE services SET flow = 'xtls-rprx-vision-udp443' WHERE id = 1`); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := service.repo.db.Exec(`UPDATE xray_config SET data =
+		json_set(data, '$.inbounds[0].settings.flow', ?) WHERE id = 1`, flow); err != nil {
 		t.Fatal(err)
 	}
 	muxReads := 0
@@ -159,8 +178,10 @@ func TestCompositeSubscriptionUnreadableMuxWithVision(t *testing.T) {
 			t.Fatal("expected a composite with both Vision routes")
 		}
 		for _, member := range members {
-			if !v2rayOutboundUsesVision(member) || member["mux"] != nil {
-				t.Fatal("Vision members must not use mux")
+			servers := listOfMaps(mapValue(member["settings"])["vnext"])
+			if len(servers) != 1 || len(listOfMaps(servers[0]["users"])) != 1 ||
+				listOfMaps(servers[0]["users"])[0]["flow"] != flow || member["mux"] != nil {
+				t.Fatalf("expected flow %s without mux", flow)
 			}
 		}
 		if binary := os.Getenv(tc.binaryEnv); binary != "" {
@@ -212,6 +233,80 @@ func TestCompositeSubscriptionSingleRouteDialect(t *testing.T) {
 	}
 	if binary := os.Getenv("REBECCA_XRAY_CURRENT_TEST_BINARY"); binary != "" {
 		assertOfficialXraySubscription(t, binary, body)
+	}
+}
+
+func TestCompositeSubscriptionSingleRouteTemplate(t *testing.T) {
+	service, req := newCompositeSubscriptionTestService(t)
+	if _, err := service.repo.db.Exec(`UPDATE hosts SET is_disabled = 1 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	var template string
+	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
+		if key == "mux_template" {
+			return settingsapp.TemplateContent{}, nil
+		}
+		return settingsapp.TemplateContent{TemplateName: "custom.json", Content: template}, nil
+	})
+	const direct = `{"outbounds":[{"tag":"direct","protocol":"freedom"}],
+		"routing":{"rules":[{"network":"tcp,udp","outboundTag":"direct"}]}}`
+	for _, tc := range []struct{ name, content, want string }{
+		{"duplicate proxy", `{"outbounds":[{"tag":"proxy","protocol":"freedom"}]}`, "conflicts"},
+		{"aliased duplicate", `{"Outbounds":[{"Tag":"proxy","protocol":"blackhole"}]}`, "conflicts"},
+		{"direct default", direct, "catch-all"},
+		{"split default", `{"outbounds":[{"tag":"block","protocol":"blackhole"}],
+			"routing":{"rules":[{"network":"tcp","outboundTag":"block"},{"network":"udp","outboundTag":"block"}]}}`, "catch-all"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			template = tc.content
+			for _, format := range []string{"v2ray-json", "xray-json"} {
+				req.ClientType = format
+				response, err := service.RenderSubscription(t.Context(), req)
+				if err == nil || !strings.Contains(err.Error(), "Edge pool") || !strings.Contains(err.Error(), tc.want) || len(response.Body) != 0 {
+					t.Fatalf("%s: expected %q and no partial profile, got %v", format, tc.want, err)
+				}
+			}
+		})
+	}
+	t.Run("ordinary links keep the admin default", func(t *testing.T) {
+		link := "vless://" + compositeTestUUID + "@edge.test:443?encryption=none&security=none&type=tcp"
+		body, err := renderV2RayJSONSubscriptionWithTemplate([]string{link}, false, direct)
+		if err != nil || !strings.Contains(body, `"outboundTag": "direct"`) {
+			t.Fatalf("standalone profile lost its template rule: %v", err)
+		}
+	})
+
+	for _, tc := range []struct{ name, content string }{
+		{"second DNS pass", `{"outbounds":[{"tag":"direct","protocol":"freedom"}],
+			"routing":{"domainStrategy":"IPIfNonMatch","rules":[{"ip":["127.0.0.1"],"outboundTag":"direct"}]}}`},
+		{"proxy chain", `{"outbounds":[{"tag":"chain","protocol":"freedom","streamSettings":{"sockopt":{"dialerProxy":"proxy"}}}],
+			"routing":{"rules":[{"network":"tcp,udp","outboundTag":"chain"}]}}`},
+		{"existing balancer", `{"observatory":{"subjectSelector":["proxy"],"probeInterval":"30s"},
+			"routing":{"balancers":[{"tag":"custom","selector":["proxy"],"strategy":{"type":"leastPing"}}],
+			"rules":[{"network":"tcp,udp","balancerTag":"custom"}]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			template = tc.content
+			for format, env := range map[string]string{
+				"v2ray-json": "REBECCA_XRAY_STABLE_TEST_BINARY",
+				"xray-json":  "REBECCA_XRAY_CURRENT_TEST_BINARY",
+			} {
+				body := compositeSubscriptionBody(t, service, req, format)
+				var configs []map[string]any
+				if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 1 {
+					t.Fatalf("%s: expected a single profile: %v", format, err)
+				}
+				got, original := configs[0], jsonMap(template)
+				outbounds := listOfMaps(got["outbounds"])
+				if len(outbounds) != len(listOfMaps(original["outbounds"]))+1 || outbounds[0]["tag"] != "proxy" ||
+					!reflect.DeepEqual(got["routing"], original["routing"]) || !reflect.DeepEqual(got["observatory"], original["observatory"]) {
+					t.Fatalf("%s: expected unchanged template routing and one generated proxy", format)
+				}
+				if binary := os.Getenv(env); binary != "" {
+					assertOfficialXraySubscription(t, binary, body)
+				}
+			}
+		})
 	}
 }
 

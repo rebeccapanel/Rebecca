@@ -70,7 +70,7 @@ func (s Service) ConfigLinks(ctx context.Context, req ConfigLinksRequest) (Confi
 		}
 		item = loaded
 	}
-	item.ordinaryOnly = req.ordinaryOnly
+	item.target = req.target
 	if err := s.repo.loadConfigLinkInputs(ctx, &item, true); err != nil {
 		return ConfigLinksResponse{}, err
 	}

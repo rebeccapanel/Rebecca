@@ -47,23 +47,62 @@ func compositeTemplateFields(template map[string]any) error {
 		"routing.rules", "routing.balancers", "routing.domainStrategy", "routing.script")
 }
 
-func prepareCompositeRouting(template map[string]any, current bool) error {
-	if err := compositeTemplateFields(template); err != nil {
-		return err
+type compositeRouting struct {
+	routing   map[string]any
+	outbounds []map[string]any
+	balancers []map[string]any
+	rules     []map[string]any
+}
+
+func prepareCompositeRouting(template map[string]any, current bool) (*compositeRouting, error) {
+	if template == nil {
+		return nil, fmt.Errorf("Xray template must be an object")
 	}
-	for i, rule := range listOfMaps(mapValue(template["routing"])["rules"]) {
+	if err := compositeTemplateFields(template); err != nil {
+		return nil, err
+	}
+	routing, ok := template["routing"].(map[string]any)
+	if template["routing"] != nil && !ok {
+		return nil, fmt.Errorf("template routing must be an object")
+	}
+	outbounds, err := compositeObjects(template["outbounds"], "outbounds")
+	if err != nil {
+		return nil, err
+	}
+	balancers, err := compositeObjects(routing["balancers"], "routing.balancers")
+	if err != nil {
+		return nil, err
+	}
+	rules, err := compositeObjects(routing["rules"], "routing.rules")
+	if err != nil {
+		return nil, err
+	}
+	for _, outbound := range outbounds {
+		if err := compositeFields(outbound, "tag", "proxySettings.tag", "streamSettings.sockopt.dialerProxy"); err != nil {
+			return nil, err
+		}
+		if name := jsonvalue.String(outbound["tag"]); name == "proxy" {
+			return nil, fmt.Errorf("template outbound tag %q conflicts with the generated profile", name)
+		}
+	}
+	for _, b := range balancers {
+		if err := compositeFields(b, "tag", "selector", "fallbackTag"); err != nil {
+			return nil, err
+		}
+	}
+	for i, rule := range rules {
 		if err := compositeFields(rule, "outboundTag", "balancerTag", "network", "port", "sourcePort", "localPort",
 			"vlessRoute", "attrs", "ip", "domain", "domains", "source", "sourceIP", "user", "inboundTag",
 			"protocol", "localIP", "process", "localOS"); err != nil {
-			return fmt.Errorf("template routing.rules[%d]: %w", i, err)
+			return nil, fmt.Errorf("template routing.rules[%d]: %w", i, err)
 		}
 		// Stable Xray ignores localOS. That could turn an OS-specific
 		// exception into an unconditional bypass.
 		if !current && len(stringList(rule["localOS"])) > 0 {
-			return fmt.Errorf("template routing.rules[%d].localOS requires xray-json with Xray 26.9.8 or newer", i)
+			return nil, fmt.Errorf("template routing.rules[%d].localOS requires xray-json with Xray 26.9.8 or newer", i)
 		}
 	}
-	return nil
+	return &compositeRouting{routing: routing, outbounds: outbounds, balancers: balancers, rules: rules}, nil
 }
 
 // The caller supplies a private template copy and routes in member order.
@@ -140,10 +179,8 @@ func buildXrayCompositeProfileForDialect(template map[string]any, group composit
 // Preserve the template's exceptions in their original order. Only references
 // to the ordinary generated proxy can be redirected to the new balancer.
 func mergeCompositeRouting(template map[string]any, tag, prefix string, current bool) error {
-	if template == nil {
-		return fmt.Errorf("Xray template must be an object")
-	}
-	if err := prepareCompositeRouting(template, current); err != nil {
+	config, err := prepareCompositeRouting(template, current)
+	if err != nil {
 		return err
 	}
 	for _, key := range []string{"observatory", "burstObservatory"} {
@@ -151,10 +188,7 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string, current 
 			return fmt.Errorf("template already defines %s", key)
 		}
 	}
-	routing, ok := template["routing"].(map[string]any)
-	if template["routing"] != nil && !ok {
-		return fmt.Errorf("template routing must be an object")
-	}
+	routing := config.routing
 	if routing == nil {
 		routing = make(map[string]any)
 		template["routing"] = routing
@@ -162,25 +196,10 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string, current 
 	if jsonvalue.String(routing["script"]) != "" {
 		return fmt.Errorf("routing.script cannot be combined with balancer rules")
 	}
-	outbounds, err := compositeObjects(template["outbounds"], "outbounds")
-	if err != nil {
-		return err
-	}
-	balancers, err := compositeObjects(routing["balancers"], "routing.balancers")
-	if err != nil {
-		return err
-	}
-	rules, err := compositeObjects(routing["rules"], "routing.rules")
-	if err != nil {
-		return err
-	}
 	reserved := func(name string) bool { return name == tag || strings.HasPrefix(name, prefix) }
-	for _, outbound := range outbounds {
-		if err := compositeFields(outbound, "tag", "proxySettings.tag", "streamSettings.sockopt.dialerProxy"); err != nil {
-			return err
-		}
+	for _, outbound := range config.outbounds {
 		name := jsonvalue.String(outbound["tag"])
-		if name == "proxy" || reserved(name) {
+		if reserved(name) {
 			return fmt.Errorf("template outbound tag %q conflicts with the generated profile", name)
 		}
 		proxyTag := jsonvalue.String(mapValue(outbound["proxySettings"])["tag"])
@@ -189,10 +208,7 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string, current 
 			return fmt.Errorf("template outbound %q requires a single proxy", name)
 		}
 	}
-	for _, b := range balancers {
-		if err := compositeFields(b, "tag", "selector", "fallbackTag"); err != nil {
-			return err
-		}
+	for _, b := range config.balancers {
 		name := jsonvalue.String(b["tag"])
 		if reserved(name) || b["fallbackTag"] == "proxy" || reserved(jsonvalue.String(b["fallbackTag"])) {
 			return fmt.Errorf("template balancer %q conflicts with the generated profile", name)
@@ -208,44 +224,25 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string, current 
 		}
 	}
 
-	tcp, udp := compositePorts{{1, 65535}}, compositePorts{{1, 65535}}
-	var exceptions []compositeRule
-	hasIPRule, usesBalancer := false, false
-	for i, rule := range rules {
-		out, bal := jsonvalue.String(rule["outboundTag"]), jsonvalue.String(rule["balancerTag"])
-		if out == "" && bal == "" {
-			return fmt.Errorf("template routing.rules[%d] is missing a target", i)
-		}
-		if reserved(out) || reserved(bal) || (out != "" && bal != "") {
+	covered, err := config.checkRules(current, func(out, bal string) bool { return out == "proxy" })
+	if err != nil {
+		return err
+	}
+	hasIPRule := false
+	for i, rule := range config.rules {
+		out := jsonvalue.String(rule["outboundTag"])
+		if reserved(out) || reserved(jsonvalue.String(rule["balancerTag"])) {
 			return fmt.Errorf("template routing.rules[%d] has conflicting routing targets", i)
 		}
 		if len(stringList(rule["ip"])) > 0 {
 			hasIPRule = true
 		}
-		match, err := parseCompositeRule(rule, current)
-		if err != nil {
-			return fmt.Errorf("template routing.rules[%d]: %w", i, err)
-		}
-		// Only unconditional rules consume whole destination ports. A
-		// conditional proxy may still be reachable before a direct default.
-		switch {
-		case len(match.conditions) == 0:
-			if match.take(&tcp, &udp) && out == "proxy" {
-				usesBalancer = true
-			}
-		case !usesBalancer && out == "proxy":
-			usesBalancer = match.reachable(tcp, udp, exceptions)
-		case !usesBalancer:
-			exceptions = append(exceptions, match)
-		}
 		if out == "proxy" {
 			delete(rule, "outboundTag")
 			rule["balancerTag"] = tag
-		} else if !usesBalancer && len(tcp)+len(udp) == 0 {
-			return fmt.Errorf("template routing.rules[%d] completes a catch-all that bypasses the balancer", i)
 		}
 	}
-	if len(tcp)+len(udp) == 0 {
+	if covered {
 		return nil
 	}
 	// In IPIfNonMatch, DNS resolution and a second pass only happen if
@@ -257,6 +254,90 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string, current 
 		"network": "tcp,udp", "balancerTag": tag,
 	})
 	return nil
+}
+
+// A single surviving route keeps the ordinary proxy tag. Existing template
+// chains and balancers can still use it, and no new default rule is needed.
+func validateSingleCompositeRouting(template map[string]any, current bool) error {
+	config, err := prepareCompositeRouting(template, current)
+	if err != nil {
+		return err
+	}
+	chains := make(map[string][]string)
+	for _, out := range config.outbounds {
+		name := jsonvalue.String(out["tag"])
+		via := jsonvalue.FirstNonEmpty(
+			mapValue(out["proxySettings"])["tag"],
+			mapValue(mapValue(out["streamSettings"])["sockopt"])["dialerProxy"],
+		)
+		if name != "" && via != "" {
+			chains[via] = append(chains[via], name)
+		}
+	}
+	proxies := map[string]bool{"proxy": true}
+	for queue := []string{"proxy"}; len(queue) > 0; queue = queue[1:] {
+		for _, name := range chains[queue[0]] {
+			if !proxies[name] {
+				proxies[name] = true
+				queue = append(queue, name)
+			}
+		}
+	}
+	balancers := make(map[string]bool)
+	for _, b := range config.balancers {
+		name := jsonvalue.String(b["tag"])
+		if name == "" {
+			continue
+		}
+		balancers[name] = proxies[jsonvalue.String(b["fallbackTag"])]
+		for _, prefix := range compositeStringList(b["selector"]) {
+			for tag := range proxies {
+				if strings.HasPrefix(tag, prefix) {
+					balancers[name] = true
+					break
+				}
+			}
+		}
+	}
+	_, err = config.checkRules(current, func(out, bal string) bool { return proxies[out] || balancers[bal] })
+	return err
+}
+
+// checkRules reports whether the template already covers both networks and
+// rejects a catch-all that makes the generated proxy completely unreachable.
+func (c *compositeRouting) checkRules(current bool, targetsProxy func(out, bal string) bool) (bool, error) {
+	tcp, udp := compositePorts{{1, 65535}}, compositePorts{{1, 65535}}
+	var exceptions compositeExceptions
+	usesProxy := false
+	for i, rule := range c.rules {
+		out, bal := jsonvalue.String(rule["outboundTag"]), jsonvalue.String(rule["balancerTag"])
+		if out == "" && bal == "" {
+			return false, fmt.Errorf("template routing.rules[%d] is missing a target", i)
+		}
+		if out != "" && bal != "" {
+			return false, fmt.Errorf("template routing.rules[%d] has conflicting routing targets", i)
+		}
+		match, err := parseCompositeRule(rule, current)
+		if err != nil {
+			return false, fmt.Errorf("template routing.rules[%d]: %w", i, err)
+		}
+		// Only unconditional rules consume whole destination ports. A
+		// conditional proxy may still be reachable before a direct default.
+		switch {
+		case len(match.conditions) == 0 && len(match.domains) == 0:
+			if match.take(&tcp, &udp) && targetsProxy(out, bal) {
+				usesProxy = true
+			}
+		case !usesProxy && targetsProxy(out, bal):
+			usesProxy = exceptions.reachable(match, tcp, udp)
+		case !usesProxy:
+			exceptions.add(&match)
+		}
+		if !usesProxy && len(tcp)+len(udp) == 0 {
+			return false, fmt.Errorf("template routing.rules[%d] completes a catch-all that bypasses the generated proxy", i)
+		}
+	}
+	return len(tcp)+len(udp) == 0, nil
 }
 
 // Do not silently drop malformed template entries when appending new objects.
@@ -290,6 +371,7 @@ const (
 type compositeRule struct {
 	networks   compositeNetworks
 	ports      compositePorts
+	domains    map[string]struct{}
 	conditions map[string]any
 }
 
@@ -299,29 +381,58 @@ func (r compositeRule) take(tcp, udp *compositePorts) bool {
 	return matchedTCP || matchedUDP
 }
 
-// Check the remaining ports on a private copy. An earlier exception with
-// the same conditions (or a subset) wins on the networks and ports it covers.
-func (r compositeRule) reachable(tcp, udp compositePorts, exceptions []compositeRule) bool {
+// Index literal selectors once instead of comparing every pair of domain
+// lists. Regex and geodata selectors are compared by exact spelling only.
+type compositeExceptions struct {
+	general  []*compositeRule
+	byDomain map[string][]*compositeRule
+}
+
+func (e *compositeExceptions) add(rule *compositeRule) {
+	if len(rule.domains) == 0 {
+		e.general = append(e.general, rule)
+		return
+	}
+	if e.byDomain == nil {
+		e.byDomain = make(map[string][]*compositeRule)
+	}
+	for domain := range rule.domains {
+		e.byDomain[domain] = append(e.byDomain[domain], rule)
+	}
+}
+
+// An earlier rule wins for the ports where all its conditions also apply
+// to this rule. take replaces the slices, leaving the caller's gaps intact.
+func (r compositeRule) remaining(tcp, udp compositePorts, earlier []*compositeRule) (compositePorts, compositePorts) {
 prior:
-	for _, earlier := range exceptions {
-		for key, value := range earlier.conditions {
-			// A list of domains is an OR. Matching a subset of a previous
-			// list cannot reach a new target on the same ports.
-			if key == "domain" && r.conditions[key] != nil {
-				for _, domain := range r.conditions[key].([]string) {
-					if !slices.Contains(value.([]string), domain) {
-						continue prior
-					}
-				}
-				continue
-			}
+	for _, rule := range earlier {
+		for key, value := range rule.conditions {
 			if !reflect.DeepEqual(r.conditions[key], value) {
 				continue prior
 			}
 		}
-		earlier.take(&tcp, &udp)
+		rule.take(&tcp, &udp)
+		if len(tcp)+len(udp) == 0 {
+			break
+		}
 	}
-	return r.take(&tcp, &udp)
+	return tcp, udp
+}
+
+func (e *compositeExceptions) reachable(r compositeRule, tcp, udp compositePorts) bool {
+	tcp, udp = r.remaining(tcp, udp, e.general)
+	if len(r.domains) == 0 {
+		return r.take(&tcp, &udp)
+	}
+	// A domain list is an OR. Each alternative must be shadowed independently
+	// before we can conclude that none of the proxy's traffic can reach it.
+	for domain := range r.domains {
+		t, u := r.remaining(tcp, udp, e.byDomain[domain])
+		if r.take(&t, &u) {
+			return true
+		}
+	}
+	return false
 }
 
 // Xray splits scalar lists without trimming whitespace. Array entries are
@@ -350,12 +461,14 @@ func parseCompositeRule(rule map[string]any, current bool) (compositeRule, error
 	conditions := make(map[string]any)
 	// Stable Xray combines domain and domains. Current Xray uses domains
 	// instead of domain whenever the former is present.
-	domains := compositeStringList(rule["domains"])
-	if !current || rule["domains"] == nil {
-		domains = slices.Concat(compositeStringList(rule["domain"]), domains)
+	domains := make(map[string]struct{})
+	for _, name := range compositeStringList(rule["domains"]) {
+		domains[name] = struct{}{}
 	}
-	if len(domains) > 0 {
-		conditions["domain"] = domains
+	if !current || rule["domains"] == nil {
+		for _, name := range compositeStringList(rule["domain"]) {
+			domains[name] = struct{}{}
+		}
 	}
 	for field, value := range rule {
 		switch field {
@@ -411,10 +524,10 @@ func parseCompositeRule(rule map[string]any, current bool) (compositeRule, error
 			}
 		}
 	}
-	if !hasCondition && len(conditions) == 0 {
+	if !hasCondition && len(conditions) == 0 && len(domains) == 0 {
 		return compositeRule{}, fmt.Errorf("rule has no effective conditions")
 	}
-	return compositeRule{networks: networks, ports: ports, conditions: conditions}, nil
+	return compositeRule{networks: networks, ports: ports, domains: domains, conditions: conditions}, nil
 }
 
 type compositePortRange struct{ first, last int }

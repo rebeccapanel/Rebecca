@@ -11,6 +11,7 @@ import (
 // A source exists only after service, admin, inbound and credential filtering.
 // It is local to this request. All groups share the same ordinary selection.
 type hostLinkSource struct {
+	target       configLinkTarget
 	host         Host
 	inbound      ResolvedInbound
 	settings     map[string]any
@@ -41,7 +42,7 @@ func (s *hostLinkSource) build(selection *compositehost.Pair) ([]configRoute, er
 	for _, port := range ports {
 		variant := copyInbound(effective)
 		variant["port"] = port
-		link, err := buildShareLink(remark, address, variant, s.settings)
+		link, err := buildShareLink(s.target, remark, address, variant, s.settings)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +141,7 @@ func (v memberVisibility) hidden(id int64) bool {
 // stay inside their profile and never replace the host's normal address or SNI.
 func (r ConfigLinksResponse) forClient(xray bool) ConfigLinksResponse {
 	if len(r.composites) == 0 {
-		return r
+		return connectableConfigLinks(r)
 	}
 	visible := make(memberVisibility)
 	byHost := make(map[int64][]int)
@@ -165,17 +166,18 @@ func (r ConfigLinksResponse) forClient(xray bool) ConfigLinksResponse {
 	}
 	for i, link := range r.Links {
 		metadata := r.Metadata[i]
+		// An explicit route can be usable even when the ordinary address
+		// rotated to "x". Place its profile at the host's original position.
 		for _, index := range byHost[metadata.hostID] {
 			place(index)
 		}
-		if visible.hidden(metadata.hostID) {
+		if visible.hidden(metadata.hostID) || !connectableConfigLink(link) {
 			continue
 		}
 		result.Links = append(result.Links, link)
 		result.Metadata = append(result.Metadata, metadata)
 	}
-	// A valid explicit address can survive even if the host's ordinary
-	// address was filtered out of the connectable links.
+	// A host whose address expanded to an empty value has no ordinary link.
 	if xray {
 		for i := range r.composites {
 			place(i)

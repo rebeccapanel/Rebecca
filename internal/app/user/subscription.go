@@ -222,7 +222,7 @@ func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderReq
 	if remark := subscriptionPlaceholderRemark(user, settings); remark != "" {
 		user = redactPlaceholderUser(user, remark)
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, ordinaryOnly: true})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, target: targetOrdinary})
 		if err != nil {
 			return nil, err
 		}
@@ -507,19 +507,19 @@ func (s Service) effectiveSettings(ctx context.Context, adminID, serviceID *int6
 }
 
 func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail, config SubscriptionClientConfig, placeholderRemark string) (string, error) {
-	xray := config.Format == "v2ray-json" || config.Format == "xray-json"
+	target := targetOrdinary
+	if config.Format == "v2ray-json" || config.Format == "xray-json" {
+		target = targetXray
+	}
 	connectable := ConfigLinksResponse{}
 	if placeholderRemark != "" {
 		connectable = ConfigLinksResponse{Links: []string{subscriptionPlaceholderLink(placeholderRemark, config.Format)}, Metadata: []ConfigLinkMetadata{{}}}
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, Reverse: config.Reverse, ordinaryOnly: !xray})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, Reverse: config.Reverse, target: target})
 		if err != nil {
 			return "", err
 		}
-		connectable = connectableConfigLinks(links)
-	}
-	if xray {
-		connectable = connectable.forClient(true)
+		connectable = links.forClient(target == targetXray)
 	}
 	raw := connectable.Links
 	switch config.Format {
@@ -1222,7 +1222,7 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 	if placeholderRemark != "" {
 		rawLinks = append(rawLinks, subscriptionPlaceholderLink(placeholderRemark, "v2ray"))
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, ordinaryOnly: true})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, target: targetOrdinary})
 		if err != nil {
 			return "", err
 		}
@@ -2398,7 +2398,7 @@ func v2rayOutboundUsesVision(outbound map[string]any) bool {
 	}
 	for _, server := range listOfMaps(mapValue(outbound["settings"])["vnext"]) {
 		for _, user := range listOfMaps(server["users"]) {
-			if strings.EqualFold(jsonvalue.String(user["flow"]), "xtls-rprx-vision") {
+			if normalizeFlowForServer(jsonvalue.String(user["flow"])) == "xtls-rprx-vision" {
 				return true
 			}
 		}

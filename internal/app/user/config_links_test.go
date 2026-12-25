@@ -1077,7 +1077,7 @@ func TestHysteriaHostFinalMaskRebuildsNativeShareFieldsAndLegacyMetadata(t *test
 	if !ok || effective["obfs"] != "salamander" || effective["obfs-password"] != "new" || effective["hysteria_gecko_packet_size"] != nil || effective["mport"] != "3000-4000" {
 		t.Fatalf("host FinalMask left stale Hysteria share fields: %#v", effective)
 	}
-	link, err := hysteriaShareLink("hy", address, effective, map[string]any{"auth": "secret"})
+	link, err := hysteriaShareLink(targetOrdinary, "hy", address, effective, map[string]any{"auth": "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1358,7 +1358,7 @@ func TestBuildConfigLinksBuildsHysteriaShareLink(t *testing.T) {
 }
 
 func TestHysteriaShareLinkSupportsOfficialOptionalAuthAndRejectsMultiplePins(t *testing.T) {
-	link, err := hysteriaShareLink("no auth ✓", "[2001:db8::5]", ResolvedInbound{
+	link, err := hysteriaShareLink(targetOrdinary, "no auth ✓", "[2001:db8::5]", ResolvedInbound{
 		"port": 443, "hysteria_version": 2, "ech": "ECH+CONFIG/==",
 	}, map[string]any{"version": 2})
 	if err != nil {
@@ -1376,17 +1376,27 @@ func TestHysteriaShareLinkSupportsOfficialOptionalAuthAndRejectsMultiplePins(t *
 	}
 
 	const pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	_, err = hysteriaShareLink("pins", "example.com", ResolvedInbound{
-		"port": 443, "hysteria_version": 2, "pinnedPeerCertSha256": pin + "," + pin,
-	}, map[string]any{"version": 2})
-	if err == nil || !strings.Contains(err.Error(), "exactly one") {
-		t.Fatalf("multiple Xray pins were silently truncated in native Hysteria URI: %v", err)
+	for _, target := range []configLinkTarget{targetDefault, targetOrdinary} {
+		_, err = hysteriaShareLink(target, "pins", "example.com", ResolvedInbound{
+			"port": 443, "hysteria_version": 2, "pinnedPeerCertSha256": pin + "," + pin,
+		}, map[string]any{"version": 2})
+		if err == nil || !strings.Contains(err.Error(), "exactly one") {
+			t.Fatalf("multiple Xray pins were silently truncated in native Hysteria URI: %v", err)
+		}
+	}
+	for _, invalid := range []string{pin + ",invalid", pin + ",", pin + ",," + pin} {
+		link, err := hysteriaShareLink(targetXray, "pins", "example.com", ResolvedInbound{
+			"port": 443, "pinnedPeerCertSha256": invalid,
+		}, nil)
+		if err == nil || link != "" {
+			t.Fatal("invalid pin list produced a partial Xray link")
+		}
 	}
 }
 
 func TestHysteriaShareLinkDoesNotDuplicatePrimaryPort(t *testing.T) {
 	for _, mport := range []string{"443,20000-30000", "400-500,20000"} {
-		link, err := hysteriaShareLink("ports", "example.com", ResolvedInbound{
+		link, err := hysteriaShareLink(targetOrdinary, "ports", "example.com", ResolvedInbound{
 			"port": 443, "hysteria_version": 2, "mport": mport,
 		}, map[string]any{"version": 2})
 		if err != nil {
@@ -1603,7 +1613,7 @@ func TestResolveInboundPreservesExistingMKCPAndFinalMaskSettings(t *testing.T) {
 }
 
 func TestHysteriaShareLinkRejectsLegacyVersionWithoutSilentDrop(t *testing.T) {
-	_, err := hysteriaShareLink("legacy", "example.com", ResolvedInbound{
+	_, err := hysteriaShareLink(targetOrdinary, "legacy", "example.com", ResolvedInbound{
 		"port": 443, "hysteria_version": 1,
 	}, map[string]any{"auth": "secret", "version": 1})
 	if err == nil || !strings.Contains(err.Error(), "cannot be converted safely") {
@@ -1612,13 +1622,13 @@ func TestHysteriaShareLinkRejectsLegacyVersionWithoutSilentDrop(t *testing.T) {
 }
 
 func TestHysteriaShareLinkUsesNativeGeckoDefaultsButRejectsCustomPacketSize(t *testing.T) {
-	link, err := hysteriaShareLink("gecko", "example.com", ResolvedInbound{
+	link, err := hysteriaShareLink(targetOrdinary, "gecko", "example.com", ResolvedInbound{
 		"port": 443, "hysteria_version": 2, "hysteria_gecko_packet_size": "512-1200",
 	}, map[string]any{"auth": "secret", "version": 2})
 	if err != nil || !strings.Contains(link, "obfs=gecko") || strings.Contains(link, "512-1200") {
 		t.Fatalf("default Gecko URI mapping mismatch: link=%s err=%v", link, err)
 	}
-	_, err = hysteriaShareLink("gecko", "example.com", ResolvedInbound{
+	_, err = hysteriaShareLink(targetOrdinary, "gecko", "example.com", ResolvedInbound{
 		"port": 443, "hysteria_version": 2, "hysteria_gecko_packet_size": "600-1000",
 	}, map[string]any{"auth": "secret", "version": 2})
 	if err == nil || !strings.Contains(err.Error(), "cannot be represented safely") {
@@ -1627,7 +1637,7 @@ func TestHysteriaShareLinkUsesNativeGeckoDefaultsButRejectsCustomPacketSize(t *t
 }
 
 func TestShadowsocksClientLinkRejectsUnsupportedTransport(t *testing.T) {
-	_, err := buildShareLink("ss", "example.com", ResolvedInbound{
+	_, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "quic",
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
 	if err == nil || !strings.Contains(err.Error(), "cannot be represented safely") {
@@ -1636,7 +1646,7 @@ func TestShadowsocksClientLinkRejectsUnsupportedTransport(t *testing.T) {
 }
 
 func TestShadowsocksClientLinkPreservesXHTTPKeepAlive(t *testing.T) {
-	link, err := buildShareLink("ss", "example.com", ResolvedInbound{
+	link, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "xhttp", "tls": "tls",
 		"sni": "example.com", "path": "/ss", "keepAlivePeriod": 30,
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
@@ -1654,7 +1664,7 @@ func TestShadowsocksClientLinkPreservesXHTTPKeepAlive(t *testing.T) {
 }
 
 func TestShadowsocksClientLinkPreservesKCPMaskAndStructuredSettings(t *testing.T) {
-	link, err := buildShareLink("ss", "example.com", ResolvedInbound{
+	link, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "kcp", "path": "seed",
 		"header_type": "dns", "host": []string{"dns.example.com"}, "tti": 30,
 		"finalmask": map[string]any{"udp": []any{map[string]any{

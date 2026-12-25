@@ -56,11 +56,21 @@ type LinkPrerequisitesRequest struct {
 	RequestOrigin string  `json:"request_origin,omitempty"`
 }
 
+// Keep the general link API on standard share URIs. Only the internal
+// Xray renderer can consume extensions that are invalid in ordinary links.
+type configLinkTarget uint8
+
+const (
+	targetDefault configLinkTarget = iota
+	targetOrdinary
+	targetXray
+)
+
 type ConfigLinksRequest struct {
-	ordinaryOnly bool
-	UserID       int64           `json:"user_id,omitempty"`
-	User         *ConfigLinkUser `json:"user,omitempty"`
-	Reverse      bool            `json:"reverse,omitempty"`
+	target  configLinkTarget
+	UserID  int64           `json:"user_id,omitempty"`
+	User    *ConfigLinkUser `json:"user,omitempty"`
+	Reverse bool            `json:"reverse,omitempty"`
 }
 
 type ConfigLinksResponse struct {
@@ -94,7 +104,7 @@ type compositeConfigLinks struct {
 
 type ConfigLinkUser struct {
 	compositeHosts       []compositehost.Group
-	ordinaryOnly         bool
+	target               configLinkTarget
 	RuntimeUsername      string                        `json:"-"`
 	ID                   int64                         `json:"id"`
 	Username             string                        `json:"username"`

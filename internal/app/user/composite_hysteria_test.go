@@ -114,3 +114,70 @@ func TestCompositeHysteriaOmitBeforeShareLinkGeneration(t *testing.T) {
 		t.Fatalf("expected visible member's pin error and no partial links, got %v", err)
 	}
 }
+
+func TestCompositeHysteriaXrayCertificatePins(t *testing.T) {
+	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	want := first + "," + second
+	for _, tc := range []struct {
+		name, pins string
+		explicit   bool
+	}{
+		{"inherited", want, false},
+		{"explicit", strings.Repeat("AA:", 31) + "AA~" + second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, req := newCompositeHysteriaService(t)
+			db := service.repo.db
+			if _, err := db.Exec("UPDATE hosts SET pinned_peer_cert_sha256 = ? WHERE id = 11", tc.pins); err != nil {
+				t.Fatal(err)
+			}
+			wantStandalone := 0
+			if tc.explicit {
+				wantStandalone = 2
+				if _, err := db.Exec(`
+					UPDATE service_composite_hosts SET show_members_in_xray = 1;
+					UPDATE service_composite_host_members SET mode = 'pairs',
+						options = '{"pairs":[{"address":"hy.example","sni":"hy.example"}]}'
+						WHERE host_id = 11;`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, client := range []struct{ format, binaryEnv string }{
+				{"v2ray-json", "REBECCA_XRAY_STABLE_TEST_BINARY"},
+				{"xray-json", "REBECCA_XRAY_CURRENT_TEST_BINARY"},
+			} {
+				body := compositeSubscriptionBody(t, service, req, client.format)
+				var profiles []map[string]any
+				if err := json.Unmarshal([]byte(body), &profiles); err != nil {
+					t.Fatal(err)
+				}
+				var members, standalone int
+				for _, profile := range profiles {
+					for _, out := range listOfMaps(profile["outbounds"]) {
+						if out["protocol"] != "hysteria" {
+							continue
+						}
+						tls := mapValue(mapValue(out["streamSettings"])["tlsSettings"])
+						if got := tls["pinnedPeerCertSha256"]; got != want {
+							t.Fatalf("%s: certificate pins = %v, want %s", client.format, got, want)
+						}
+						if profile["remarks"] == "Pool" {
+							members++
+						} else {
+							standalone++
+						}
+					}
+				}
+				if members != 2 || standalone != wantStandalone {
+					t.Fatalf("%s: got %d Hysteria members and %d standalone routes", client.format, members, standalone)
+				}
+				if binary := os.Getenv(client.binaryEnv); binary != "" {
+					assertOfficialXraySubscription(t, binary, body)
+				}
+			}
+			if _, err := service.ConfigLinks(t.Context(), ConfigLinksRequest{UserID: 1}); err == nil || !strings.Contains(err.Error(), "pinSHA256") {
+				t.Fatalf("ordinary share links must still reject multiple pins: %v", err)
+			}
+		})
+	}
+}

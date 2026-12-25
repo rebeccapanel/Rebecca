@@ -119,7 +119,7 @@ func BuildConfigLinks(
 		hosts, item.ServiceHostOrders = applyHostPreferences(hosts, item.ServiceHostOrders, item.HostPreferences)
 	}
 	selectedHosts := selectConfigHosts(hosts, item.ServiceID)
-	if item.ordinaryOnly && len(item.compositeHosts) > 0 {
+	if item.target == targetOrdinary && len(item.compositeHosts) > 0 {
 		// Omitted hosts can have settings that a share URI cannot represent.
 		visible := make(memberVisibility)
 		for _, group := range item.compositeHosts {
@@ -142,7 +142,7 @@ func BuildConfigLinks(
 	formatVariables := configFormatVariables(item)
 	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}, hasGroups: len(item.compositeHosts) > 0}
 	var members map[int64]*hostLinkSource
-	if result.hasGroups && !item.ordinaryOnly {
+	if result.hasGroups && item.target != targetOrdinary {
 		// Retain per-host settings only for members of this service's groups.
 		members = make(map[int64]*hostLinkSource)
 		for _, group := range item.compositeHosts {
@@ -183,7 +183,7 @@ func BuildConfigLinks(
 			continue
 		}
 		source := hostLinkSource{
-			host: host, inbound: inbound, settings: binding.settings, wildcardSalt: wildcardSalt,
+			target: item.target, host: host, inbound: inbound, settings: binding.settings, wildcardSalt: wildcardSalt,
 			variables: hostLinkVariables(formatVariables, inbound, binding.protocol),
 		}
 		routes, err := source.build(nil)
@@ -234,7 +234,7 @@ func configTagBindings(item ConfigLinkUser, inbounds map[string]ResolvedInbound,
 			continue
 		}
 		tags := selectProxyInboundTags(item, proxy, protocol, inbounds, inboundOrder, hostsByTag)
-		if item.ordinaryOnly && len(item.compositeHosts) > 0 && len(tags) == 0 {
+		if item.target == targetOrdinary && len(item.compositeHosts) > 0 && len(tags) == 0 {
 			continue
 		}
 		settings, err := runtimeProxySettings(proxy.Settings, protocol, item.CredentialKey, item.Flow, masks)
@@ -1103,7 +1103,7 @@ func normalizeFlowForServer(value string) string {
 	return strings.TrimSuffix(normalized, "-udp443")
 }
 
-func buildShareLink(remark string, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
+func buildShareLink(target configLinkTarget, remark, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
 	netValue := jsonvalue.String(inbound["network"])
 	path := jsonvalue.String(inbound["path"])
 	multiMode := jsonvalue.Bool(inbound["multiMode"])
@@ -1133,7 +1133,7 @@ func buildShareLink(remark string, address string, inbound ResolvedInbound, sett
 		}
 		return shadowsocksShareLink(remark, formatIPForURL(address), inbound, settings), nil
 	case "hysteria":
-		return hysteriaShareLink(remark, formatIPForURL(address), inbound, settings)
+		return hysteriaShareLink(target, remark, formatIPForURL(address), inbound, settings)
 	case "masque":
 		return masqueShareLink(remark, formatIPForURL(address), inbound, settings), nil
 	case "ssh":
@@ -1623,7 +1623,7 @@ func shadowsocksClientFinalMask(inbound ResolvedInbound) map[string]any {
 	return finalMask
 }
 
-func hysteriaShareLink(remark string, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
+func hysteriaShareLink(target configLinkTarget, remark, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
 	auth := jsonvalue.FirstNonEmpty(settings["auth"], settings["password"])
 	if version := jsonvalue.Int(firstNonEmptyValue(inbound["hysteria_version"], settings["version"])); version != 0 && version != 2 {
 		return "", fmt.Errorf("Hysteria share links require version 2; persisted version %d cannot be converted safely", version)
@@ -1651,11 +1651,23 @@ func hysteriaShareLink(remark string, address string, inbound ResolvedInbound, s
 		params = append(params, queryParam{"vcn", vcn})
 	}
 	if pin := jsonvalue.FirstNonEmpty(inbound["pinSHA256"], inbound["pinnedPeerCertSha256"]); pin != "" {
-		pins := splitCommaLines(pin)
-		if len(pins) != 1 {
-			return "", fmt.Errorf("standard Hysteria 2 links support exactly one pinSHA256 certificate pin; Xray CSV pins cannot be represented safely")
+		if !strings.ContainsAny(pin, ",~\r\n") {
+			params = append(params, queryParam{"pinSHA256", hysteriaPinHex(pin)})
+		} else {
+			if target != targetXray {
+				return "", fmt.Errorf("standard Hysteria 2 links support exactly one pinSHA256 certificate pin; Xray CSV pins cannot be represented safely")
+			}
+			if !xrayconfig.ValidCertificatePins(pin) {
+				return "", fmt.Errorf("invalid Hysteria 2 certificate pins for Xray")
+			}
+			// The internal Xray extension carries every pin to tlsSettings.
+			// A standard Hysteria URI cannot represent a list in pinSHA256.
+			pins := strings.Split(strings.ReplaceAll(pin, "~", ","), ",")
+			for i, value := range pins {
+				pins[i] = hysteriaPinHex(value)
+			}
+			params = append(params, queryParam{"pcs", strings.Join(pins, ",")})
 		}
-		params = append(params, queryParam{"pinSHA256", hysteriaPinHex(pins[0])})
 	}
 	if truthy(firstNonEmptyValue(inbound["ais"], inbound["allowinsecure"])) {
 		params = append(params, queryParam{"insecure", 1})

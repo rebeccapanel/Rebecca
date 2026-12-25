@@ -160,6 +160,56 @@ func TestCompositeSubscriptionPlaceholderSkipsGroups(t *testing.T) {
 	}
 }
 
+func TestCompositeSubscriptionExplicitRouteKeepsHostPosition(t *testing.T) {
+	service, req := newCompositeSubscriptionTestService(t)
+	db := service.repo.db
+	// My Hosts order is an unrelated placeholder, the explicit member, then
+	// Shadowsocks. Only the explicit member has a usable route in Edge pool.
+	if _, err := db.Exec(`
+		INSERT INTO hosts (id, inbound_tag, remark, address) VALUES (12, 'vless-main', 'Placeholder', 'x');
+		INSERT INTO service_hosts (service_id, host_id, sort) VALUES (1, 12, 8);
+		UPDATE admin_host_preferences SET sort = 4 WHERE admin_id = 1 AND host_id = 6;
+		INSERT INTO admin_host_preferences (admin_id, host_id, sort, enabled) VALUES (1, 12, 0, 1);
+		DELETE FROM service_composite_host_members WHERE composite_id = 10 AND host_id = 6;
+		UPDATE service_composite_host_members SET options = '{"pairs":[{"address":"second.example.com","sni":"edge.example.com"}]}'
+			WHERE composite_id = 10 AND host_id = 1;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	// Select "x" for the ordinary address in the current rotation window.
+	ttl := int64(86400)
+	first, second := "x", "second.example.com"
+	if selectHostRotationValue(1, "address", first, []string{second}, "ttl", &ttl) != first {
+		first, second = second, first
+	}
+	if _, err := db.Exec(`UPDATE hosts SET address = ?, address_options = json_array(?),
+		address_selection_mode = 'ttl', address_ttl_seconds = ? WHERE id = 1`, first, second, ttl); err != nil {
+		t.Fatal(err)
+	}
+	user, err := service.resolveSubscriptionUser(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reverse := range []bool{false, true} {
+		config := subscriptionClientConfigs["xray-json"]
+		config.Reverse = reverse
+		body, err := service.generateSubscriptionConfig(t.Context(), user, config, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var profiles []struct{ Remarks string }
+		if err := json.Unmarshal([]byte(body), &profiles); err != nil {
+			t.Fatal(err)
+		}
+		if reverse {
+			slices.Reverse(profiles)
+		}
+		if len(profiles) != 2 || profiles[0].Remarks != "Edge pool" || profiles[1].Remarks != "ss-edge" || !strings.Contains(body, "second.example.com") {
+			t.Fatalf("reverse=%v: expected Edge pool and ss-edge in host order, got %v", reverse, profiles)
+		}
+	}
+}
+
 func TestCompositeSubscriptionOverlappingGroups(t *testing.T) {
 	service, req := newCompositeSubscriptionTestService(t)
 	if _, err := service.repo.db.Exec(`

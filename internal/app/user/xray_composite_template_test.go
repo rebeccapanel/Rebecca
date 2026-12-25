@@ -175,6 +175,46 @@ func TestXrayCompositeTemplateFirstNetworkRuleWins(t *testing.T) {
 	}
 }
 
+func TestXrayCompositeTemplateCombinedDomainRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, earlier string
+		reachable     bool
+	}{
+		{"split domains", `
+			{"domain":["domain:a.test"],"outboundTag":"direct"},
+			{"domain":["domain:b.test"],"outboundTag":"block"}`, false},
+		{"split networks and ports", `
+			{"domain":["domain:a.test"],"network":"tcp","outboundTag":"direct"},
+			{"domain":["domain:a.test"],"network":"udp","port":"1-443","outboundTag":"block"},
+			{"domain":["domain:b.test"],"port":80,"outboundTag":"direct"},
+			{"domain":["domain:b.test"],"port":443,"outboundTag":"block"}`, false},
+		{"one UDP port left", `
+			{"domain":["domain:a.test"],"network":"tcp","outboundTag":"direct"},
+			{"domain":["domain:a.test"],"network":"udp","port":80,"outboundTag":"block"},
+			{"domain":["domain:b.test"],"outboundTag":"direct"}`, true},
+		{"restricted earlier condition", `
+			{"domain":["domain:a.test"],"inboundTag":["socks"],"outboundTag":"direct"},
+			{"domain":["domain:b.test"],"outboundTag":"block"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			template := jsonMap(`{"routing":{"rules":[` + tc.earlier + `,
+				{"domain":["domain:a.test","domain:b.test"],"port":"80,443","outboundTag":"proxy"},
+				{"network":"tcp,udp","outboundTag":"direct"}
+			]}}`)
+			for _, current := range []bool{false, true} {
+				for _, err := range []error{
+					validateSingleCompositeRouting(cloneJSONMap(template), current),
+					mergeCompositeRouting(cloneJSONMap(template), "rb-7", "rb-7-m-", current),
+				} {
+					if (err == nil) != tc.reachable || (err != nil && !strings.Contains(err.Error(), "catch-all")) {
+						t.Fatalf("current=%v: reachable=%v, got %v", current, tc.reachable, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestXrayCompositeTemplateConflicts(t *testing.T) {
 	group := compositehost.Group{ID: new(int64(7)), Strategy: compositehost.StrategyRandom}
 	routes := compositeTestRoutes(t, []int{443, 8443}, false)

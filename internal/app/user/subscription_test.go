@@ -169,7 +169,7 @@ func TestShadowsocksTLSUsesClientNativeLinkWithoutLossyConversion(t *testing.T) 
 }
 
 func TestShadowsocksWebSocketHeartbeatSurvivesXrayJSON(t *testing.T) {
-	link, err := buildShareLink("ss", "ss.example.com", ResolvedInbound{
+	link, err := buildShareLink(targetOrdinary, "ss", "ss.example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "ws", "tls": "tls",
 		"sni": "ss.example.com", "path": "/ss", "heartbeatPeriod": 30,
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
@@ -1621,7 +1621,7 @@ func TestMKCPAndFinalMaskRoundTripThroughRawAndXrayJSON(t *testing.T) {
 		}
 	}
 
-	hysteria, err := hysteriaShareLink("hy", "example.com", ResolvedInbound{"port": 443, "finalmask": finalMask}, map[string]any{"auth": "secret"})
+	hysteria, err := hysteriaShareLink(targetOrdinary, "hy", "example.com", ResolvedInbound{"port": 443, "finalmask": finalMask}, map[string]any{"auth": "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1708,7 +1708,7 @@ func TestHysteria2OptionalAuthAndECHAcrossStructuredFormats(t *testing.T) {
 }
 
 func TestHysteria2UserPasswordAuthRoundTripsEveryOutput(t *testing.T) {
-	generated, err := hysteriaShareLink("auth ✓", "example.com", ResolvedInbound{"port": 443}, map[string]any{"auth": "alice:sec+ret"})
+	generated, err := hysteriaShareLink(targetOrdinary, "auth ✓", "example.com", ResolvedInbound{"port": 443}, map[string]any{"auth": "alice:sec+ret"})
 	if err != nil {
 		t.Fatal(err)
 	}
