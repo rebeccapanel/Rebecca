@@ -71,3 +71,18 @@ func TestOutboundMuxFollowsNodeCoreVersion(t *testing.T) {
 		t.Errorf("trojan mux: %s %q", got, warning)
 	}
 }
+
+func TestPortableClientOutbound(t *testing.T) {
+	secured := formatPayload(t, `{"protocol":"vless","mux":{"enabled":true,"concurrency":8},"streamSettings":{"security":"tls"},"settings":{"vnext":[{"address":"example.com","port":443,"users":[{"id":"u","encryption":"none"}]}]}}`)
+	PortableClientOutbound(secured)
+	settings := mapValue(secured["settings"])
+	if settings["address"] != "example.com" || settings["id"] != "u" || settings["vnext"] != nil || settings["multiplex"] == nil || secured["mux"] == nil {
+		t.Fatalf("secured outbound: %#v", secured)
+	}
+
+	plain := formatPayload(t, `{"protocol":"vless","settings":{"vnext":[{"address":"example.com","port":80,"users":[{"id":"u","encryption":"none"}]}]}}`)
+	PortableClientOutbound(plain)
+	if mapValue(plain["settings"])["vnext"] == nil {
+		t.Fatalf("unprotected public outbound must keep its format: %#v", plain)
+	}
+}

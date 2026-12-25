@@ -174,6 +174,7 @@ func (r Repository) subscriptionSettings(ctx context.Context) (SubscriptionSetti
 	result.SubscriptionPlaceholderEnabled = truthy(row["subscription_placeholder_enabled"])
 	result.SubscriptionPlaceholderRemark = jsonvalue.FirstNonEmpty(jsonvalue.String(row["subscription_placeholder_remark"]), "disabled")
 	result.SubscriptionWebPushEnabled = truthy(row["subscription_web_push_enabled"])
+	result.XrayJSONFormat = jsonvalue.String(row["xray_json_format"])
 	result.RawSubscriptionSettings = json.RawMessage(mustJSON(row))
 	return result, nil
 }

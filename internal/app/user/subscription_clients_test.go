@@ -461,7 +461,7 @@ func TestV2rayNGSubscriptionsKeepAddressAndPort(t *testing.T) {
 		}
 	}
 
-	rules := `[{"pattern": "(?i)^v2rayNG", "result": "v2ray-json"}]`
+	rules := `[{"pattern": "(?i)^v2rayNG", "result": "v2ray-json-legacy"}]`
 	if _, err := service.repo.db.Exec(`UPDATE subscription_settings SET client_routing_rules = ?`, rules); err != nil {
 		t.Fatal(err)
 	}
@@ -1042,4 +1042,27 @@ func decodeSubscriptionTestBody(body string) string {
 		return string(decoded)
 	}
 	return body
+}
+
+func TestV2rayJSONSubscriptionFormatFollowsSettingAndClientType(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	render := func(clientType string) string {
+		t.Helper()
+		response, err := service.RenderSubscription(context.Background(), SubscriptionRenderRequest{Identifier: key, ClientType: clientType, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(response.Body)
+	}
+	nested := func(body string) bool {
+		return strings.Contains(body, `"vnext"`) || strings.Contains(body, `"servers": [\n          {`)
+	}
+	for _, clientType := range []string{"v2ray-json", "v2ray-json-flat", "xray-json"} {
+		if body := render(clientType); strings.Contains(body, `"vnext"`) {
+			t.Fatalf("%s must use the flat format: %s", clientType, body)
+		}
+	}
+	if body := render("v2ray-json-legacy"); !nested(body) {
+		t.Fatalf("legacy client type must keep the nested format: %s", body)
+	}
 }

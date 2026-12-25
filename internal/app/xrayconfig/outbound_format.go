@@ -207,3 +207,26 @@ func AdaptConfigOutboundsJSON(raw string, coreVersion string) string {
 	}
 	return string(encoded)
 }
+
+func PortableClientOutbound(outbound map[string]any) {
+	protocol := strings.ToLower(strings.TrimSpace(jsonvalue.String(outbound["protocol"])))
+	if nestedOutboundKey(protocol) == "" {
+		return
+	}
+	settings := mapValue(outbound["settings"])
+	security := strings.ToLower(jsonvalue.String(mapValue(outbound["streamSettings"])["security"]))
+	if (protocol == "vless" || protocol == "trojan") && (security == "" || security == "none") {
+		if _, nested := unencryptedPublicDestinationShapes(protocol, settings); nested {
+			return
+		}
+	}
+	if !flattenOutboundSettings(protocol, settings) {
+		return
+	}
+	mux := mapValue(outbound["mux"])
+	if (protocol == "vless" || protocol == "vmess") && jsonvalue.Bool(mux["enabled"]) {
+		if multiplex := muxToMultiplex(mux); multiplex != nil {
+			settings["multiplex"] = multiplex
+		}
+	}
+}

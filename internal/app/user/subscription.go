@@ -33,6 +33,8 @@ type SubscriptionClientConfig struct {
 	TemplateKey string
 	AutoCurrent bool
 	Dialect     string
+	JSONFormat  string
+	FlatJSON    bool
 }
 
 const maxMKCPMTU int64 = 1<<32 - 1
@@ -71,13 +73,19 @@ type subscriptionTokenPayload struct {
 }
 
 var subscriptionClientConfigs = map[string]SubscriptionClientConfig{
-	"clash-meta":   {Format: "clash-meta", Media: "text/yaml"},
-	"sing-box":     {Format: "sing-box", Media: "application/json", TemplateKey: "singbox_subscription_template"},
-	"clash":        {Format: "clash", Media: "text/yaml"},
-	"v2ray":        {Format: "v2ray", Media: "text/plain", Base64: true},
-	"outline":      {Format: "outline", Media: "application/json"},
-	"v2ray-json":   {Format: "v2ray-json", Media: "application/json", TemplateKey: "v2ray_subscription_template"},
-	"xray-json":    {Format: "xray-json", Media: "application/json", TemplateKey: "v2ray_subscription_template"},
+	"clash-meta": {Format: "clash-meta", Media: "text/yaml"},
+	"sing-box":   {Format: "sing-box", Media: "application/json", TemplateKey: "singbox_subscription_template"},
+	"clash":      {Format: "clash", Media: "text/yaml"},
+	"v2ray":      {Format: "v2ray", Media: "text/plain", Base64: true},
+	"outline":    {Format: "outline", Media: "application/json"},
+	"v2ray-json": {Format: "v2ray-json", Media: "application/json", TemplateKey: "v2ray_subscription_template"},
+	"xray-json":  {Format: "xray-json", Media: "application/json", TemplateKey: "v2ray_subscription_template"},
+	"v2ray-json-flat": {
+		Format: "v2ray-json", Media: "application/json", TemplateKey: "v2ray_subscription_template", JSONFormat: xrayJSONFormatFlat,
+	},
+	"v2ray-json-legacy": {
+		Format: "v2ray-json", Media: "application/json", TemplateKey: "v2ray_subscription_template", JSONFormat: xrayJSONFormatLegacy,
+	},
 	"happ":         {Format: "v2ray-json", Media: "application/json", TemplateKey: "happ_subscription_template"},
 	"v2raytun":     {Format: "v2ray", Media: "text/plain", Base64: true},
 	"throne":       {Format: "v2ray", Media: "text/plain", Base64: true},
@@ -92,6 +100,11 @@ var subscriptionClientConfigs = map[string]SubscriptionClientConfig{
 	"wireguard":    {Format: "wireguard", Media: "application/x-wireguard-profile"},
 	"amneziawg":    {Format: "amneziawg", Media: "application/x-wireguard-profile"},
 }
+
+const (
+	xrayJSONFormatFlat   = "flat"
+	xrayJSONFormatLegacy = "legacy"
+)
 
 func NormalizeSubscriptionClientType(value string) (string, bool) {
 	value = strings.ToLower(strings.TrimSpace(value))
@@ -178,6 +191,7 @@ func (s Service) RenderSubscription(ctx context.Context, req SubscriptionRenderR
 		return SubscriptionHTTPResponse{}, clientError(404, "Unsupported client type")
 	}
 	config.AutoCurrent = req.ClientType == "" && config.Format == "v2ray-json"
+	config.FlatJSON = jsonvalue.FirstNonEmpty(config.JSONFormat, settings.XrayJSONFormat) != xrayJSONFormatLegacy
 	body, err := s.generateSubscriptionConfig(ctx, user, config, placeholderRemark)
 	if err != nil {
 		return SubscriptionHTTPResponse{}, err
@@ -547,7 +561,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 	case "v2ray-json", "xray-json":
 		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "v2ray_subscription_template")
 		current := config.Format == "xray-json" || (config.AutoCurrent && configLinksRequireCurrentFinalMask(connectable))
-		return renderXrayJSONSubscriptionWithMetadata(
+		body, err := renderXrayJSONSubscriptionWithMetadata(
 			raw,
 			connectable.Metadata,
 			false,
@@ -555,6 +569,10 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 			s.subscriptionTemplateContent(ctx, "mux_template", user.AdminID),
 			current,
 		)
+		if err != nil || !config.FlatJSON {
+			return body, err
+		}
+		return flattenXrayJSONSubscription(body)
 	case "sing-box":
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("sing-box cannot safely represent Xray FinalMask; use xray-json output")
@@ -2344,6 +2362,21 @@ func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLin
 	if reverse {
 		for i, j := 0, len(configs)-1; i < j; i, j = i+1, j-1 {
 			configs[i], configs[j] = configs[j], configs[i]
+		}
+	}
+	return marshalPretty(configs)
+}
+
+func flattenXrayJSONSubscription(body string) (string, error) {
+	var configs []map[string]any
+	decoder := json.NewDecoder(strings.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&configs); err != nil {
+		return "", err
+	}
+	for _, config := range configs {
+		for _, outbound := range jsonvalue.ListAny(config["outbounds"]) {
+			xrayconfig.PortableClientOutbound(mapValue(outbound))
 		}
 	}
 	return marshalPretty(configs)
