@@ -146,7 +146,7 @@ var clientTemplate = templateObject(templateFields{
 		"sampling":     uintField,
 		"timeout":      durationField,
 		"httpMethod":   nameField,
-	})}),
+	})}, "pingConfig"),
 	"api":     templateObject(templateFields{"tag": nameField, "listen": nameField, "services": namesField}),
 	"metrics": templateObject(templateFields{"tag": nameField, "listen": nameField}),
 })
@@ -206,8 +206,8 @@ func templateHosts(path string, v any) error {
 		return fmt.Errorf("%s must be an object", path)
 	}
 	for k, value := range hosts {
-		if strings.TrimSpace(k) == "" {
-			return fmt.Errorf("%s contains an empty host", path)
+		if err := templateDomain(path+"."+k, k); err != nil {
+			return err
 		}
 		if _, ok := value.(string); ok {
 			value = []any{value}
@@ -329,7 +329,9 @@ var templateIPs = templateList(templateString("an IP address, CIDR or GeoIP refe
 	return false
 }))
 
-var templateDomains = templateList(templateString("a valid domain matcher", func(s string) bool {
+var templateDomains = templateList(templateDomain)
+
+var templateDomain = templateString("a valid domain matcher", func(s string) bool {
 	if strings.TrimSpace(s) == "" {
 		return false
 	}
@@ -345,7 +347,7 @@ var templateDomains = templateList(templateString("a valid domain matcher", func
 		return err == nil
 	}
 	return true
-}))
+})
 
 var ruleFields = templateFields{
 	"type": templateEnum("field"), "ruleTag": nameField, "outboundTag": nameField, "balancerTag": nameField,
@@ -468,6 +470,10 @@ func checkTemplateTags(config map[string]any) error {
 	for i, b := range listOfMaps(routing["balancers"]) {
 		if tag, ok := b["fallbackTag"].(string); ok && !out[tag] {
 			return fmt.Errorf("routing.balancers[%d].fallbackTag references unknown outbound", i)
+		}
+		strategy := mapValue(b["strategy"])["type"]
+		if (b["fallbackTag"] != nil || strategy == "leastPing" || strategy == "leastLoad") && config["observatory"] == nil && config["burstObservatory"] == nil {
+			return fmt.Errorf("routing.balancers[%d] requires observatory or burstObservatory", i)
 		}
 		selectors := b["selector"].([]any)
 		if len(selectors) == 0 {
