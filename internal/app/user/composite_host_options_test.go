@@ -50,7 +50,6 @@ func TestCompositeHostOptionsUsesEffectiveSecurity(t *testing.T) {
 		{"trojan", "tls", true},
 		{"shadowsocks", "", false},
 		{"hysteria", "", true},
-		{"masque", "", true},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
 			host.Security = tc.security
@@ -71,9 +70,22 @@ func TestCompositeHostOptionsRejectsInvalidPortsAndUnsupportedProtocols(t *testi
 		{"protocol": "vless"}, {"protocol": "vless", "port": "443,443"},
 		{"protocol": "vless", "port": "443,invalid"}, {"protocol": "trojan", "port": 65536},
 		{"protocol": "ssh", "port": 22}, {"protocol": "wireguard", "port": 51820},
+		{"protocol": "masque", "port": 443},
 	} {
 		if _, err := CompositeHostOptions(Host{ID: 1, Address: "example.com"}, inbound); err == nil {
 			t.Errorf("accepted invalid inbound: %v", inbound)
 		}
+	}
+}
+
+func TestCompositeHostOptionsReservedInboundTag(t *testing.T) {
+	inbound := ResolvedInbound{"protocol": "vless", "port": 443}
+	for _, tag := range []string{"info", " InFo\t"} {
+		if _, err := CompositeHostOptions(Host{ID: 1, InboundTag: tag}, inbound); err == nil {
+			t.Errorf("accepted reserved tag %q", tag)
+		}
+	}
+	if _, err := CompositeHostOptions(Host{ID: 1, InboundTag: "info-edge"}, inbound); err != nil {
+		t.Fatal(err)
 	}
 }

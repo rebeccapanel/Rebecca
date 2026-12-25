@@ -2,6 +2,7 @@ package user
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
@@ -12,11 +13,14 @@ import (
 // without rotating them or expanding variables. The resolved inbound already
 // includes any public port override. Hysteria port hopping stays within a link.
 func CompositeHostOptions(host Host, inbound ResolvedInbound) (compositehost.HostOptions, error) {
+	if strings.EqualFold(strings.TrimSpace(host.InboundTag), "info") {
+		return compositehost.HostOptions{}, fmt.Errorf("host %d: inbound tag %q is reserved for information", host.ID, host.InboundTag)
+	}
 	protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
 	switch protocol {
-	case "vless", "vmess", "trojan", "shadowsocks", "hysteria", "masque":
+	case "vless", "vmess", "trojan", "shadowsocks", "hysteria":
 	default:
-		return compositehost.HostOptions{}, fmt.Errorf("host %d: protocol %q has no Xray subscription outbound", host.ID, protocol)
+		return compositehost.HostOptions{}, fmt.Errorf("host %d: protocol %q is unsupported for composite hosts", host.ID, protocol)
 	}
 	value := inbound["port"]
 	if host.Port != nil {
@@ -31,7 +35,7 @@ func CompositeHostOptions(host Host, inbound ResolvedInbound) (compositehost.Hos
 		PortCount: len(ports),
 	}
 	security := jsonvalue.FirstNonEmpty(normalizedHostSecurity(host.Security), inbound["tls"])
-	if security == "tls" || security == "reality" || protocol == "hysteria" || protocol == "masque" {
+	if security == "tls" || security == "reality" || protocol == "hysteria" {
 		base := hostOverrideList(host.SNI, joinStringList(inbound["sni"]))
 		options.SNIs = normalizeHostOptionList(append([]string{base}, host.SNIOptions...))
 	}

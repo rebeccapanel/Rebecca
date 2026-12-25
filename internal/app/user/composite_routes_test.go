@@ -126,6 +126,56 @@ func TestCompositeRoutesEmptyProfileStillHidesMembers(t *testing.T) {
 	}
 }
 
+func TestCompositeRoutesVMessPlaceholder(t *testing.T) {
+	hosts := []Host{
+		{ID: 1, InboundTag: "edge", ServiceIDs: []int64{7}, Address: "first.example"},
+		{ID: 2, InboundTag: "edge", ServiceIDs: []int64{7}, Address: "{USERNAME}"},
+		{ID: 3, InboundTag: "edge", ServiceIDs: []int64{7}, Address: "x", AddressOptions: []string{"last.example"}},
+	}
+	inbounds := map[string]ResolvedInbound{"edge": {"protocol": "vmess", "network": "tcp", "port": 443}}
+	first := compositehost.Member{HostID: 1, Mode: "inherit"}
+	fallback := compositehost.Member{HostID: 2, Mode: "inherit"}
+	mixed := compositehost.Member{HostID: 3, Mode: "product", Addresses: []string{"x", "last.example"}}
+	placeholder := compositehost.Member{HostID: 3, Mode: "pairs", Pairs: []compositehost.Pair{{Address: "x"}}}
+	item := ConfigLinkUser{
+		Username: "X", ServiceID: new(int64(7)), CredentialKey: "05bfddf81eb418fa1edbce7cd286eee1",
+		compositeHosts: []compositehost.Group{
+			{ID: new(int64(1)), Name: "Pool", Strategy: "roundRobin", FallbackHostID: new(int64(2)), OtherClients: "expand",
+				Members: []compositehost.Member{first, fallback, mixed}},
+			{ID: new(int64(2)), Name: "Empty", Strategy: "random", OtherClients: "expand",
+				Members: []compositehost.Member{fallback, placeholder}},
+		},
+	}
+	all, err := BuildConfigLinks(item, inbounds, nil, hosts, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all = connectableConfigLinks(all)
+	if got := all.forClient(false); len(got.Links) != 3 || !slices.Equal(got.Links, all.Links) {
+		t.Fatal("filtering composite placeholders changed standalone VMess links")
+	}
+	got := all.forClient(true)
+	if len(got.composites) != 1 || got.composites[0].group.Name != "Pool" || len(got.composites[0].routes) != 2 {
+		t.Fatal("only the two usable VMess routes should remain in a single group")
+	}
+	renderer := xraySubscriptionRenderer{template: defaultV2RayClientConfig()}
+	profile, err := renderer.composite(got.composites[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbounds := listOfMaps(profile["outbounds"])
+	balancers := listOfMaps(mapValue(profile["routing"])["balancers"])
+	if len(outbounds) != 2 || len(balancers) != 1 || balancers[0]["fallbackTag"] != outbounds[0]["tag"] {
+		t.Fatal("a placeholder fallback should use the first eligible route")
+	}
+	for i, want := range []string{"first.example", "last.example"} {
+		servers := listOfMaps(mapValue(outbounds[i]["settings"])["vnext"])
+		if len(servers) != 1 || servers[0]["address"] != want {
+			t.Fatalf("outbound %d should point to %s", i, want)
+		}
+	}
+}
+
 func TestCompositeRoutesPersonalization(t *testing.T) {
 	const wildcard = "*.{USERNAME}.example"
 	hosts := []Host{

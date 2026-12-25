@@ -2,6 +2,7 @@ package user
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 )
@@ -31,6 +32,9 @@ func (s *hostLinkSource) build(selection *compositehost.Pair) ([]configRoute, er
 	if !ok {
 		return nil, nil
 	}
+	// VMess encodes the address inside its payload. Remember the resolved
+	// value's placeholder status without rotating again or changing the link.
+	placeholder := strings.EqualFold(address, "x")
 	ports := inboundLinkPorts(effective)
 	routes := make([]configRoute, 0, len(ports))
 	for _, port := range ports {
@@ -43,7 +47,7 @@ func (s *hostLinkSource) build(selection *compositehost.Pair) ([]configRoute, er
 		if link != "" {
 			metadata := configLinkMetadata(variant)
 			metadata.hostID = host.ID
-			routes = append(routes, configRoute{link: link, metadata: metadata})
+			routes = append(routes, configRoute{link: link, metadata: metadata, placeholder: placeholder})
 		}
 	}
 	return routes, nil
@@ -98,7 +102,7 @@ func buildCompositeLinks(groups []compositehost.Group, sources map[int64]*hostLi
 				return nil, fmt.Errorf("%w: group %q host %d: %w", compositehost.ErrInvalid, g.Name, member.HostID, err)
 			}
 			for _, route := range routes {
-				if connectableConfigLink(route.link) {
+				if !route.placeholder && connectableConfigLink(route.link) {
 					profile.routes = append(profile.routes, route)
 				}
 			}

@@ -78,8 +78,9 @@ type ConfigLinkMetadata struct {
 // Keep explicit member links private until the subscription format is known.
 // Each route carries its own settings, including when a host has several ports.
 type configRoute struct {
-	link     string
-	metadata ConfigLinkMetadata
+	link        string
+	metadata    ConfigLinkMetadata
+	placeholder bool
 }
 
 type compositeConfigLinks struct {

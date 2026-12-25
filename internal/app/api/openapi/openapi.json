@@ -5736,7 +5736,7 @@
         "properties": {
           "host_id": {
             "type": "integer", "format": "int64", "minimum": 1,
-            "description": "Assigned host using VLESS, VMess, Trojan, Shadowsocks, Hysteria or MASQUE. A temporarily disabled host can remain a member."
+            "description": "Assigned host using VLESS, VMess, Trojan, Shadowsocks or Hysteria. The inbound tag `info` is reserved, ignoring case and surrounding whitespace. A temporarily disabled host can remain a member."
           },
           "mode": {
             "type": "string", "enum": ["inherit", "pairs", "product"],

@@ -149,7 +149,8 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 		}
 	}
 
-	hasProxyDefault, hasIPRule := false, false
+	var covered, bypassed compositeNetworks
+	hasIPRule := false
 	for i, rule := range rules {
 		out, bal := jsonvalue.String(rule["outboundTag"]), jsonvalue.String(rule["balancerTag"])
 		if out == "" && bal == "" {
@@ -161,22 +162,24 @@ func mergeCompositeRouting(template map[string]any, tag, prefix string) error {
 		if len(stringList(rule["ip"])) > 0 {
 			hasIPRule = true
 		}
-		catchAll, err := compositeCatchAll(rule)
+		networks, err := compositeDefaultNetworks(rule)
 		if err != nil {
 			return fmt.Errorf("template routing.rules[%d]: %w", i, err)
 		}
-		if catchAll {
-			if out != "proxy" {
-				return fmt.Errorf("template routing.rules[%d] is a catch-all that bypasses the balancer", i)
+		// Xray stops at the first match. A blanket rule for each network
+		// can bypass the balancer just as a single tcp,udp rule can.
+		if out != "proxy" {
+			bypassed |= networks &^ covered
+			if networks == compositeAllNetworks || bypassed == compositeAllNetworks {
+				return fmt.Errorf("template routing.rules[%d] completes a catch-all that bypasses the balancer", i)
 			}
-			hasProxyDefault = true
-		}
-		if out == "proxy" {
+		} else {
 			delete(rule, "outboundTag")
 			rule["balancerTag"] = tag
 		}
+		covered |= networks
 	}
-	if hasProxyDefault {
+	if covered == compositeAllNetworks {
 		return nil
 	}
 	// In IPIfNonMatch, DNS resolution and a second pass only happen if
@@ -210,44 +213,55 @@ func compositeObjects(raw any, field string) ([]map[string]any, error) {
 	return result, nil
 }
 
-// Xray ignores unrecognized fields and empty condition lists. Metadata such
-// as ruleTag and webhook therefore cannot narrow a broad network/port rule.
-func compositeCatchAll(rule map[string]any) (bool, error) {
-	unconditional := false
+type compositeNetworks uint8
+
+const (
+	compositeTCP compositeNetworks = 1 << iota
+	compositeUDP
+	compositeAllNetworks = compositeTCP | compositeUDP
+)
+
+// Return the networks matched without further restrictions. Xray ignores
+// unknown fields, metadata such as ruleTag, and empty condition lists.
+func compositeDefaultNetworks(rule map[string]any) (compositeNetworks, error) {
+	var networks compositeNetworks
+	fullPortRange := false
 	for key, value := range rule {
 		switch strings.ToLower(key) {
 		case "network":
-			var tcp, udp bool
 			for _, network := range stringList(value) {
-				tcp = tcp || strings.EqualFold(network, "tcp")
-				udp = udp || strings.EqualFold(network, "udp")
+				switch strings.ToLower(network) {
+				case "tcp":
+					networks |= compositeTCP
+				case "udp":
+					networks |= compositeUDP
+				}
 			}
-			if tcp != udp {
-				return false, nil
-			}
-			unconditional = unconditional || (tcp && udp)
 		case "port", "sourceport", "localport", "vlessroute":
 			switch jsonvalue.String(value) {
 			case "1-65535", "0-65535":
-				unconditional = true
+				fullPortRange = true
 			case "":
 				continue
 			default:
-				return false, nil
+				return 0, nil
 			}
 		case "attrs":
 			if len(mapValue(value)) > 0 {
-				return false, nil
+				return 0, nil
 			}
 		case "ip", "domain", "domains", "source", "sourceip", "user", "inboundtag",
 			"protocol", "localip", "process", "localos":
 			if len(stringList(value)) > 0 {
-				return false, nil
+				return 0, nil
 			}
 		}
 	}
-	if !unconditional {
-		return false, fmt.Errorf("rule has no effective conditions")
+	if networks != 0 {
+		return networks, nil
 	}
-	return true, nil
+	if fullPortRange {
+		return compositeAllNetworks, nil
+	}
+	return 0, fmt.Errorf("rule has no effective conditions")
 }

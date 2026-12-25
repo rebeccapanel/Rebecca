@@ -425,6 +425,11 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 		return nil, err
 	}
 	defer tx.Rollback()
+	if s.dialect == "mysql" || s.dialect == "mariadb" {
+		if err := lockEditedHostsTx(r.Context(), tx, inboundTags, allKeptIDs); err != nil {
+			return nil, err
+		}
+	}
 	var before xrayconfig.MutationSnapshot
 	if s.recentActionsEnabled {
 		before, err = s.configRepo.CaptureMutationSnapshotTx(r.Context(), tx, xrayconfig.SnapshotScope{HostTags: inboundTags})
@@ -472,6 +477,30 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 	}
 
 	return s.listHostsGrouped(r)
+}
+
+// Lock before capturing the snapshot or reading service assignments. Include
+// omitted hosts being deleted and hosts moving from another inbound.
+func lockEditedHostsTx(ctx context.Context, tx *sql.Tx, tags []string, kept map[int64]bool) error {
+	if len(tags) == 0 {
+		return nil
+	}
+	query := "SELECT id FROM hosts WHERE inbound_tag IN (?" + strings.Repeat(",?", len(tags)-1) + ")"
+	args := make([]any, len(tags))
+	for i, tag := range tags {
+		args[i] = tag
+	}
+	if len(kept) > 0 {
+		marks, ids := sqlInClauseInt64(slices.Sorted(maps.Keys(kept)))
+		query += " OR id IN (" + marks + ")"
+		args = append(args, ids...)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY id FOR UPDATE", args...)
+	if err != nil {
+		return err
+	}
+	_, err = scanInt64Rows(rows)
+	return err
 }
 
 func (s *Server) updateHostStatus(r *http.Request, hostID int64, disabled bool) (hostResponse, error) {

@@ -14,9 +14,13 @@ func TestXrayCompositeTemplateRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name, first, last string
 		wantRules         int
+		wantLastNetwork   string
 	}{
-		{"append default", `"port":53`, `"domain":["example.org"]`, 4},
-		{"reuse proxy default", `"ip":["127.0.0.1"]`, `"network":"tcp,udp"`, 3},
+		{"append default", `"port":53`, `"domain":["example.org"]`, 4, "tcp,udp"},
+		{"reuse proxy default", `"ip":["127.0.0.1"]`, `"network":"tcp,udp"`, 3, "tcp,udp"},
+		{"single network", `"network":"udp"`, `"network":"tcp","port":443`, 4, "tcp,udp"},
+		{"single proxy network", `"network":"udp","port":53`, `"network":"tcp"`, 4, "tcp,udp"},
+		{"split defaults", `"network":"udp"`, `"network":"tcp"`, 3, "tcp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			template := jsonMap(`{
@@ -46,10 +50,25 @@ func TestXrayCompositeTemplateRouting(t *testing.T) {
 			}
 			if len(rules) != tc.wantRules || rules[0]["balancerTag"] != "local" || rules[1]["outboundTag"] != "block" ||
 				rules[2]["ruleTag"] != "custom" || rules[2]["outboundTag"] != nil || rules[2]["balancerTag"] != "rb-7" ||
-				rules[tc.wantRules-1]["balancerTag"] != "rb-7" || rules[tc.wantRules-1]["network"] != "tcp,udp" {
+				rules[tc.wantRules-1]["balancerTag"] != "rb-7" || rules[tc.wantRules-1]["network"] != tc.wantLastNetwork {
 				t.Fatalf("unexpected routing rules: %v", rules)
 			}
 		})
+	}
+}
+
+func TestXrayCompositeTemplateFirstNetworkRuleWins(t *testing.T) {
+	template := jsonMap(`{"routing":{"rules":[
+		{"network":"tcp","outboundTag":"proxy"},
+		{"network":"tcp","outboundTag":"direct"},
+		{"network":"udp","outboundTag":"block"}
+	]}}`)
+	if err := mergeCompositeRouting(template, "rb-7", "rb-7-m-"); err != nil {
+		t.Fatal(err)
+	}
+	rules := listOfMaps(mapValue(template["routing"])["rules"])
+	if len(rules) != 3 || rules[0]["balancerTag"] != "rb-7" || rules[1]["outboundTag"] != "direct" || rules[2]["outboundTag"] != "block" {
+		t.Fatalf("unexpected routing rules: %v", rules)
 	}
 }
 
@@ -72,6 +91,20 @@ func TestXrayCompositeTemplateConflicts(t *testing.T) {
 		{"missing condition", `{"routing":{"rules":[{"outboundTag":"proxy"}]}}`, "no effective conditions"},
 		{"no effective conditions", `{"routing":{"rules":[{"type":"field","ip":[],"domain":[],"outboundTag":"proxy"}]}}`, "no effective conditions"},
 		{"default direct", `{"routing":{"rules":[{"network":"tcp,udp","outboundTag":"direct"}]}}`, "catch-all"},
+		{"split defaults to direct", `{"routing":{"rules":[
+			{"network":"tcp","outboundTag":"direct"},
+			{"network":"udp","outboundTag":"direct"}
+		]}}`, "catch-all"},
+		{"split default", `{"routing":{"rules":[
+			{"network":"tcp","outboundTag":"direct"},
+			{"network":"udp","outboundTag":"block"}
+		]}}`, "catch-all"},
+		{"shadowed proxy", `{"routing":{"rules":[
+			{"network":"UDP","port":"1-65535","outboundTag":"direct"},
+			{"network":"udp","outboundTag":"proxy"},
+			{"network":["TCP"],"domain":[],"balancerTag":"local"},
+			{"network":"tcp,udp","outboundTag":"proxy"}
+		]}}`, "catch-all"},
 		{"empty conditions", `{"routing":{"rules":[{"network":"UDP,TCP","ip":[],"domain":[],"attrs":{},"outboundTag":"block"}]}}`, "catch-all"},
 		{"full ports", `{"routing":{"rules":[{"port":"1-65535","outboundTag":"direct"}]}}`, "catch-all"},
 		{"second DNS pass", `{"routing":{"domainStrategy":"IPIfNonMatch","rules":[{"ip":["127.0.0.1"],"outboundTag":"direct"}]}}`, "IPIfNonMatch"},

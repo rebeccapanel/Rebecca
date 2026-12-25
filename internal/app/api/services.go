@@ -254,7 +254,7 @@ func (s *Server) handleServiceCreate(w http.ResponseWriter, r *http.Request) {
 
 	var serviceID int64
 	err = s.withTx(r.Context(), func(tx *sql.Tx) error {
-		if err := validateServiceWriteTx(r.Context(), tx, payload, true); err != nil {
+		if err := s.validateServiceWriteTx(r.Context(), tx, payload, true); err != nil {
 			return err
 		}
 		now := dbTimestamp(time.Now().UTC())
@@ -340,10 +340,10 @@ func (s *Server) handleServiceUpdate(w http.ResponseWriter, r *http.Request, ser
 	}
 
 	err = s.withTx(r.Context(), func(tx *sql.Tx) error {
-		if err := ensureServiceExistsTx(r.Context(), tx, serviceID); err != nil {
+		if err := s.lockServiceTx(r.Context(), tx, serviceID); err != nil {
 			return err
 		}
-		if err := validateServiceWriteTx(r.Context(), tx, payload, false); err != nil {
+		if err := s.validateServiceWriteTx(r.Context(), tx, payload, false); err != nil {
 			return err
 		}
 		assignments := []string{}
@@ -432,7 +432,7 @@ func (s *Server) handleServiceDelete(w http.ResponseWriter, r *http.Request, ser
 	}
 
 	err := s.withTx(r.Context(), func(tx *sql.Tx) error {
-		if err := ensureServiceExistsTx(r.Context(), tx, serviceID); err != nil {
+		if err := s.lockServiceTx(r.Context(), tx, serviceID); err != nil {
 			return err
 		}
 		var adminLinks int64
@@ -1017,7 +1017,7 @@ func roundServiceUsageCoefficient(value float64) float64 {
 	return math.Round(value*100) / 100
 }
 
-func validateServiceWriteTx(ctx context.Context, tx *sql.Tx, payload serviceWritePayload, create bool) error {
+func (s *Server) validateServiceWriteTx(ctx context.Context, tx *sql.Tx, payload serviceWritePayload, create bool) error {
 	if payload.UsageCoefficient != nil {
 		if err := validateServiceUsageCoefficient(*payload.UsageCoefficient); err != nil {
 			return err
@@ -1025,6 +1025,9 @@ func validateServiceWriteTx(ctx context.Context, tx *sql.Tx, payload serviceWrit
 	}
 	if create && strings.TrimSpace(payload.Name) == "" {
 		return statusError{status: http.StatusBadRequest, detail: "Service name is required"}
+	}
+	if err := s.lockCompositeMembersTx(ctx, tx, payload.CompositeHosts); err != nil {
+		return err
 	}
 	if create || payload.Hosts != nil {
 		if len(payload.Hosts) == 0 {
@@ -1338,6 +1341,43 @@ func ensureServiceExistsDB(ctx context.Context, db *sql.DB, serviceID int64) err
 	if err == sql.ErrNoRows {
 		return statusError{status: http.StatusNotFound, detail: "Service not found"}
 	}
+	return err
+}
+
+// Lock before the first consistent read. InnoDB's default repeatable read
+// would otherwise keep the old host and group IDs even after a concurrent
+// replacement commits. This also covers updates that only change hosts.
+func (s *Server) lockServiceTx(ctx context.Context, tx *sql.Tx, serviceID int64) error {
+	if s.dialect != "mysql" && s.dialect != "mariadb" {
+		return ensureServiceExistsTx(ctx, tx, serviceID)
+	}
+	var id int64
+	return tx.QueryRowContext(ctx, `SELECT id FROM services WHERE id = ? FOR UPDATE`, serviceID).Scan(&id)
+}
+
+// Take shared locks before the first snapshot read, including assignment
+// checks. A host edit must see the new dependencies or finish before we
+// validate the selected addresses and SNIs.
+func (s *Server) lockCompositeMembersTx(ctx context.Context, tx *sql.Tx, groups []compositehost.Group) error {
+	if len(groups) == 0 || (s.dialect != "mysql" && s.dialect != "mariadb") {
+		return nil
+	}
+	var ids []int64
+	for _, group := range groups {
+		for _, member := range group.Members {
+			ids = append(ids, member.HostID)
+		}
+	}
+	ids = uniqueInt64(ids)
+	if len(ids) == 0 {
+		return nil
+	}
+	marks, args := sqlInClauseInt64(ids)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM hosts WHERE id IN (`+marks+`) ORDER BY id LOCK IN SHARE MODE`, args...)
+	if err != nil {
+		return err
+	}
+	_, err = scanInt64Rows(rows)
 	return err
 }
 
