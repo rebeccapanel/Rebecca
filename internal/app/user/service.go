@@ -70,60 +70,11 @@ func (s Service) ConfigLinks(ctx context.Context, req ConfigLinksRequest) (Confi
 		}
 		item = loaded
 	}
-	if item.ServiceID != nil {
-		if serviceFlows, err := s.repo.serviceFlows(ctx); err != nil {
-			return ConfigLinksResponse{}, err
-		} else if serviceFlows != nil {
-			if flow, ok := serviceFlows[*item.ServiceID]; ok {
-				item.Flow = flow
-			}
-		}
-	}
-	if item.Username == "" {
-		return ConfigLinksResponse{}, fmt.Errorf("username is required")
-	}
-
-	inboundOrder := item.XrayInboundOrder
-	if len(item.XrayInboundsByTag) == 0 {
-		inbounds, order, err := s.repo.ResolvedInboundsByTag(ctx)
-		if err != nil {
-			return ConfigLinksResponse{}, err
-		}
-		item.XrayInboundsByTag = inbounds
-		inboundOrder = order
-	}
-	if len(item.Hosts) == 0 {
-		hosts, err := s.repo.hosts(ctx)
-		if err != nil {
-			return ConfigLinksResponse{}, err
-		}
-		item.Hosts = hosts
-	}
-	if item.ServiceID != nil && item.ServiceHostOrders == nil {
-		orders, err := s.repo.serviceHostOrders(ctx, []int64{*item.ServiceID})
-		if err != nil {
-			return ConfigLinksResponse{}, err
-		}
-		item.ServiceHostOrders = orders[*item.ServiceID]
-	}
-	if item.HostPreferences == nil && item.AdminID != nil {
-		prefs, err := s.repo.AdminHostPreferences(ctx, []int64{*item.AdminID})
-		if err != nil {
-			return ConfigLinksResponse{}, err
-		}
-		item.HostPreferences = prefs[*item.AdminID]
-	}
-	masks, err := s.repo.uuidMasks(ctx)
-	if err != nil {
+	item.target = req.target
+	if err := s.repo.loadConfigLinkInputs(ctx, &item, true); err != nil {
 		return ConfigLinksResponse{}, err
 	}
-	if strings.TrimSpace(item.ServerIP) == "" {
-		item.ServerIP = s.repo.configServerIP(ctx)
-	}
-	if err := s.repo.populateWGAddresses(ctx, &item, item.XrayInboundsByTag); err != nil {
-		return ConfigLinksResponse{}, err
-	}
-	return BuildConfigLinks(item, item.XrayInboundsByTag, inboundOrder, item.Hosts, masks, req.Reverse)
+	return s.repo.buildConfigLinks(ctx, item, req.Reverse)
 }
 
 func (s Service) ResolveLegacyUserIDs(ctx context.Context, usernames []string) ([]int64, error) {

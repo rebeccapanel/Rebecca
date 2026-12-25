@@ -12,17 +12,17 @@ func TestParseConfigPortListAcceptsCommaSeparatedPorts(t *testing.T) {
 		{"443,8443", []int{443, 8443}},
 		{" 443 , 8443 ", []int{443, 8443}},
 	} {
-		got, err := parseConfigPortList(tc.value)
+		got, err := ParseConfigPortList(tc.value)
 		if err != nil {
-			t.Fatalf("parseConfigPortList(%#v): %v", tc.value, err)
+			t.Fatalf("ParseConfigPortList(%#v): %v", tc.value, err)
 		}
 		if len(got) != len(tc.want) || got[0] != tc.want[0] || (len(got) > 1 && got[1] != tc.want[1]) {
-			t.Fatalf("parseConfigPortList(%#v)=%v, want %v", tc.value, got, tc.want)
+			t.Fatalf("ParseConfigPortList(%#v)=%v, want %v", tc.value, got, tc.want)
 		}
 	}
 	for _, value := range []any{"", "abc", "443,", "443,443", "443,0", "443,70000", 70000} {
-		if _, err := parseConfigPortList(value); err == nil {
-			t.Fatalf("parseConfigPortList(%#v) should fail", value)
+		if _, err := ParseConfigPortList(value); err == nil {
+			t.Fatalf("ParseConfigPortList(%#v) should fail", value)
 		}
 	}
 }

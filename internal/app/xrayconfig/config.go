@@ -122,6 +122,7 @@ type Options struct {
 	UseVerifyPeerCertByName *bool
 	MutationRecorder        MutationRecorder
 	RollbackMarker          RollbackMarker
+	ValidateCompositeHosts  CompositeHostValidator
 }
 
 type Config struct {
@@ -1668,7 +1669,7 @@ func validateExecutableInbound(inbound map[string]any) error {
 	if _, ok := inbound["port"]; !ok {
 		return fmt.Errorf("invalid inbound %q: port is required", tag)
 	}
-	if _, err := parseConfigPortList(inbound["port"]); err != nil {
+	if _, err := ParseConfigPortList(inbound["port"]); err != nil {
 		return fmt.Errorf("invalid inbound %q: %w", tag, err)
 	}
 	if protocol == "vless" {
@@ -2209,7 +2210,9 @@ func parseConfigPort(value any) (int, error) {
 	}
 }
 
-func parseConfigPortList(value any) ([]int, error) {
+// ParseConfigPortList validates a single port or a comma-separated list and
+// preserves the configured order.
+func ParseConfigPortList(value any) ([]int, error) {
 	text, isText := value.(string)
 	if !isText {
 		port, err := parseConfigPort(value)

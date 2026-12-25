@@ -14,12 +14,16 @@ type AdminHostPreference struct {
 }
 
 func (r Repository) AdminHostPreferences(ctx context.Context, adminIDs []int64) (map[int64]map[int64]AdminHostPreference, error) {
+	return adminHostPreferences(ctx, r.db, adminIDs)
+}
+
+func adminHostPreferences(ctx context.Context, db inboundQuerier, adminIDs []int64) (map[int64]map[int64]AdminHostPreference, error) {
 	result := map[int64]map[int64]AdminHostPreference{}
 	adminIDs = uniqueInt64(adminIDs)
 	if len(adminIDs) == 0 {
 		return result, nil
 	}
-	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(`SELECT p.admin_id, COALESCE(a.role, 'standard'), a.permissions,
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT p.admin_id, COALESCE(a.role, 'standard'), a.permissions,
 		p.host_id, COALESCE(p.remark, ''), p.sort, p.enabled
 		FROM admin_host_preferences p JOIN admins a ON a.id = p.admin_id
 		WHERE p.admin_id IN (%s)`, placeholders(len(adminIDs))), int64Args(adminIDs)...)

@@ -236,6 +236,12 @@ func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderReq
 	}
 	if remark := subscriptionPlaceholderRemark(user, settings); remark != "" {
 		user = redactPlaceholderUser(user, remark)
+	} else {
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, target: targetOrdinary})
+		if err != nil {
+			return nil, err
+		}
+		user.Links = links.Links
 	}
 	announce, announceURL := subscriptionAnnounce(user, settings, req.URL)
 	vpnInfo, err := s.subscriptionVPNInfo(ctx, user, req.URL, settings)
@@ -516,15 +522,19 @@ func (s Service) effectiveSettings(ctx context.Context, adminID, serviceID *int6
 }
 
 func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail, config SubscriptionClientConfig, placeholderRemark string) (string, error) {
+	target := targetOrdinary
+	if config.Format == "v2ray-json" || config.Format == "xray-json" {
+		target = targetXray
+	}
 	connectable := ConfigLinksResponse{}
 	if placeholderRemark != "" {
 		connectable = ConfigLinksResponse{Links: []string{subscriptionPlaceholderLink(placeholderRemark, config.Format)}, Metadata: []ConfigLinkMetadata{{}}}
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, Reverse: config.Reverse})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, Reverse: config.Reverse, target: target})
 		if err != nil {
 			return "", err
 		}
-		connectable = connectableConfigLinks(links)
+		connectable = links.forClient(target == targetXray)
 	}
 	raw := connectable.Links
 	switch config.Format {
@@ -559,16 +569,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		}
 		return marshalPretty(map[string]any{"servers": servers})
 	case "v2ray-json", "xray-json":
-		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "v2ray_subscription_template")
-		current := config.Format == "xray-json" || (config.AutoCurrent && configLinksRequireCurrentFinalMask(connectable))
-		body, err := renderXrayJSONSubscriptionWithMetadata(
-			raw,
-			connectable.Metadata,
-			false,
-			s.subscriptionTemplateContent(ctx, templateKey, user.AdminID),
-			s.subscriptionTemplateContent(ctx, "mux_template", user.AdminID),
-			current,
-		)
+		body, err := s.xraySubscription(ctx, user.AdminID, config, connectable)
 		if err != nil || !config.FlatJSON {
 			return body, err
 		}
@@ -578,16 +579,17 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 			return "", fmt.Errorf("sing-box cannot safely represent Xray FinalMask; use xray-json output")
 		}
 		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "singbox_subscription_template")
-		return renderSingBoxJSONWithTemplate(
+		return renderSingBoxSubscription(
 			raw,
 			s.subscriptionTemplateContent(ctx, templateKey, user.AdminID),
 			s.subscriptionTemplateContent(ctx, "singbox_settings_template", user.AdminID),
+			connectable.hasGroups,
 		)
 	case "clash", "clash-meta":
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("Mihomo cannot safely represent Xray FinalMask; use xray-json output")
 		}
-		return renderClashLikeYAML(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta")
+		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", connectable.hasGroups)
 	default:
 		return "", clientError(404, "Unsupported client type")
 	}
@@ -666,14 +668,20 @@ func connectableSubscriptionLinks(links []string) []string {
 	return connectableConfigLinks(ConfigLinksResponse{Links: links}).Links
 }
 
+func connectableConfigLink(link string) bool {
+	parsed, err := parseSubscriptionShareURL(link)
+	return err != nil || !strings.EqualFold(parsed.Hostname(), "x")
+}
+
 func connectableConfigLinks(response ConfigLinksResponse) ConfigLinksResponse {
 	filtered := ConfigLinksResponse{
-		Links:    make([]string, 0, len(response.Links)),
-		Metadata: make([]ConfigLinkMetadata, 0, len(response.Links)),
+		Links:      make([]string, 0, len(response.Links)),
+		Metadata:   make([]ConfigLinkMetadata, 0, len(response.Links)),
+		hasGroups:  response.hasGroups,
+		composites: response.composites,
 	}
 	for i, link := range response.Links {
-		parsed, err := parseSubscriptionShareURL(link)
-		if err == nil && strings.EqualFold(parsed.Hostname(), "x") {
+		if !connectableConfigLink(link) {
 			continue
 		}
 		filtered.Links = append(filtered.Links, link)
@@ -687,9 +695,19 @@ func connectableConfigLinks(response ConfigLinksResponse) ConfigLinksResponse {
 }
 
 func configLinksRequireCurrentFinalMask(response ConfigLinksResponse) bool {
+	requiresCurrent := func(metadata ConfigLinkMetadata) bool {
+		return len(metadata.FinalMask) > 0 && xrayJSONStableFinalMaskValueCompatibilityError(metadata.FinalMask) != nil
+	}
 	for _, metadata := range response.Metadata {
-		if len(metadata.FinalMask) > 0 && xrayJSONStableFinalMaskValueCompatibilityError(metadata.FinalMask) != nil {
+		if requiresCurrent(metadata) {
 			return true
+		}
+	}
+	for _, profile := range response.composites {
+		for _, route := range profile.routes {
+			if requiresCurrent(route.metadata) {
+				return true
+			}
 		}
 	}
 	return false
@@ -797,10 +815,10 @@ func (s Service) subscriptionTemplateContent(ctx context.Context, templateKey st
 }
 
 func (r Repository) subscriptionUserByID(ctx context.Context, id int64) (UserDetail, error) {
-	return r.UserGet(ctx, UserGetRequest{
+	return r.userGet(ctx, UserGetRequest{
 		UserID: id,
 		Admin:  AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
-	})
+	}, false)
 }
 
 func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
@@ -1223,7 +1241,7 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 	if placeholderRemark != "" {
 		rawLinks = append(rawLinks, subscriptionPlaceholderLink(placeholderRemark, "v2ray"))
 	} else {
-		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID})
+		links, err := s.ConfigLinks(ctx, ConfigLinksRequest{UserID: user.ID, User: user.configUser, target: targetOrdinary})
 		if err != nil {
 			return "", err
 		}
@@ -1281,6 +1299,10 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 }
 
 func renderClashLikeYAML(username string, links []string, meta bool) (string, error) {
+	return renderClashSubscription(username, links, meta, false)
+}
+
+func renderClashSubscription(username string, links []string, meta, grouped bool) (string, error) {
 	var b strings.Builder
 	proxyNames := make([]string, 0, len(links))
 	b.WriteString("proxies:\n")
@@ -1325,6 +1347,10 @@ func renderClashLikeYAML(username string, links []string, meta bool) (string, er
 		proxyNames = append(proxyNames, name)
 		writeClashProxy(&b, proxy)
 	}
+	if grouped && len(proxyNames) == 0 {
+		// Avoid an empty url-test group or an implicit direct route.
+		return "proxies: []\nproxy-groups: []\nrules:\n  - MATCH,REJECT\n", nil
+	}
 	b.WriteString("proxy-groups:\n  - name: ")
 	b.WriteString(yamlQuote("♻️ Automatic"))
 	b.WriteString("\n    type: url-test\n    url: http://www.gstatic.com/generate_204\n    interval: 300\n")
@@ -1360,6 +1386,10 @@ func renderSingBoxJSON(links []string) (string, error) {
 }
 
 func renderSingBoxJSONWithTemplate(links []string, templateContent string, settingsContent string) (string, error) {
+	return renderSingBoxSubscription(links, templateContent, settingsContent, false)
+}
+
+func renderSingBoxSubscription(links []string, templateContent string, settingsContent string, grouped bool) (string, error) {
 	config, err := singBoxSubscriptionTemplate(templateContent)
 	if err != nil {
 		return "", err
@@ -1429,6 +1459,16 @@ func renderSingBoxJSONWithTemplate(links []string, templateContent string, setti
 		applySingBoxTransportSettings(outbound, settings)
 		proxies = append(proxies, outbound)
 		tags = append(tags, tag)
+	}
+	if grouped && len(tags) == 0 {
+		// The normal template references a proxy selector from DNS and routing.
+		// No eligible proxies remain to populate it.
+		return marshalPretty(map[string]any{
+			"outbounds": []any{},
+			"route": map[string]any{"rules": []any{
+				map[string]any{"network": []string{"tcp", "udp"}, "action": "reject"},
+			}},
+		})
 	}
 	templateOutbounds = configureSingBoxGroups(templateOutbounds, tags)
 	for _, proxy := range proxies {
@@ -2306,65 +2346,8 @@ func renderXrayJSONSubscription(links []string, reverse bool) (string, error) {
 }
 
 func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent, muxTemplateContent string, current bool) (string, error) {
-	configs := make([]map[string]any, 0, len(links))
-	templateConfig := defaultV2RayClientConfig()
-	if strings.TrimSpace(templateContent) != "" {
-		if err := json.Unmarshal([]byte(templateContent), &templateConfig); err != nil {
-			return "", fmt.Errorf("invalid v2ray subscription template: %w", err)
-		}
-	}
-	for i, link := range links {
-		parsed, parseErr := parseSubscriptionShareURL(link)
-		scheme, knownScheme := supportedSubscriptionScheme(link, parsed)
-		if parseErr != nil && knownScheme {
-			return "", subscriptionLinkConversionError("Xray JSON", i, scheme, parseErr)
-		}
-		if parseErr == nil && (parsed.Scheme == "hysteria2" || parsed.Scheme == "hy2") {
-			if obfs := parsed.Query().Get("obfs"); !current && strings.EqualFold(obfs, "gecko") {
-				return "", fmt.Errorf("generic Xray JSON targets stable v26.3.27 and cannot represent Hysteria 2 Gecko introduced in 26.6.1; use raw, Mihomo, sing-box, or xray-json output")
-			} else if obfs != "" && ((!current && obfs != "salamander") || (current && !strings.EqualFold(obfs, "salamander") && !strings.EqualFold(obfs, "gecko"))) {
-				return "", fmt.Errorf("Xray JSON cannot safely represent Hysteria 2 obfs %q from a standard URI", obfs)
-			}
-		}
-		if err := xrayJSONMKCPCompatibilityError(link, parsed, current); err != nil {
-			return "", err
-		}
-		if err := xrayJSONFinalMaskCompatibilityError(link, parsed, current); err != nil {
-			return "", err
-		}
-		if err := xrayJSONTLSCompatibilityError(link, parsed); err != nil {
-			return "", err
-		}
-		remark, outbound, ok := v2rayOutboundFromShareLinkForDialect(link, current)
-		if !ok {
-			if knownScheme {
-				return "", subscriptionLinkConversionError("Xray JSON", i, scheme, nil)
-			}
-			continue
-		}
-		if i < len(metadata) {
-			if err := applyV2RayConfigLinkMetadata(outbound, metadata[i], muxTemplateContent, parseErr == nil && shareLinkHasFinalMask(link, parsed), current); err != nil {
-				return "", err
-			}
-		}
-		if err := prepareV2RayOutboundFinalMask(outbound, current); err != nil {
-			return "", err
-		}
-		config := cloneJSONMap(templateConfig)
-		config["remarks"] = remark
-		existing := jsonvalue.ListAny(config["outbounds"])
-		config["outbounds"] = append([]any{outbound}, existing...)
-		if current {
-			config, _ = xrayconfig.NormalizePayloadForXrayVersion(config, "26.9.9")
-		}
-		configs = append(configs, config)
-	}
-	if reverse {
-		for i, j := 0, len(configs)-1; i < j; i, j = i+1, j-1 {
-			configs[i], configs[j] = configs[j], configs[i]
-		}
-	}
-	return marshalPretty(configs)
+	renderer := xraySubscriptionRenderer{current: current, muxTemplate: muxTemplateContent}
+	return renderer.render(ConfigLinksResponse{Links: links, Metadata: metadata}, templateContent, reverse)
 }
 
 func flattenXrayJSONSubscription(body string) (string, error) {
@@ -2383,6 +2366,10 @@ func flattenXrayJSONSubscription(body string) (string, error) {
 }
 
 func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMetadata, muxTemplateContent string, finalMaskInLink, current bool) error {
+	if metadata.hysteriaPort > 0 && outbound["protocol"] == "hysteria" {
+		// Keep the full udpHop port set while restoring this route's primary port.
+		mapValue(outbound["settings"])["port"] = metadata.hysteriaPort
+	}
 	if len(metadata.FinalMask) > 0 && !finalMaskInLink {
 		finalMask := cloneJSONMap(metadata.FinalMask)
 		if err := prepareV2RayFinalMask(finalMask, current); err != nil {
@@ -2420,7 +2407,7 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 		}
 		stream["finalmask"] = finalMask
 	}
-	if metadata.MuxEnabled && !v2rayOutboundUsesVision(outbound) {
+	if metadata.usesMuxTemplate(outbound) {
 		mux, err := v2rayMuxTemplate(muxTemplateContent)
 		if err != nil {
 			return err
@@ -2435,13 +2422,17 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 	return nil
 }
 
+func (m ConfigLinkMetadata) usesMuxTemplate(outbound map[string]any) bool {
+	return m.MuxEnabled && !v2rayOutboundUsesVision(outbound)
+}
+
 func v2rayOutboundUsesVision(outbound map[string]any) bool {
 	if !strings.EqualFold(jsonvalue.String(outbound["protocol"]), "vless") {
 		return false
 	}
 	for _, server := range listOfMaps(mapValue(outbound["settings"])["vnext"]) {
 		for _, user := range listOfMaps(server["users"]) {
-			if strings.EqualFold(jsonvalue.String(user["flow"]), "xtls-rprx-vision") {
+			if normalizeFlowForServer(jsonvalue.String(user["flow"])) == "xtls-rprx-vision" {
 				return true
 			}
 		}

@@ -32,7 +32,7 @@ type AutoInboundResult struct {
 func (r Repository) CreateServiceAutoInbound(ctx context.Context, serviceID int64) (AutoInboundResult, error) {
 	tag := serviceAutoInboundTag(serviceID)
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
 		return AutoInboundResult{}, err
 	}
@@ -69,6 +69,9 @@ func (r Repository) CreateServiceAutoInbound(ctx context.Context, serviceID int6
 	if err := r.ensureInboundRecordTx(ctx, tx, tag, "shadowsocks"); err != nil {
 		return AutoInboundResult{}, err
 	}
+	if err := r.validateCompositeHostsTx(ctx, tx); err != nil {
+		return AutoInboundResult{}, err
+	}
 	if err := r.enqueueSyncConfigTx(ctx, tx, nil, map[string]any{"service_id": serviceID, "auto_inbound": true, "tag": tag}); err != nil {
 		return AutoInboundResult{}, err
 	}
@@ -81,7 +84,7 @@ func (r Repository) CreateServiceAutoInbound(ctx context.Context, serviceID int6
 func (r Repository) DeleteServiceAutoInbound(ctx context.Context, serviceID int64) (AutoInboundResult, error) {
 	tag := serviceAutoInboundTag(serviceID)
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
 		return AutoInboundResult{}, err
 	}
@@ -108,6 +111,9 @@ func (r Repository) DeleteServiceAutoInbound(ctx context.Context, serviceID int6
 		return AutoInboundResult{}, err
 	}
 	if err := r.deleteInboundRecordTx(ctx, tx, tag); err != nil {
+		return AutoInboundResult{}, err
+	}
+	if err := r.validateCompositeHostsTx(ctx, tx); err != nil {
 		return AutoInboundResult{}, err
 	}
 	if err := r.enqueueSyncConfigTx(ctx, tx, nil, map[string]any{"service_id": serviceID, "auto_inbound": false, "tag": tag}); err != nil {

@@ -190,6 +190,14 @@ func testAdminServer(t *testing.T) (*Server, *sql.DB) {
 			random_user_agent INTEGER NOT NULL DEFAULT 0,
 			use_sni_as_host INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE service_composite_hosts (
+			id INTEGER PRIMARY KEY, service_id INTEGER, name TEXT, sort INTEGER, strategy TEXT,
+			fallback_host_id INTEGER, monitoring TEXT, show_members_in_xray INTEGER, other_clients TEXT
+		)`,
+		`CREATE TABLE service_composite_host_members (
+			composite_id INTEGER, host_id INTEGER, sort INTEGER, mode TEXT, options TEXT,
+			PRIMARY KEY (composite_id, host_id)
+		)`,
 		`CREATE TABLE service_hosts (
 			service_id INTEGER NOT NULL,
 			host_id INTEGER NOT NULL,

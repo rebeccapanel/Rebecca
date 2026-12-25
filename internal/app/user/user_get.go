@@ -10,6 +10,10 @@ import (
 )
 
 func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail, error) {
+	return r.userGet(ctx, req, true)
+}
+
+func (r Repository) userGet(ctx context.Context, req UserGetRequest, includeLinks bool) (UserDetail, error) {
 	if req.UserID == 0 && req.ResolveLegacyUsername {
 		id, err := legacyUserID(ctx, r.db, req.Username)
 		if err != nil {
@@ -36,14 +40,6 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 	row.Proxies = proxiesMap(proxies)
 	row.ExcludedInbounds = map[string][]string{}
 
-	inboundsByTag, inboundOrder, err := r.ResolvedInboundsByTag(ctx)
-	if err != nil {
-		return UserDetail{}, err
-	}
-	hosts, err := r.hosts(ctx)
-	if err != nil {
-		return UserDetail{}, err
-	}
 	row.Inbounds = map[string][]string{}
 
 	nextPlans, err := r.nextPlansByUser(ctx, []int64{row.ID})
@@ -53,16 +49,6 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 	row.NextPlans = []NextPlan{}
 	if plans, ok := nextPlans[row.ID]; ok {
 		row.NextPlans = plans
-	}
-
-	if row.ServiceID != nil {
-		orders, err := r.serviceHostOrders(ctx, []int64{*row.ServiceID})
-		if err != nil {
-			return UserDetail{}, err
-		}
-		row.ServiceHostOrders = intOrders(orders[*row.ServiceID])
-	} else {
-		row.ServiceHostOrders = map[int64]int{}
 	}
 
 	settings, err := r.subscriptionSettings(ctx)
@@ -106,10 +92,6 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 		}
 	}
 
-	masks, err := r.uuidMasks(ctx)
-	if err != nil {
-		return UserDetail{}, err
-	}
 	configUser := ConfigLinkUser{
 		RuntimeUsername:      row.RuntimeUsername,
 		ID:                   row.ID,
@@ -120,33 +102,33 @@ func (r Repository) UserGet(ctx context.Context, req UserGetRequest) (UserDetail
 		Expire:               row.Expire,
 		OnHoldExpireDuration: row.OnHoldExpireDuration,
 		ServiceID:            row.ServiceID,
+		AdminID:              row.AdminID,
 		CredentialKey:        row.CredentialKey,
 		Proxies:              proxies,
 		Inbounds:             row.Inbounds,
-		ServiceHostOrders:    int64Orders(row.ServiceHostOrders),
-		ServerIP:             r.configServerIP(ctx),
 	}
-	serviceFlowConfigured := false
-	if serviceFlows, err := r.serviceFlows(ctx); err != nil {
-		return UserDetail{}, err
-	} else if serviceFlows != nil && row.ServiceID != nil {
-		configUser.Flow, serviceFlowConfigured = serviceFlows[*row.ServiceID]
-	}
-	if row.Flow != nil && !serviceFlowConfigured {
+	if row.Flow != nil {
 		configUser.Flow = *row.Flow
 	}
-	configUser.Hosts = hosts
-	if row.AdminID != nil {
-		prefs, err := r.AdminHostPreferences(ctx, []int64{*row.AdminID})
-		if err != nil {
-			return UserDetail{}, err
+	// Build subscription links only after access and placeholder checks.
+	// Keep the authenticated credentials, service and original proxy order.
+	if !includeLinks {
+		if row.ServiceID != nil {
+			orders, err := r.serviceHostOrders(ctx, []int64{*row.ServiceID})
+			if err != nil {
+				return UserDetail{}, err
+			}
+			configUser.ServiceHostOrders = orders[*row.ServiceID]
 		}
-		configUser.HostPreferences = prefs[*row.AdminID]
+		row.ServiceHostOrders = intOrders(configUser.ServiceHostOrders)
+		row.configUser = &configUser
+		return row, nil
 	}
-	if err := r.populateWGAddresses(ctx, &configUser, inboundsByTag); err != nil {
+	if err := r.loadConfigLinkInputs(ctx, &configUser, false); err != nil {
 		return UserDetail{}, err
 	}
-	links, err := BuildConfigLinks(configUser, inboundsByTag, inboundOrder, hosts, masks, false)
+	row.ServiceHostOrders = intOrders(configUser.ServiceHostOrders)
+	links, err := r.buildConfigLinks(ctx, configUser, false)
 	if err != nil {
 		return UserDetail{}, err
 	}
@@ -296,14 +278,6 @@ func intOrders(values map[int64]int64) map[int64]int {
 	result := make(map[int64]int, len(values))
 	for key, value := range values {
 		result[key] = int(value)
-	}
-	return result
-}
-
-func int64Orders(values map[int64]int) map[int64]int64 {
-	result := make(map[int64]int64, len(values))
-	for key, value := range values {
-		result[key] = int64(value)
 	}
 	return result
 }
