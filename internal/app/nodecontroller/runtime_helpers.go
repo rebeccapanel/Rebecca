@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
 )
 
@@ -23,7 +24,7 @@ func (c Controller) PublicIPs(ctx context.Context, req Request) (PublicIPsResult
 }
 
 func (c Controller) TestOutbound(ctx context.Context, req Request) (OutboundTestResult, error) {
-	client, _, err := c.dial(ctx, req.NodeID)
+	client, node, err := c.dial(ctx, req.NodeID)
 	if err != nil {
 		_ = c.repo.SetError(ctx, req.NodeID, err.Error())
 		return OutboundTestResult{}, friendlyNodeError("test outbound", req.NodeID, err)
@@ -32,7 +33,7 @@ func (c Controller) TestOutbound(ctx context.Context, req Request) (OutboundTest
 		OperationId:      "test-outbound-" + strconv.FormatInt(req.NodeID, 10),
 		OutboundTag:      strings.TrimSpace(req.OutboundTag),
 		OutboundProtocol: strings.TrimSpace(req.OutboundProtocol),
-		AllOutboundsJson: req.AllOutboundsJSON,
+		AllOutboundsJson: xrayconfig.AdaptOutboundsJSON(req.AllOutboundsJSON, node.XrayVersion),
 		TestUrl:          strings.TrimSpace(req.OutboundTestURL),
 		TestType:         strings.TrimSpace(req.OutboundTestType),
 	})
@@ -53,7 +54,7 @@ func (c Controller) TestOutbound(ctx context.Context, req Request) (OutboundTest
 }
 
 func (c Controller) TestRoute(ctx context.Context, req Request) (RouteTestResult, error) {
-	client, _, err := c.dial(ctx, req.NodeID)
+	client, node, err := c.dial(ctx, req.NodeID)
 	if err != nil {
 		_ = c.repo.SetError(ctx, req.NodeID, err.Error())
 		return RouteTestResult{}, friendlyNodeError("test route", req.NodeID, err)
@@ -67,7 +68,7 @@ func (c Controller) TestRoute(ctx context.Context, req Request) (RouteTestResult
 		Network:     strings.TrimSpace(req.RouteNetwork),
 		Protocol:    strings.TrimSpace(req.RouteProtocol),
 		Email:       strings.TrimSpace(req.RouteEmail),
-		ConfigJson:  req.RouteConfigJSON,
+		ConfigJson:  xrayconfig.AdaptConfigOutboundsJSON(req.RouteConfigJSON, node.XrayVersion),
 		TestUrl:     strings.TrimSpace(req.RouteTestURL),
 	})
 	if err != nil {

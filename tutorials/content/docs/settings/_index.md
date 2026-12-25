@@ -187,7 +187,8 @@ Global subscription settings are defaults applied to every admin unless that adm
 | **Subscription web push alerts** | Lets users opt into browser push alerts on subscription pages | On/off; built-in default off | Covers usage thresholds (80% / 95%), expiry warnings (24h), depletion, and expiration. Zero background work runs when disabled |
 | **Subscription alias URLs** | Extra compatible route aliases for subscription links | One alias per line, e.g. `/mypath/`; empty by default | Old or alternative paths keep working alongside the standard path |
 | **Subscription ports** | Extra ports added to generated subscription URLs | Ports separated by comma or space, e.g. `443, 8443`; empty by default | The parsed **Active ports** are shown under the field; invalid or duplicate ports are dropped |
-| **Subscription Rules** | Client-detection rules in order of priority | 17 built-in rules; see below | Decides which output format a client receives |
+| **JSON subscription format** | Xray outbound layout used in `v2ray-json` subscriptions | **New format** (default): server settings sit directly under `settings`, as current Xray cores expect. **Legacy**: the older `vnext`/`servers` layout | A rule result of `v2ray-json-flat` or `v2ray-json-legacy` overrides this choice for the matching client |
+| **Subscription Rules** | Client-detection rules in order of priority | 18 built-in rules; see below | Decides which output format a client receives |
 
 ### Templates {#templates}
 
@@ -227,12 +228,12 @@ The text and link can use user variables such as `{USERNAME}`, `{DAYS_LEFT}`, `{
 
 ### Subscription Rules
 
-Rules are checked top to bottom; the first rule whose **Pattern** (a regex matched against the client) matches decides the **Result** (the output format). The built-in set has 17 rules covering Clash/Mihomo, Clash Mi, Clash/Stash, Karing, Hiddify, Sing-box (SFA/SFI/SFM/SFT), V2RayTun, Shadowrocket, NekoBox, PassWall, Throne, Outline/Shadowsocks, v2rayN, v2rayNG, Happ, Incy, and Streisand.
+Rules are checked top to bottom; the first rule whose **Pattern** (a regex matched against the client) matches decides the **Result** (the output format). The built-in set has 18 rules covering Clash/Mihomo, Clash Mi, Clash/Stash, Karing, Hiddify, Sing-box (SFA/SFI/SFM/SFT), V2RayTun, Shadowrocket, NekoBox, PassWall, Throne, Outline/Shadowsocks, v2rayN, v2rayNG (versions older than 2.3 get the legacy JSON layout), Happ, Incy, and Streisand.
 
 | Control | What it does |
 | --- | --- |
 | **Pattern** | Regex matched against the client's user agent |
-| **Result** | One of `clash-meta`, `clash-mi`, `clash`, `karing`, `hiddify`, `sing-box`, `v2raytun`, `shadowrocket`, `nekobox`, `passwall`, `throne`, `outline`, `v2ray-json`, `xray-json`, `happ`, `incy`, `v2ray`, `base64-links`, or `blocked` |
+| **Result** | One of `clash-meta`, `clash-mi`, `clash`, `karing`, `hiddify`, `sing-box`, `v2raytun`, `shadowrocket`, `nekobox`, `passwall`, `throne`, `outline`, `v2ray-json`, `v2ray-json-flat`, `v2ray-json-legacy`, `xray-json`, `happ`, `incy`, `v2ray`, `base64-links`, or `blocked` |
 | **Add Rule** | Appends a rule with an empty pattern and result `v2ray`; empty-pattern rules are dropped on save |
 | Arrow buttons | Move a rule up or down in priority |
 | Trash button | Deletes the rule |

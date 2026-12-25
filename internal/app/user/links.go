@@ -107,6 +107,7 @@ func effectiveSubscriptionSettings(base SubscriptionSettings, admin AdminLinkSet
 		SubscriptionPlaceholderRemark:  jsonvalue.FirstNonEmpty(base.SubscriptionPlaceholderRemark, "disabled"),
 		RawPanelSettings:               base.RawPanelSettings,
 		RawSubscriptionSettings:        base.RawSubscriptionSettings,
+		XrayJSONFormat:                 base.XrayJSONFormat,
 	}
 
 	var overrides map[string]any

@@ -90,6 +90,8 @@ const CLIENT_OPTIONS = [
 	"throne",
 	"outline",
 	"v2ray-json",
+	"v2ray-json-flat",
+	"v2ray-json-legacy",
 	"xray-json",
 	"happ",
 	"incy",
@@ -112,6 +114,7 @@ const DEFAULT_CLIENT_ROUTING_RULES = [
 	{ pattern: "(?i)^thron(e)?", result: "throne" },
 	{ pattern: "^(SS|SSR|SSD|SSS|Outline|Shadowsocks|SSconf)", result: "outline" },
 	{ pattern: "^v2rayN/(?:6\\.[4-9]\\d*|[7-9]\\.\\d+|[1-9]\\d{1,}\\.\\d+)", result: "v2ray-json" },
+	{ pattern: "(?i)^v2rayng/(1\\.|2\\.[0-2]\\.)", result: "v2ray-json-legacy" },
 	{ pattern: "(?i)^v2rayng/\\d+\\.\\d+", result: "v2ray-json" },
 	{ pattern: "^Happ/(?:1\\.63\\.[1-9]|1\\.6[4-9]\\d*|1\\.[7-9]\\d*|[2-9]\\.\\d+)", result: "happ" },
 	{ pattern: "(?i)^incy", result: "incy" },
@@ -637,6 +640,7 @@ const buildSubscriptionDefaults = (
 		settings?.subscription_ports ?? [],
 	),
 	client_routing_rules: settings?.client_routing_rules ?? [],
+	xray_json_format: settings?.xray_json_format ?? "flat",
 });
 
 const cleanOverridePayload = (
@@ -769,6 +773,7 @@ const buildSubscriptionPayload = (
 	subscription_placeholder_remark:
 		values.subscription_placeholder_remark?.trim() || "disabled",
 	subscription_web_push_enabled: values.subscription_web_push_enabled,
+	xray_json_format: values.xray_json_format || "flat",
 });
 
 const buildAdminSubscriptionPayload = (
@@ -2066,6 +2071,19 @@ export const IntegrationSettingsPage = () => {
 											{t("settings.subscriptions.resetToDefault")}
 										</Button>
 									</div>
+
+									<FormField className="max-w-full md:max-w-[320px]" label={t("settings.subscriptions.jsonFormat")} description={t("settings.subscriptions.jsonFormatDesc")}>
+										<Controller
+											control={subscriptionControl}
+											name="xray_json_format"
+											render={({ field: controllerField }) => (
+												<Select {...controllerField} showSearch={false} className="w-full">
+													<option value="flat">{t("settings.subscriptions.jsonFormatFlat")}</option>
+													<option value="legacy">{t("settings.subscriptions.jsonFormatLegacy")}</option>
+												</Select>
+											)}
+										/>
+									</FormField>
 
 									<div className="flex flex-col gap-2">
 										<div className="hidden px-3 text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-panel-text-muted md:grid md:grid-cols-[minmax(0,1fr)_220px_auto] md:gap-2">

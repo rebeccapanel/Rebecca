@@ -180,6 +180,7 @@ export interface SubscriptionTemplateSettings {
 	subscription_placeholder_enabled: boolean;
 	subscription_placeholder_remark: string;
 	subscription_web_push_enabled: boolean;
+	xray_json_format?: string;
 }
 
 export type SubscriptionTemplateSettingsUpdatePayload =

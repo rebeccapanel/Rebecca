@@ -36,7 +36,7 @@ const (
 	defaultSingBoxSettingsTemplate       = "singbox/settings.json"
 	defaultMuxTemplate                   = "mux/default.json"
 	defaultSubscriptionPath              = "sub"
-	defaultClientRoutingRules            = `[{"pattern":"^([Cc]lash-verge|[Cc]lash[-\\.]?[Mm]eta|[Ff][Ll][Cc]lash|[Mm]ihomo)","result":"clash-meta"},{"pattern":"(?i)^clash\\s*mi|(?i)^clashmi","result":"clash-mi"},{"pattern":"^([Cc]lash|[Ss]tash)","result":"clash"},{"pattern":"(?i)^karing","result":"karing"},{"pattern":"(?i)^hiddifynextx?","result":"hiddify"},{"pattern":"^(SFA|SFI|SFM|SFT)","result":"sing-box"},{"pattern":"(?i)^v2raytun","result":"v2raytun"},{"pattern":"(?i)^shadowrocket","result":"shadowrocket"},{"pattern":"(?i)^(nekobox|nekoboxforandroid)","result":"nekobox"},{"pattern":"(?i)^passwall","result":"passwall"},{"pattern":"(?i)^thron(e)?","result":"throne"},{"pattern":"^(SS|SSR|SSD|SSS|Outline|Shadowsocks|SSconf)","result":"outline"},{"pattern":"^v2rayN/(?:6\\.[4-9]\\d*|[7-9]\\.\\d+|[1-9]\\d{1,}\\.\\d+)","result":"v2ray-json"},{"pattern":"(?i)^v2rayng/\\d+\\.\\d+","result":"v2ray-json"},{"pattern":"^Happ/(?:1\\.63\\.[1-9]|1\\.6[4-9]\\d*|1\\.[7-9]\\d*|[2-9]\\.\\d+)","result":"happ"},{"pattern":"(?i)^incy","result":"incy"},{"pattern":"^Streisand","result":"v2ray-json"}]`
+	defaultClientRoutingRules            = `[{"pattern":"^([Cc]lash-verge|[Cc]lash[-\\.]?[Mm]eta|[Ff][Ll][Cc]lash|[Mm]ihomo)","result":"clash-meta"},{"pattern":"(?i)^clash\\s*mi|(?i)^clashmi","result":"clash-mi"},{"pattern":"^([Cc]lash|[Ss]tash)","result":"clash"},{"pattern":"(?i)^karing","result":"karing"},{"pattern":"(?i)^hiddifynextx?","result":"hiddify"},{"pattern":"^(SFA|SFI|SFM|SFT)","result":"sing-box"},{"pattern":"(?i)^v2raytun","result":"v2raytun"},{"pattern":"(?i)^shadowrocket","result":"shadowrocket"},{"pattern":"(?i)^(nekobox|nekoboxforandroid)","result":"nekobox"},{"pattern":"(?i)^passwall","result":"passwall"},{"pattern":"(?i)^thron(e)?","result":"throne"},{"pattern":"^(SS|SSR|SSD|SSS|Outline|Shadowsocks|SSconf)","result":"outline"},{"pattern":"^v2rayN/(?:6\\.[4-9]\\d*|[7-9]\\.\\d+|[1-9]\\d{1,}\\.\\d+)","result":"v2ray-json"},{"pattern":"(?i)^v2rayng/(1\\.|2\\.[0-2]\\.)","result":"v2ray-json-legacy"},{"pattern":"(?i)^v2rayng/\\d+\\.\\d+","result":"v2ray-json"},{"pattern":"^Happ/(?:1\\.63\\.[1-9]|1\\.6[4-9]\\d*|1\\.[7-9]\\d*|[2-9]\\.\\d+)","result":"happ"},{"pattern":"(?i)^incy","result":"incy"},{"pattern":"^Streisand","result":"v2ray-json"}]`
 )
 
 var allowedSubscriptionTypes = map[string]bool{
@@ -233,6 +233,12 @@ func (r Repository) UpdateSubscriptionSettings(ctx context.Context, raw map[stri
 			}
 			encoded, _ := json.Marshal(rules)
 			add(key, string(encoded))
+		case "xray_json_format":
+			format := strings.ToLower(strings.TrimSpace(rawStringDefault(value, "")))
+			if format != "flat" && format != "legacy" {
+				return SubscriptionSettings{}, fmt.Errorf("xray_json_format must be flat or legacy")
+			}
+			add(key, format)
 		case "subscription_announce":
 			announce := strings.TrimSpace(rawStringDefault(value, ""))
 			if utf8.RuneCountInString(announce) > maxSubscriptionAnnounceLength {
@@ -554,6 +560,10 @@ FROM subscription_settings ORDER BY id DESC LIMIT 1`)
 	if err := r.db.QueryRowContext(ctx, `SELECT subscription_announce, subscription_announce_url FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&announceRaw, &announceURLRaw); err == nil {
 		result.SubscriptionAnnounce = strings.TrimSpace(announceRaw.String)
 		result.SubscriptionAnnounceURL = strings.TrimSpace(announceURLRaw.String)
+	}
+	var jsonFormatRaw sql.NullString
+	if err := r.db.QueryRowContext(ctx, `SELECT xray_json_format FROM subscription_settings ORDER BY id DESC LIMIT 1`).Scan(&jsonFormatRaw); err == nil {
+		result.XrayJSONFormat = strings.TrimSpace(jsonFormatRaw.String)
 	}
 	applySubscriptionDefaults(&result)
 	return result, nil

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -461,7 +462,7 @@ func TestV2rayNGSubscriptionsKeepAddressAndPort(t *testing.T) {
 		}
 	}
 
-	rules := `[{"pattern": "(?i)^v2rayNG", "result": "v2ray-json"}]`
+	rules := `[{"pattern": "(?i)^v2rayNG", "result": "v2ray-json-legacy"}]`
 	if _, err := service.repo.db.Exec(`UPDATE subscription_settings SET client_routing_rules = ?`, rules); err != nil {
 		t.Fatal(err)
 	}
@@ -754,6 +755,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			subscription_path TEXT,
 			subscription_ports TEXT,
 			client_routing_rules TEXT,
+			xray_json_format TEXT NOT NULL DEFAULT 'flat',
 			subscription_placeholder_enabled INTEGER DEFAULT 0,
 			subscription_placeholder_remark TEXT DEFAULT 'disabled'
 		)`,
@@ -1081,7 +1083,7 @@ func TestStoredXrayJSONTemplatesOnlyReadSelectedHosts(t *testing.T) {
 	if _, err := db.Exec(`DROP VIEW hosts; ALTER TABLE stored_hosts RENAME TO hosts`); err != nil {
 		t.Fatal(err)
 	}
-	for _, format := range []string{"v2ray", "v2ray-json", "happ", "incy"} {
+	for _, format := range []string{"v2ray", "v2ray-json", "v2ray-json-flat", "v2ray-json-legacy", "happ", "incy"} {
 		if _, err := render(format); err != nil {
 			t.Errorf("%s unexpectedly required the template column: %v", format, err)
 		}
@@ -1119,7 +1121,7 @@ func TestStoredXrayJSONTemplatesByHostAndFormat(t *testing.T) {
 		INSERT INTO service_hosts (service_id,host_id,sort) VALUES (1,7,7),(1,8,8)`); err != nil {
 		t.Fatal(err)
 	}
-	for _, format := range []string{"xray-json", "v2ray-json", "happ", "incy"} {
+	for _, format := range []string{"xray-json", "v2ray-json", "v2ray-json-flat", "v2ray-json-legacy", "happ", "incy"} {
 		t.Run(format, func(t *testing.T) {
 			response, err := service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: format, ReadOnly: true})
 			if err != nil {
@@ -1155,5 +1157,80 @@ func TestStoredXrayJSONTemplatesByHostAndFormat(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStoredXrayJSONTemplatesFollowOutboundFormat(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	db := service.repo.db
+	const template = `{
+		"dns":{"servers":["9.9.9.9"]},
+		"outbounds":[{"protocol":"socks","tag":"secondary","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}]
+	}`
+	if _, err := db.Exec(`UPDATE hosts SET xray_json_template = ? WHERE id = 1`, template); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"flat", "legacy"} {
+		t.Run(format, func(t *testing.T) {
+			if _, err := db.Exec(`UPDATE subscription_settings SET xray_json_format = ?`, format); err != nil {
+				t.Fatal(err)
+			}
+			response, err := service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: "xray-json", ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if binary := os.Getenv("REBECCA_XRAY_CURRENT_TEST_BINARY"); binary != "" {
+				assertOfficialXraySubscription(t, binary, string(response.Body))
+			}
+			var configs []map[string]any
+			if err := json.Unmarshal(response.Body, &configs); err != nil {
+				t.Fatal(err)
+			}
+			for _, config := range configs {
+				if config["remarks"] != "xray-edge" {
+					continue
+				}
+				servers, _ := mapValue(config["dns"])["servers"].([]any)
+				out := listOfMaps(config["outbounds"])
+				if len(servers) != 1 || servers[0] != "9.9.9.9" || len(out) != 2 || out[0]["tag"] != "proxy" || out[1]["tag"] != "secondary" {
+					t.Fatalf("unexpected host template: %v", config)
+				}
+				for i, nested := range []string{"vnext", "servers"} {
+					settings := mapValue(out[i]["settings"])
+					if format == "legacy" {
+						if settings["address"] != nil || len(listOfMaps(settings[nested])) != 1 {
+							t.Fatalf("expected nested %s settings: %v", nested, settings)
+						}
+					} else if settings[nested] != nil || settings["address"] == nil {
+						t.Fatalf("expected flat settings: %v", settings)
+					}
+				}
+				return
+			}
+			t.Fatal("missing xray-edge config")
+		})
+	}
+}
+
+func TestV2rayJSONSubscriptionFormatFollowsSettingAndClientType(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	render := func(clientType string) string {
+		t.Helper()
+		response, err := service.RenderSubscription(context.Background(), SubscriptionRenderRequest{Identifier: key, ClientType: clientType, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(response.Body)
+	}
+	nested := func(body string) bool {
+		return strings.Contains(body, `"vnext"`) || strings.Contains(body, `"servers": [\n          {`)
+	}
+	for _, clientType := range []string{"v2ray-json", "v2ray-json-flat", "xray-json"} {
+		if body := render(clientType); strings.Contains(body, `"vnext"`) {
+			t.Fatalf("%s must use the flat format: %s", clientType, body)
+		}
+	}
+	if body := render("v2ray-json-legacy"); !nested(body) {
+		t.Fatalf("legacy client type must keep the nested format: %s", body)
 	}
 }

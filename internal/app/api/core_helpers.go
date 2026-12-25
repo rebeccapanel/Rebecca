@@ -508,8 +508,14 @@ func outboundAddressCandidates(outbound map[string]any) []string {
 	settings := mapFromAny(outbound["settings"])
 	switch protocol {
 	case "vmess", "vless":
+		if _, nested := settings["vnext"]; !nested {
+			return []string{stringFromAny(settings["address"])}
+		}
 		return addressesFromServerList(settings["vnext"])
 	case "http", "socks", "shadowsocks", "trojan":
+		if _, nested := settings["servers"]; !nested {
+			return []string{stringFromAny(settings["address"])}
+		}
 		return addressesFromServerList(settings["servers"])
 	case "dns":
 		return []string{stringFromAny(settings["address"])}

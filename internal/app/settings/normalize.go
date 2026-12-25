@@ -311,6 +311,9 @@ func applySubscriptionDefaults(settings *SubscriptionSettings) {
 	if settings.SubscriptionPorts == nil {
 		settings.SubscriptionPorts = []int{}
 	}
+	if settings.XrayJSONFormat != "legacy" {
+		settings.XrayJSONFormat = "flat"
+	}
 	if settings.ClientRoutingRules == nil {
 		settings.ClientRoutingRules = []ClientRoutingRule{}
 	}

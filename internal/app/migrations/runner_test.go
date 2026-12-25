@@ -571,6 +571,69 @@ func TestRunMigrationsToSQLite(t *testing.T) {
 	assertTableColumns(t, ctx, db, "sqlite", "services", []string{"id", "name", "used_traffic"})
 }
 
+func TestHostXrayJSONTemplateUpgradeFromVersion84(t *testing.T) {
+	const rules = `[{"pattern":"(?i)^v2rayng/\\d+\\.\\d+","result":"v2ray-json"}]`
+	const template = `{"dns":{"servers":["9.9.9.9"]}}`
+	for _, source := range []string{"xray-format", "host-template"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := t.Context()
+			db := openSQLiteTestDB(t)
+			if err := RunMigrationsTo(ctx, db, "sqlite", 83); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `INSERT INTO subscription_settings (id, client_routing_rules) VALUES (1, ?)`, rules); err != nil {
+				t.Fatal(err)
+			}
+			if source == "xray-format" {
+				if err := RunMigrationsTo(ctx, db, "sqlite", 84); err != nil {
+					t.Fatal(err)
+				}
+				assertNoColumn(t, ctx, db, "sqlite", "hosts", "xray_json_template")
+				// An admin may have removed the legacy rule after migrating.
+				if _, err := db.ExecContext(ctx, `UPDATE subscription_settings SET xray_json_format = 'legacy', client_routing_rules = ?`, rules); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				for _, statement := range []string{
+					`ALTER TABLE hosts ADD COLUMN xray_json_template TEXT NULL`,
+					`INSERT INTO goose_db_version (version_id, is_applied) VALUES (84, 1)`,
+				} {
+					if _, err := db.ExecContext(ctx, statement); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := db.ExecContext(ctx, `INSERT INTO hosts (id, remark, address, inbound_tag, xray_json_template) VALUES (5, 'h1', 'example.com', 'in', ?)`, template); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := RunMigrationsTo(ctx, db, "sqlite", 85); err != nil {
+				t.Fatal(err)
+			}
+			assertTableColumns(t, ctx, db, "sqlite", "hosts", []string{"xray_json_template"})
+			var format, routing string
+			if err := db.QueryRowContext(ctx, `SELECT xray_json_format, client_routing_rules FROM subscription_settings LIMIT 1`).Scan(&format, &routing); err != nil {
+				t.Fatal(err)
+			}
+			if source == "xray-format" {
+				if format != "legacy" || routing != rules {
+					t.Fatalf("changed admin settings: %q, %s", format, routing)
+				}
+				return
+			}
+			if format != "flat" || strings.Count(routing, "v2ray-json-legacy") != 1 {
+				t.Fatalf("missing Xray format migration: %q, %s", format, routing)
+			}
+			var stored string
+			if err := db.QueryRowContext(ctx, `SELECT xray_json_template FROM hosts WHERE id = 5`).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != template {
+				t.Fatalf("changed host template: %s", stored)
+			}
+		})
+	}
+}
+
 func TestRepairDuplicateUsernamesPreservesExistingUsernames(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLiteTestDB(t)
