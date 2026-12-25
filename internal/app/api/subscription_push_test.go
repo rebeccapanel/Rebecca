@@ -248,7 +248,9 @@ func TestSubscriptionHTMLIncludesWebPushPublicKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(subDir, "index.html"), []byte(`<div data-key="{{ web_push_public_key }}" data-base="{{ web_push_base_url }}" data-sw="{{ web_push_sw_url }}" data-manifest="{{ web_push_manifest_url }}"></div>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := server.db.Exec(`UPDATE subscription_settings SET custom_templates_directory = ?, subscription_page_template = 'subscription/index.html'`, tplDir); err != nil {
+	if _, err := server.db.Exec(`UPDATE subscription_settings
+		SET custom_templates_directory = ?, subscription_page_template = 'subscription/index.html',
+		    template_defaults = '{"subscription_page_template":false}'`, tplDir); err != nil {
 		t.Fatal(err)
 	}
 
