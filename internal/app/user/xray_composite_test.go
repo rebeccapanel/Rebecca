@@ -10,6 +10,10 @@ import (
 
 const compositeTestUUID = "11111111-1111-4111-8111-111111111111"
 
+func buildXrayCompositeProfile(template map[string]any, group compositehost.Group, routes []xrayCompositeRoute) (map[string]any, error) {
+	return buildXrayCompositeProfileForDialect(template, group, routes, false)
+}
+
 func compositeTestRoutes(t *testing.T, ports []int, current bool) []xrayCompositeRoute {
 	t.Helper()
 	routes := make([]xrayCompositeRoute, len(ports))

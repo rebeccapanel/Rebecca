@@ -19,6 +19,7 @@ import (
 
 	certificateapp "github.com/rebeccapanel/rebecca/internal/app/certificates"
 	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
 
 type HAProxyConfig struct {
@@ -256,7 +257,7 @@ func (r Repository) SaveHAProxyConfig(ctx context.Context, input HAProxyConfig) 
 		return HAProxyConfig{}, nil, err
 	}
 	now := time.Now().UTC()
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := xrayconfig.BeginConfigWrite(ctx, r.db, r.dialect)
 	if err != nil {
 		return HAProxyConfig{}, nil, err
 	}
@@ -327,7 +328,7 @@ func (r Repository) DeleteHAProxyConfig(ctx context.Context, configID int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := xrayconfig.BeginConfigWrite(ctx, r.db, r.dialect)
 	if err != nil {
 		return nil, err
 	}

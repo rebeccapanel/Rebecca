@@ -1026,8 +1026,10 @@ func (s *Server) validateServiceWriteTx(ctx context.Context, tx *sql.Tx, payload
 	if create && strings.TrimSpace(payload.Name) == "" {
 		return statusError{status: http.StatusBadRequest, detail: "Service name is required"}
 	}
-	if err := s.lockCompositeMembersTx(ctx, tx, payload.CompositeHosts); err != nil {
-		return err
+	if create {
+		if err := xrayconfig.LockConfigReadTx(ctx, tx, s.dialect); err != nil {
+			return err
+		}
 	}
 	if create || payload.Hosts != nil {
 		if len(payload.Hosts) == 0 {
@@ -1351,34 +1353,11 @@ func (s *Server) lockServiceTx(ctx context.Context, tx *sql.Tx, serviceID int64)
 	if s.dialect != "mysql" && s.dialect != "mariadb" {
 		return ensureServiceExistsTx(ctx, tx, serviceID)
 	}
-	var id int64
-	return tx.QueryRowContext(ctx, `SELECT id FROM services WHERE id = ? FOR UPDATE`, serviceID).Scan(&id)
-}
-
-// Take shared locks before the first snapshot read, including assignment
-// checks. A host edit must see the new dependencies or finish before we
-// validate the selected addresses and SNIs.
-func (s *Server) lockCompositeMembersTx(ctx context.Context, tx *sql.Tx, groups []compositehost.Group) error {
-	if len(groups) == 0 || (s.dialect != "mysql" && s.dialect != "mariadb") {
-		return nil
-	}
-	var ids []int64
-	for _, group := range groups {
-		for _, member := range group.Members {
-			ids = append(ids, member.HostID)
-		}
-	}
-	ids = uniqueInt64(ids)
-	if len(ids) == 0 {
-		return nil
-	}
-	marks, args := sqlInClauseInt64(ids)
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM hosts WHERE id IN (`+marks+`) ORDER BY id LOCK IN SHARE MODE`, args...)
-	if err != nil {
+	if err := xrayconfig.LockConfigReadTx(ctx, tx, s.dialect); err != nil {
 		return err
 	}
-	_, err = scanInt64Rows(rows)
-	return err
+	var id int64
+	return tx.QueryRowContext(ctx, `SELECT id FROM services WHERE id = ? FOR UPDATE`, serviceID).Scan(&id)
 }
 
 func ensureServiceExistsTx(ctx context.Context, tx *sql.Tx, serviceID int64) error {

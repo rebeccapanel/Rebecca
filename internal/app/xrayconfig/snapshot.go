@@ -209,7 +209,7 @@ func (r Repository) captureMutationForRecordTx(ctx context.Context, tx *sql.Tx, 
 }
 
 func (r Repository) RestoreMutationSnapshot(ctx context.Context, originalActionID int64, expectedAfterHash string, before MutationSnapshot, configPatches []ConfigPatch) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -246,10 +246,8 @@ func (r Repository) RestoreMutationSnapshot(ctx context.Context, originalActionI
 }
 
 func (r Repository) recordMutationTx(ctx context.Context, tx *sql.Tx, mutation Mutation) error {
-	if r.options.ValidateCompositeHosts != nil {
-		if err := r.options.ValidateCompositeHosts(ctx, tx); err != nil {
-			return err
-		}
+	if err := r.validateCompositeHostsTx(ctx, tx); err != nil {
+		return err
 	}
 	if r.options.MutationRecorder == nil {
 		return nil
@@ -400,10 +398,8 @@ func (r Repository) restoreMutationSnapshotTx(ctx context.Context, tx *sql.Tx, s
 	if err := restoreInboundHostsTx(ctx, tx, snapshot, current); err != nil {
 		return err
 	}
-	if r.options.ValidateCompositeHosts != nil {
-		if err := r.options.ValidateCompositeHosts(ctx, tx); err != nil {
-			return err
-		}
+	if err := r.validateCompositeHostsTx(ctx, tx); err != nil {
+		return err
 	}
 	if len(targetIDs) > 0 {
 		if err := r.enqueueSyncForTargetsTx(ctx, tx, targetIDs); err != nil {

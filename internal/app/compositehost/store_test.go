@@ -22,7 +22,7 @@ func TestStoreExternalDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.DB.Close()
+	// platformdb.Open caches this pool for the lifetime of the test process.
 	ctx := t.Context()
 	if err := migrations.RunMigrations(ctx, pool.DB, pool.Dialect); err != nil {
 		t.Fatal(err)

@@ -138,7 +138,17 @@ func testCompositeRouting(t *testing.T, binary string, current bool, strategy, m
 			probeTimeout = time.Duration(20*samples+5) * time.Second
 		}
 	}
-	config, err := buildXrayCompositeProfile(defaultV2RayClientConfig(), profile, compositeTestRoutes(t, ports[1:], current))
+	template := defaultV2RayClientConfig()
+	if strategy == compositehost.StrategyRoundRobin && mode == "unmonitored" {
+		// The first rule covers every TCP port. The later default must not
+		// intercept the requests that should cycle through A, B and C.
+		template["outbounds"] = []any{map[string]any{"tag": "block", "protocol": "blackhole"}}
+		template["routing"] = jsonMap(`{"rules":[
+			{"network":"tcp","port":"1-1023,1024-65535","outboundTag":"proxy"},
+			{"network":"tcp,udp","outboundTag":"block"}
+		]}`)
+	}
+	config, err := buildXrayCompositeProfileForDialect(template, profile, compositeTestRoutes(t, ports[1:], current), current)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2368,7 +2368,7 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 		}
 		stream["finalmask"] = finalMask
 	}
-	if metadata.MuxEnabled && !v2rayOutboundUsesVision(outbound) {
+	if metadata.usesMuxTemplate(outbound) {
 		mux, err := v2rayMuxTemplate(muxTemplateContent)
 		if err != nil {
 			return err
@@ -2381,6 +2381,10 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 	}
 	applyHostClientSettings(outbound, metadata.ClientSettings)
 	return nil
+}
+
+func (m ConfigLinkMetadata) usesMuxTemplate(outbound map[string]any) bool {
+	return m.MuxEnabled && !v2rayOutboundUsesVision(outbound)
 }
 
 func v2rayOutboundUsesVision(outbound map[string]any) bool {

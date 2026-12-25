@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
 
 const DefaultPendingCertificateTTL = 30 * time.Minute
@@ -92,6 +94,13 @@ func (r Repository) CreatePendingCertificate(ctx context.Context, ttl time.Durat
 	return pending, nil
 }
 
+func (r Repository) beginNodeWrite(ctx context.Context, changesConfig bool) (*sql.Tx, error) {
+	if changesConfig {
+		return xrayconfig.BeginConfigWrite(ctx, r.db, r.dialect)
+	}
+	return r.db.BeginTx(ctx, nil)
+}
+
 func (r Repository) CreateNode(ctx context.Context, payload NodeCreate) (NodeResponse, error) {
 	if payload.ControlPort > 0 {
 		payload.Port = payload.ControlPort
@@ -102,7 +111,7 @@ func (r Repository) CreateNode(ctx context.Context, payload NodeCreate) (NodeRes
 	if err := r.DeleteExpiredPendingCertificates(ctx); err != nil {
 		return NodeResponse{}, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginNodeWrite(ctx, len(payload.XrayConfig) > 0)
 	if err != nil {
 		return NodeResponse{}, err
 	}
@@ -207,7 +216,7 @@ func (r Repository) GetNode(ctx context.Context, nodeID int64) (NodeResponse, er
 }
 
 func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeModify) (NodeResponse, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginNodeWrite(ctx, len(payload.XrayConfig) > 0 || payload.XrayConfigMode != nil)
 	if err != nil {
 		return NodeResponse{}, err
 	}
@@ -426,7 +435,7 @@ func (r Repository) UpdateNode(ctx context.Context, nodeID int64, payload NodeMo
 }
 
 func (r Repository) DeleteNode(ctx context.Context, nodeID int64) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := xrayconfig.BeginConfigWrite(ctx, r.db, r.dialect)
 	if err != nil {
 		return err
 	}

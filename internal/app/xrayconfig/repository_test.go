@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -407,5 +408,72 @@ func TestXrayServiceInboundsRoundTripWithoutHosts(t *testing.T) {
 	assertRepoCount(t, db, `SELECT COUNT(*) FROM admin_host_preferences WHERE admin_id=1 AND host_id=10 AND enabled=0`, 1)
 	if _, err := repo.GetInbound(ctx, "svc-wg"); err == nil {
 		t.Fatal("deleted inbound is still readable")
+	}
+}
+
+func TestManageableInboundProtocolsUseHostTransaction(t *testing.T) {
+	repo, db := testRepository(t)
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	// The master wins over a node with the same tag. Deleted nodes and
+	// protocols outside the manageable inbound list must not be included.
+	if _, err := tx.Exec(`INSERT INTO xray_config (id, data) VALUES (1, '{"inbounds":[
+		{"tag":"custom-ss","protocol":"vless","port":443},
+		{"tag":"ignored","protocol":"unknown","port":80}
+	]}')`); err != nil {
+		t.Fatal(err)
+	}
+	protocols, err := repo.ManageableInboundProtocolsTx(t.Context(), tx)
+	if err != nil || len(protocols) != 1 || protocols["custom-ss"] != "vless" {
+		t.Fatalf("master definition: %v, %v", protocols, err)
+	}
+	if _, err := tx.Exec("DELETE FROM xray_config WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
+	protocols, err = repo.ManageableInboundProtocolsTx(t.Context(), tx)
+	if err != nil || len(protocols) != 1 || protocols["custom-ss"] != "shadowsocks" {
+		t.Fatalf("node definition: %v, %v", protocols, err)
+	}
+}
+
+func TestAutoInboundRollsBackOnCompositeConflict(t *testing.T) {
+	for _, deleting := range []bool{false, true} {
+		repo, db := testRepository(t)
+		ctx := t.Context()
+		if deleting {
+			if _, err := repo.CreateServiceAutoInbound(ctx, 7); err != nil {
+				t.Fatal(err)
+			}
+		}
+		conflict := errors.New("composite conflict")
+		repo.options.ValidateCompositeHosts = func(ctx context.Context, tx *sql.Tx) error {
+			config, err := repo.masterRawConfigTx(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if configHasInbound(config, "setservice-7") == deleting {
+				t.Fatal("validator saw the old config")
+			}
+			return conflict
+		}
+		write := repo.CreateServiceAutoInbound
+		if deleting {
+			write = repo.DeleteServiceAutoInbound
+		}
+		if _, err := write(ctx, 7); !errors.Is(err, conflict) {
+			t.Fatalf("deleting=%t: expected conflict, got %v", deleting, err)
+		}
+		config, err := repo.MasterRawConfig(ctx)
+		if err != nil || configHasInbound(config, "setservice-7") != deleting {
+			t.Fatalf("deleting=%t: config changed after rollback: %v, %v", deleting, config, err)
+		}
+		var registered bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM inbounds WHERE tag='setservice-7')").Scan(&registered); err != nil || registered != deleting {
+			t.Fatalf("deleting=%t: inbound record after rollback: %t, %v", deleting, registered, err)
+		}
 	}
 }

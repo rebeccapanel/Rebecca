@@ -346,15 +346,19 @@ func requireHostsPermission(r *http.Request) error {
 }
 
 func (s *Server) listHostsGrouped(r *http.Request) (map[string][]hostResponse, error) {
-	tags, err := s.manageableInboundTags(r)
-	if err != nil {
-		return nil, err
-	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := xrayconfig.LockConfigReadTx(r.Context(), tx, s.dialect); err != nil {
+		return nil, err
+	}
+	protocols, err := s.hostInboundProtocolsTx(r.Context(), tx)
+	if err != nil {
+		return nil, err
+	}
+	tags := sortedMapKeys(protocols)
 	for _, tag := range tags {
 		if err := ensureHostInboundRecordTx(r.Context(), tx, tag); err != nil {
 			return nil, err
@@ -392,24 +396,6 @@ func (s *Server) attachHostTags(ctx context.Context, grouped map[string][]hostRe
 }
 
 func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) (map[string][]hostResponse, error) {
-	tags, err := s.manageableInboundTags(r)
-	if err != nil {
-		return nil, err
-	}
-	tagSet := make(map[string]bool, len(tags))
-	for _, tag := range tags {
-		tagSet[tag] = true
-	}
-	for inboundTag := range payload {
-		if !tagSet[inboundTag] {
-			return nil, statusError{status: http.StatusBadRequest, detail: fmt.Sprintf("Inbound %s doesn't exist", inboundTag)}
-		}
-	}
-	inboundProtocols := make(map[string]string, len(payload))
-	for inboundTag := range payload {
-		inboundProtocols[inboundTag] = s.hostInboundProtocol(r.Context(), inboundTag)
-	}
-
 	allKeptIDs := make(map[int64]bool)
 	for _, hosts := range payload {
 		for _, host := range hosts {
@@ -420,14 +406,19 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 	}
 
 	inboundTags := sortedMapKeys(payload)
-	tx, err := s.db.BeginTx(r.Context(), nil)
+	tx, err := xrayconfig.BeginConfigWrite(r.Context(), s.db, s.dialect)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if s.dialect == "mysql" || s.dialect == "mariadb" {
-		if err := lockEditedHostsTx(r.Context(), tx, inboundTags, allKeptIDs); err != nil {
-			return nil, err
+	// A pending inbound edit may have removed the tag or changed its protocol.
+	inboundProtocols, err := s.hostInboundProtocolsTx(r.Context(), tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, tag := range inboundTags {
+		if _, ok := inboundProtocols[tag]; !ok {
+			return nil, statusError{status: http.StatusBadRequest, detail: fmt.Sprintf("Inbound %s doesn't exist", tag)}
 		}
 	}
 	var before xrayconfig.MutationSnapshot
@@ -479,32 +470,8 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 	return s.listHostsGrouped(r)
 }
 
-// Lock before capturing the snapshot or reading service assignments. Include
-// omitted hosts being deleted and hosts moving from another inbound.
-func lockEditedHostsTx(ctx context.Context, tx *sql.Tx, tags []string, kept map[int64]bool) error {
-	if len(tags) == 0 {
-		return nil
-	}
-	query := "SELECT id FROM hosts WHERE inbound_tag IN (?" + strings.Repeat(",?", len(tags)-1) + ")"
-	args := make([]any, len(tags))
-	for i, tag := range tags {
-		args[i] = tag
-	}
-	if len(kept) > 0 {
-		marks, ids := sqlInClauseInt64(slices.Sorted(maps.Keys(kept)))
-		query += " OR id IN (" + marks + ")"
-		args = append(args, ids...)
-	}
-	rows, err := tx.QueryContext(ctx, query+" ORDER BY id FOR UPDATE", args...)
-	if err != nil {
-		return err
-	}
-	_, err = scanInt64Rows(rows)
-	return err
-}
-
 func (s *Server) updateHostStatus(r *http.Request, hostID int64, disabled bool) (hostResponse, error) {
-	tx, err := s.db.BeginTx(r.Context(), nil)
+	tx, err := xrayconfig.BeginConfigWrite(r.Context(), s.db, s.dialect)
 	if err != nil {
 		return hostResponse{}, err
 	}
@@ -642,14 +609,6 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 	return nil
 }
 
-func (s *Server) hostInboundProtocol(ctx context.Context, tag string) string {
-	inbound, err := s.configRepo.GetInbound(ctx, tag)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(strings.TrimSpace(fmt.Sprint(inbound["protocol"])))
-}
-
 func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string) hostPayload {
 	if protocol == "wireguard" {
 		if payload.DNSPrimary = strings.TrimSpace(payload.DNSPrimary); payload.DNSPrimary == "" {
@@ -692,36 +651,28 @@ func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string)
 	return payload
 }
 
-func (s *Server) manageableInboundTags(r *http.Request) ([]string, error) {
-	tags, err := queryRegisteredInboundTags(r.Context(), s.db)
+func (s *Server) hostInboundProtocolsTx(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
+	tags, err := queryRegisteredInboundTags(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	inbounds, err := s.configRepo.FullInbounds(r.Context())
+	protocols, err := s.configRepo.ManageableInboundProtocolsTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	tagSet := make(map[string]bool)
+	// Keep registered tags without a stored config, as before. A configured
+	// protocol that does not support hosts always takes precedence.
 	for _, tag := range tags {
-		tagSet[tag] = true
-	}
-	blocked := make(map[string]bool)
-	for _, inbound := range inbounds {
-		if tag, ok := inbound["tag"].(string); ok {
-			if tag = strings.TrimSpace(tag); tag != "" {
-				if !xrayconfig.InboundSupportsHosts(fmt.Sprint(inbound["protocol"])) {
-					blocked[tag] = true
-					delete(tagSet, tag)
-					continue
-				}
-				if blocked[tag] {
-					continue
-				}
-				tagSet[tag] = true
-			}
+		if _, ok := protocols[tag]; !ok {
+			protocols[tag] = ""
 		}
 	}
-	return sortedMapKeys(tagSet), nil
+	for tag, protocol := range protocols {
+		if protocol != "" && !xrayconfig.InboundSupportsHosts(protocol) {
+			delete(protocols, tag)
+		}
+	}
+	return protocols, nil
 }
 
 func queryRegisteredInboundTags(ctx context.Context, db queryer) ([]string, error) {

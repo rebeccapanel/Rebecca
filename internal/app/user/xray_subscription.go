@@ -12,10 +12,11 @@ import (
 )
 
 type xraySubscriptionRenderer struct {
-	templateName string
-	template     map[string]any
-	muxTemplate  string
-	current      bool
+	templateName  string
+	template      map[string]any
+	muxTemplate   string
+	muxReadFailed bool
+	current       bool
 }
 
 func (s Service) xraySubscription(ctx context.Context, adminID *int64, client SubscriptionClientConfig, links ConfigLinksResponse) (string, error) {
@@ -36,16 +37,9 @@ func (s Service) xraySubscription(ctx context.Context, adminID *int64, client Su
 			renderer.templateName = jsonvalue.FirstNonEmpty(template.TemplateName, key)
 		}
 		mux, err := s.templates.ReadTemplateContent(ctx, "mux_template", adminID)
+		renderer.muxReadFailed = err != nil
 		if err == nil {
 			renderer.muxTemplate = mux.Content
-		} else {
-			for _, profile := range links.composites {
-				for _, route := range profile.routes {
-					if route.metadata.MuxEnabled {
-						return "", fmt.Errorf("cannot read mux_template for composite host %q", profile.group.Name)
-					}
-				}
-			}
 		}
 	}
 	// The service has already applied the display order, including reverse.
@@ -123,12 +117,20 @@ func (r xraySubscriptionRenderer) composite(profile compositeConfigLinks) (map[s
 		if outbound == nil {
 			return nil, fmt.Errorf("member %d has no Xray outbound", route.metadata.hostID)
 		}
+		// Vision ignores the host's mux flag. Only fail if this member
+		// actually needs the template, leaving standalone defaults intact.
+		if r.muxReadFailed && route.metadata.usesMuxTemplate(outbound) {
+			return nil, fmt.Errorf("member %d: cannot read mux_template", route.metadata.hostID)
+		}
 		routes = append(routes, xrayCompositeRoute{hostID: route.metadata.hostID, outbound: outbound})
 	}
 	if len(routes) == 1 {
+		if err := validateCompositeRoutingDialect(r.template, r.current); err != nil {
+			return nil, err
+		}
 		return r.single(profile.group.Name, routes[0].outbound), nil
 	}
-	return buildXrayCompositeProfile(cloneJSONMap(r.template), profile.group, routes)
+	return buildXrayCompositeProfileForDialect(cloneJSONMap(r.template), profile.group, routes, r.current)
 }
 
 // Use identical protocol, dialect and metadata checks for group members and
