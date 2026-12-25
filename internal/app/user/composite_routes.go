@@ -68,7 +68,8 @@ func (s *hostLinkSource) memberRoutes(member compositehost.Member, remaining int
 	if err != nil {
 		return nil, err
 	}
-	if max(1, len(selections))*options.PortCount > remaining {
+	// Inherit uses one selection. Check the budget before expanding any ports.
+	if options.PortCount > remaining/max(1, len(selections)) {
 		return nil, fmt.Errorf("more than %d outbounds after expanding host options", compositehost.MaxOutbounds)
 	}
 	if member.Mode == compositehost.ModeInherit {
@@ -82,7 +83,7 @@ func (s *hostLinkSource) memberRoutes(member compositehost.Member, remaining int
 		}
 		return routes, nil
 	}
-	routes := make([]configRoute, 0, len(selections)*options.PortCount)
+	routes := make([]configRoute, 0, len(selections))
 	for i := range selections {
 		variants, err := s.build(&selections[i])
 		if err != nil {

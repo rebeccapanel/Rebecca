@@ -201,17 +201,66 @@ func TestXrayCompositeTemplateCombinedDomainRules(t *testing.T) {
 				{"domain":["domain:a.test","domain:b.test"],"port":"80,443","outboundTag":"proxy"},
 				{"network":"tcp,udp","outboundTag":"direct"}
 			]}}`)
-			for _, current := range []bool{false, true} {
-				for _, err := range []error{
-					validateSingleCompositeRouting(cloneJSONMap(template), current),
-					mergeCompositeRouting(cloneJSONMap(template), "rb-7", "rb-7-m-", current),
-				} {
-					if (err == nil) != tc.reachable || (err != nil && !strings.Contains(err.Error(), "catch-all")) {
-						t.Fatalf("current=%v: reachable=%v, got %v", current, tc.reachable, err)
-					}
-				}
-			}
+			assertCompositeProxyReachable(t, template, tc.reachable)
 		})
+	}
+}
+
+func TestXrayCompositeTemplateInboundTags(t *testing.T) {
+	for _, tc := range []struct {
+		name, earlier, proxy string
+		reachable            bool
+	}{
+		{"subset", `{"inboundTag":["socks","http"],"outboundTag":"direct"}`,
+			`"inboundTag":["socks"]`, false},
+		{"reordered", `{"inboundTag":["http","socks"],"outboundTag":"direct"}`,
+			`"inboundTag":["socks","http"]`, false},
+		{"split domains", `
+			{"inboundTag":"socks,http","domain":["a.test"],"outboundTag":"direct"},
+			{"domain":["b.test"],"outboundTag":"block"}`,
+			`"inboundTag":["socks"],"domain":["a.test","b.test"]`, false},
+		{"split rules", `
+			{"inboundTag":["http"],"outboundTag":"block"},
+			{"inboundTag":["socks"],"network":"tcp","outboundTag":"direct"},
+			{"inboundTag":["socks"],"network":"udp","port":443,"outboundTag":"block"}`,
+			`"inboundTag":["socks","http"],"port":443`, false},
+		{"partial overlap", `{"inboundTag":["socks","http"],"outboundTag":"direct"}`,
+			`"inboundTag":["socks","other"]`, true},
+		{"one UDP port left", `
+			{"inboundTag":["http"],"outboundTag":"direct"},
+			{"inboundTag":["socks"],"network":"tcp","outboundTag":"direct"},
+			{"inboundTag":["socks"],"network":"udp","port":443,"outboundTag":"block"}`,
+			`"inboundTag":["socks","http"],"port":"80,443"`, true},
+		{"different domain per tag", `
+			{"inboundTag":["http"],"domain":["a.test"],"outboundTag":"direct"},
+			{"inboundTag":["socks"],"domain":["b.test"],"outboundTag":"block"}`,
+			`"inboundTag":["socks","http"],"domain":["a.test","b.test"]`, true},
+		{"restricted protocol", `{"inboundTag":["socks","http"],"protocol":["tls"],"outboundTag":"direct"}`,
+			`"inboundTag":["socks"]`, true},
+		{"literal comma", `{"inboundTag":["socks,http"],"outboundTag":"direct"}`,
+			`"inboundTag":["socks"]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			template := jsonMap(`{"routing":{"rules":[` + tc.earlier + `,
+				{` + tc.proxy + `,"outboundTag":"proxy"},
+				{"network":"tcp,udp","outboundTag":"direct"}
+			]}}`)
+			assertCompositeProxyReachable(t, template, tc.reachable)
+		})
+	}
+}
+
+func assertCompositeProxyReachable(t *testing.T, template map[string]any, reachable bool) {
+	t.Helper()
+	for _, current := range []bool{false, true} {
+		for _, err := range []error{
+			validateSingleCompositeRouting(cloneJSONMap(template), current),
+			mergeCompositeRouting(cloneJSONMap(template), "rb-7", "rb-7-m-", current),
+		} {
+			if (err == nil) != reachable || (err != nil && !strings.Contains(err.Error(), "catch-all")) {
+				t.Fatalf("current=%v: reachable=%v, got %v", current, reachable, err)
+			}
+		}
 	}
 }
 

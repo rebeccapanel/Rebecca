@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 )
 
 func TestXrayCompositeWithOfficialXray(t *testing.T) {
+	var startup sync.Mutex
 	for _, tc := range []struct {
 		env     string
 		current bool
@@ -75,7 +77,7 @@ func TestXrayCompositeWithOfficialXray(t *testing.T) {
 			} {
 				t.Run("live/"+test.strategy+"/"+test.mode, func(t *testing.T) {
 					t.Parallel()
-					testCompositeRouting(t, binary, tc.current, test.strategy, test.mode)
+					testCompositeRouting(t, binary, tc.current, test.strategy, test.mode, &startup)
 				})
 			}
 		})
@@ -104,9 +106,14 @@ func (p *compositeProbePhase) probe(i int) {
 	time.Sleep(d)
 }
 
-func testCompositeRouting(t *testing.T, binary string, current bool, strategy, mode string) {
-	// Reserve distinct loopback ports for the HTTP client proxy and three
-	// VLESS receivers. Release them just before starting the local core.
+func testCompositeRouting(t *testing.T, binary string, current bool, strategy, mode string, startup *sync.Mutex) {
+	// Another case could reserve a port between closing our listeners and
+	// Xray binding them. Serialize startup across both binaries until traffic
+	// succeeds, then let the longer probe and recovery phases run in parallel.
+	startup.Lock()
+	ready := sync.OnceFunc(startup.Unlock)
+	defer ready()
+
 	var listeners []net.Listener
 	var ports []int
 	for range 4 {
@@ -226,7 +233,7 @@ func testCompositeRouting(t *testing.T, binary string, current bool, strategy, m
 	for _, l := range listeners {
 		_ = l.Close()
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*probeTimeout+15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*probeTimeout+15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "run", "-config", path)
 	var log bytes.Buffer
@@ -260,11 +267,12 @@ func testCompositeRouting(t *testing.T, binary string, current bool, strategy, m
 	}
 	// Count only consecutive successful requests with a valid member marker.
 	// An empty sequence asks for membership only, never a random distribution.
+	routeTimeout := 4 * time.Second
 	expectRoutes := func(want string) {
 		t.Helper()
 		var got string
 		var lastErr error
-		for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+		for deadline := time.Now().Add(routeTimeout); time.Now().Before(deadline); {
 			response, err := client.Get(destination + "/test")
 			lastErr = err
 			if err != nil {
@@ -294,8 +302,14 @@ func testCompositeRouting(t *testing.T, binary string, current bool, strategy, m
 		expectRoutes("BBB") // No observation yet, even for the first route.
 	}
 	release()
+	ready()
 	if mode == "unmonitored" {
 		return
+	}
+	if strategy == compositehost.StrategyLeastLoad {
+		// Finishing an HTTP probe does not mean Xray recorded its result.
+		// A burst near the window boundary can be canceled by the next round.
+		routeTimeout = probeTimeout
 	}
 	if mode == "jitter" {
 		// One immediate plus two scheduled measurements per member fill

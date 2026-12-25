@@ -123,6 +123,34 @@ func TestCompositeRoutesEmptyProfileStillHidesMembers(t *testing.T) {
 		if len(got.Links) != 0 || len(got.composites) != 0 {
 			t.Fatalf("xray=%v: empty group exposed a profile or hidden member", xray)
 		}
+		if xray {
+			body, err := (xraySubscriptionRenderer{}).render(got, "", false)
+			if err != nil || body != "[]" {
+				t.Fatalf("expected an empty Xray array, got %q, err=%v", body, err)
+			}
+		}
+	}
+}
+
+func TestCompositeRoutesSelectionPortBudget(t *testing.T) {
+	source := hostLinkSource{
+		host:     Host{ID: 1, Address: "a.example", AddressOptions: []string{"b.example"}},
+		inbound:  ResolvedInbound{"protocol": "vless", "port": "443,8443"},
+		settings: map[string]any{"id": compositeTestUUID},
+	}
+	member := compositehost.Member{HostID: 1, Mode: "product", Addresses: []string{"a.example", "b.example"}}
+	if routes, err := source.memberRoutes(member, 3); err == nil || len(routes) != 0 {
+		t.Fatalf("expected the four routes to exceed the remaining budget, got %d routes, err=%v", len(routes), err)
+	}
+	routes, err := source.memberRoutes(member, 4)
+	if err != nil || len(routes) != 4 {
+		t.Fatalf("expected an exact fit, got %d routes, err=%v", len(routes), err)
+	}
+	for i, want := range []string{"a.example:443", "a.example:8443", "b.example:443", "b.example:8443"} {
+		u, err := url.Parse(routes[i].link)
+		if err != nil || u.Host != want {
+			t.Fatalf("route %d: expected %s, err=%v", i, want, err)
+		}
 	}
 }
 

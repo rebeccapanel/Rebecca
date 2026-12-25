@@ -324,7 +324,7 @@ func (c *compositeRouting) checkRules(current bool, targetsProxy func(out, bal s
 		// Only unconditional rules consume whole destination ports. A
 		// conditional proxy may still be reachable before a direct default.
 		switch {
-		case len(match.conditions) == 0 && len(match.domains) == 0:
+		case len(match.conditions) == 0 && len(match.domains) == 0 && len(match.inboundTags) == 0:
 			if match.take(&tcp, &udp) && targetsProxy(out, bal) {
 				usesProxy = true
 			}
@@ -369,10 +369,11 @@ const (
 )
 
 type compositeRule struct {
-	networks   compositeNetworks
-	ports      compositePorts
-	domains    map[string]struct{}
-	conditions map[string]any
+	networks    compositeNetworks
+	ports       compositePorts
+	domains     map[string]struct{}
+	inboundTags map[string]struct{}
+	conditions  map[string]any
 }
 
 func (r compositeRule) take(tcp, udp *compositePorts) bool {
@@ -403,9 +404,14 @@ func (e *compositeExceptions) add(rule *compositeRule) {
 
 // An earlier rule wins for the ports where all its conditions also apply
 // to this rule. take replaces the slices, leaving the caller's gaps intact.
-func (r compositeRule) remaining(tcp, udp compositePorts, earlier []*compositeRule) (compositePorts, compositePorts) {
+func (r compositeRule) remaining(tcp, udp compositePorts, earlier []*compositeRule, inbound string) (compositePorts, compositePorts) {
 prior:
 	for _, rule := range earlier {
+		if len(rule.inboundTags) > 0 {
+			if _, ok := rule.inboundTags[inbound]; !ok || len(r.inboundTags) == 0 {
+				continue
+			}
+		}
 		for key, value := range rule.conditions {
 			if !reflect.DeepEqual(r.conditions[key], value) {
 				continue prior
@@ -420,14 +426,31 @@ prior:
 }
 
 func (e *compositeExceptions) reachable(r compositeRule, tcp, udp compositePorts) bool {
-	tcp, udp = r.remaining(tcp, udp, e.general)
+	if len(r.inboundTags) == 0 {
+		return e.reachableInbound(r, tcp, udp, "")
+	}
+	// Each tag is an alternative. Earlier rules can cover different tags,
+	// but their domain and port restrictions only apply to matching tags.
+	for inbound := range r.inboundTags {
+		if e.reachableInbound(r, tcp, udp, inbound) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *compositeExceptions) reachableInbound(r compositeRule, tcp, udp compositePorts, inbound string) bool {
+	tcp, udp = r.remaining(tcp, udp, e.general, inbound)
+	if len(tcp)+len(udp) == 0 {
+		return false
+	}
 	if len(r.domains) == 0 {
 		return r.take(&tcp, &udp)
 	}
 	// A domain list is an OR. Each alternative must be shadowed independently
 	// before we can conclude that none of the proxy's traffic can reach it.
 	for domain := range r.domains {
-		t, u := r.remaining(tcp, udp, e.byDomain[domain])
+		t, u := r.remaining(tcp, udp, e.byDomain[domain], inbound)
 		if r.take(&t, &u) {
 			return true
 		}
@@ -459,6 +482,7 @@ func parseCompositeRule(rule map[string]any, current bool) (compositeRule, error
 	ports := compositePorts{{1, 65535}}
 	hasCondition := false
 	conditions := make(map[string]any)
+	var inboundTags map[string]struct{}
 	// Stable Xray combines domain and domains. Current Xray uses domains
 	// instead of domain whenever the former is present.
 	domains := make(map[string]struct{})
@@ -512,22 +536,28 @@ func parseCompositeRule(rule map[string]any, current bool) (compositeRule, error
 			if len(mapValue(value)) > 0 {
 				conditions[field] = value
 			}
+		case "inboundTag":
+			tags := compositeStringList(value)
+			inboundTags = make(map[string]struct{}, len(tags))
+			for _, tag := range tags {
+				inboundTags[tag] = struct{}{}
+			}
 		case "source":
 			if rule["sourceIP"] != nil {
 				continue
 			}
 			field = "sourceIP"
 			fallthrough
-		case "ip", "sourceIP", "user", "inboundTag", "protocol", "localIP", "process", "localOS":
+		case "ip", "sourceIP", "user", "protocol", "localIP", "process", "localOS":
 			if len(stringList(value)) > 0 {
 				conditions[field] = value
 			}
 		}
 	}
-	if !hasCondition && len(conditions) == 0 && len(domains) == 0 {
+	if !hasCondition && len(conditions) == 0 && len(domains) == 0 && len(inboundTags) == 0 {
 		return compositeRule{}, fmt.Errorf("rule has no effective conditions")
 	}
-	return compositeRule{networks: networks, ports: ports, domains: domains, conditions: conditions}, nil
+	return compositeRule{networks: networks, ports: ports, domains: domains, inboundTags: inboundTags, conditions: conditions}, nil
 }
 
 type compositePortRange struct{ first, last int }

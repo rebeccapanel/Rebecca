@@ -72,7 +72,7 @@ func (r xraySubscriptionRenderer) render(links ConfigLinksResponse, content stri
 	// Positions count visible links, including links not convertible to Xray.
 	// The final position also serves groups with no standalone links.
 	groups := links.composites
-	configs := make([]map[string]any, 0, len(links.Links)+len(groups))
+	configs := make([]map[string]any, 0, max(len(links.Links), len(groups)))
 	for i := 0; i <= len(links.Links); i++ {
 		for len(groups) > 0 && groups[0].before == i {
 			profile, err := r.composite(groups[0])
