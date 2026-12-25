@@ -27,7 +27,6 @@ func TestHostXrayJSONTemplate(t *testing.T) {
 func TestHostXrayJSONTemplateErrors(t *testing.T) {
 	for _, test := range []struct{ raw, path string }{
 		{`{}`, ""}, {`[]`, ""}, {`null`, ""}, {`"template"`, ""}, {`{`, ""},
-		{strings.Repeat(" ", 256<<10) + `{"dns":{}}`, " exceeds"},
 		{`{"typo":1}`, ".typo"},
 		{`{"dns":null}`, ".dns"},
 		{`{"dns":{"queryStrategy":"bogus"}}`, ".dns.queryStrategy"},

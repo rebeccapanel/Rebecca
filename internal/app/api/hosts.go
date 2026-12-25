@@ -39,7 +39,10 @@ var (
 	}
 )
 
-const maxHostFinalMaskBytes = 64 << 10
+const (
+	maxHostFinalMaskBytes        = 64 << 10
+	maxHostXrayJSONTemplateBytes = 256 << 10
+)
 
 type hostPayload struct {
 	Tags                 *[]string       `json:"tags"`
@@ -1002,6 +1005,11 @@ func normalizeScannedHostResponse(
 }
 
 func validateHostPayload(host hostPayload) error {
+	// MySQL can add whitespace when returning a JSON column. The byte limit
+	// applies to the submitted template, not the database's representation.
+	if len(host.XrayJSONTemplate) > maxHostXrayJSONTemplateBytes {
+		return statusError{status: http.StatusBadRequest, detail: "xray_json_template exceeds 256 KiB"}
+	}
 	if host.XrayJSONTemplate != nil && string(host.XrayJSONTemplate) != "null" {
 		if _, err := xrayconfig.ParseHostXrayJSONTemplate(host.XrayJSONTemplate); err != nil {
 			return statusError{status: http.StatusBadRequest, detail: err.Error()}

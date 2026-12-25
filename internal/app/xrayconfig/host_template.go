@@ -17,9 +17,6 @@ import (
 // proxy exists. Server config parsing would normalize or inject panel settings.
 func ParseHostXrayJSONTemplate(raw []byte) (map[string]any, error) {
 	const root = "xray_json_template"
-	if len(raw) > 256<<10 {
-		return nil, fmt.Errorf("%s exceeds 256 KiB", root)
-	}
 	var config map[string]any
 	if err := json.Unmarshal(raw, &config); err != nil || len(config) == 0 {
 		return nil, fmt.Errorf("%s must be a non-empty JSON object", root)

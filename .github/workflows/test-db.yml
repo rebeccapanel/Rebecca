@@ -101,3 +101,4 @@ jobs:
         if: matrix.db != 'sqlite'
         run: |
           go test ./internal/app/nodecontroller -run TestRepositoryTouchesOnlineUsersExternalMySQL
+          go test ./internal/app/api -run '^TestHostXrayJSONTemplateExternalMySQL$' -count=1

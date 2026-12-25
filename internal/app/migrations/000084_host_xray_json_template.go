@@ -12,5 +12,5 @@ func init() {
 }
 
 func up000084HostXrayJSONTemplate(ctx context.Context, tx *sql.Tx) error {
-	return addColumn(ctx, tx, activeDialect(), "hosts", "xray_json_template", "JSON NULL", "TEXT NULL")
+	return addColumn(ctx, tx, activeDialect(), "hosts", "xray_json_template", "TEXT NULL", "JSON NULL")
 }
