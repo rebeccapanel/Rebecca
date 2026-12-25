@@ -33,4 +33,5 @@ jobs:
           echo "REBECCA_XRAY_CURRENT_TEST_BINARY=$PWD/xray" >> "$GITHUB_ENV"
       - name: Check host templates and rendered subscriptions
         run: |
-          go test ./internal/app/api ./internal/app/xrayconfig ./internal/app/user -run 'Test(HostXrayJSONTemplate|StoredXrayJSONTemplates|XrayHostTemplate|RestoreMutationSnapshotPreservesHostFinalMask)'
+          go test ./internal/app/api ./internal/app/xrayconfig ./internal/app/user \
+            -run 'Test(HostXrayJSONTemplate|StoredXrayJSONTemplates|XrayHostTemplate|RestoreMutationSnapshotPreservesHostFinalMask|RecentActionSnapshotDecodedSizeLimit|BuildConfigLinksKeepsMetadataAlignedWhenReversed)' -count=1

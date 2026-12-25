@@ -3,11 +3,15 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -64,6 +68,85 @@ func TestRecordRecentActionStoresCompressedBeforeAndAfter(t *testing.T) {
 	}
 	if snapshot.Before.Version != 1 || snapshot.After.InboundTag != "cdn" {
 		t.Fatalf("unexpected snapshot: %#v", snapshot)
+	}
+}
+
+func TestHostXrayJSONTemplateRecentActionRedactionAndRollback(t *testing.T) {
+	server, db := testAdminServer(t)
+	ctx := context.WithValue(t.Context(), adminContextKey, adminPrincipal{ID: 9, Username: "operator"})
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	// Sixteen ~250 KiB templates exceed 8 MiB once both snapshots are JSON-escaped.
+	template := `{"outbounds":[{"protocol":"trojan","settings":{"servers":[{"address":"example.org","port":443,"password":"old-password"}]}}],` +
+		`"routing":{"rules":[{"outboundTag":"proxy","domain":[` + strings.Repeat(`"domain:example.org",`, 12000) + `"example.com"]}]}}`
+	if _, err := xrayconfig.ParseHostXrayJSONTemplate([]byte(template)); err != nil {
+		t.Fatal(err)
+	}
+	for id := 1; id <= 16; id++ {
+		if _, err := tx.Exec(`INSERT INTO hosts (id, inbound_tag, remark, address, xray_json_template) VALUES (?, 'cdn', 'edge', 'example.org', ?)`, id, template); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := xrayconfig.SnapshotScope{HostTags: []string{"cdn"}}
+	before, err := server.configRepo.CaptureMutationSnapshotTx(ctx, tx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE hosts SET xray_json_template = ? WHERE id = 1`, strings.Replace(template, "old-password", "new-password", 1)); err != nil {
+		t.Fatal(err)
+	}
+	after, err := server.configRepo.CaptureMutationSnapshotTx(ctx, tx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.recordRecentActionTx(ctx, tx, xrayconfig.Mutation{
+		ActionType: "host.bulk_update", ResourceType: "host", ResourceKey: "cdn", Before: before, After: after,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	detail := httptest.NewRecorder()
+	server.handleRecentActionDetail(detail, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil), 1)
+	if detail.Code != http.StatusOK || strings.Contains(detail.Body.String(), "-password") {
+		t.Fatalf("unexpected status or unmasked template in history (status %d)", detail.Code)
+	}
+	// Both snapshots plus before/after for the single changed host in config_previews.
+	if got := strings.Count(detail.Body.String(), `"xray_json_template":"[redacted]"`); got != 34 {
+		t.Fatalf("got %d masked templates, want 34", got)
+	}
+	rollback := httptest.NewRecorder()
+	server.handleRecentActionRollback(rollback, httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil), 1)
+	if rollback.Code != http.StatusOK {
+		t.Fatalf("rollback: %d %s", rollback.Code, rollback.Body)
+	}
+	var restored int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM hosts WHERE xray_json_template = ?`, template).Scan(&restored); err != nil || restored != 16 {
+		t.Fatalf("restored %d templates, want 16: %v", restored, err)
+	}
+}
+
+func TestRecentActionSnapshotDecodedSizeLimit(t *testing.T) {
+	snapshot := recentActionSnapshot{AffectedResources: []string{strings.Repeat("x", recentActionSnapshotMaxDecodedSize)}}
+	if _, err := encodeRecentActionSnapshot(snapshot); !errors.Is(err, errRecentActionSnapshotTooLarge) {
+		t.Fatalf("encoding oversized snapshot: %v", err)
+	}
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	if err := json.NewEncoder(writer).Encode(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeRecentActionSnapshot(compressed.Bytes()); !errors.Is(err, errRecentActionSnapshotTooLarge) {
+		t.Fatalf("decoding oversized snapshot: %v", err)
 	}
 }
 
