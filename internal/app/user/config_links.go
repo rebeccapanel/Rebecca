@@ -205,7 +205,9 @@ func BuildConfigLinks(
 			}
 			if link != "" {
 				links = append(links, link)
-				metadata = append(metadata, configLinkMetadata(effective))
+				meta := configLinkMetadata(effective)
+				meta.XrayJSONTemplate = host.XrayJSONTemplate
+				metadata = append(metadata, meta)
 			}
 			continue
 		}
@@ -231,7 +233,9 @@ func BuildConfigLinks(
 			}
 			if link != "" {
 				links = append(links, link)
-				metadata = append(metadata, configLinkMetadata(variant))
+				meta := configLinkMetadata(variant)
+				meta.XrayJSONTemplate = host.XrayJSONTemplate
+				metadata = append(metadata, meta)
 			}
 		}
 	}

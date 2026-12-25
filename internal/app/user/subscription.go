@@ -547,14 +547,12 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 	case "v2ray-json", "xray-json":
 		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "v2ray_subscription_template")
 		current := config.Format == "xray-json" || (config.AutoCurrent && configLinksRequireCurrentFinalMask(connectable))
-		return renderXrayJSONSubscriptionWithMetadata(
-			raw,
-			connectable.Metadata,
-			false,
-			s.subscriptionTemplateContent(ctx, templateKey, user.AdminID),
-			s.subscriptionTemplateContent(ctx, "mux_template", user.AdminID),
-			current,
-		)
+		return renderXraySubscription(raw, connectable.Metadata, false, xraySubscriptionOptions{
+			current:       current,
+			hostTemplates: config.Format == "xray-json",
+			template:      func() string { return s.subscriptionTemplateContent(ctx, templateKey, user.AdminID) },
+			mux:           s.subscriptionTemplateContent(ctx, "mux_template", user.AdminID),
+		})
 	case "sing-box":
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("sing-box cannot safely represent Xray FinalMask; use xray-json output")
@@ -2288,13 +2286,40 @@ func renderXrayJSONSubscription(links []string, reverse bool) (string, error) {
 }
 
 func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent, muxTemplateContent string, current bool) (string, error) {
-	configs := make([]map[string]any, 0, len(links))
-	templateConfig := defaultV2RayClientConfig()
-	if strings.TrimSpace(templateContent) != "" {
-		if err := json.Unmarshal([]byte(templateContent), &templateConfig); err != nil {
-			return "", fmt.Errorf("invalid v2ray subscription template: %w", err)
+	return renderXraySubscription(links, metadata, reverse, xraySubscriptionOptions{
+		current:       current,
+		hostTemplates: current,
+		template:      func() string { return templateContent },
+		mux:           muxTemplateContent,
+	})
+}
+
+type xraySubscriptionOptions struct {
+	current       bool
+	hostTemplates bool
+	template      func() string
+	mux           string
+}
+
+// A subscription may contain only host templates. Load the admin template
+// on first use and keep its existing merge with the built-in defaults.
+func (opts xraySubscriptionOptions) loadDefault() (map[string]any, error) {
+	config := defaultV2RayClientConfig()
+	if content := strings.TrimSpace(opts.template()); content != "" {
+		if err := json.Unmarshal([]byte(content), &config); err != nil {
+			return nil, fmt.Errorf("invalid v2ray subscription template: %w", err)
+		}
+		if config == nil {
+			return nil, fmt.Errorf("invalid v2ray subscription template: expected object")
 		}
 	}
+	return config, nil
+}
+
+func renderXraySubscription(links []string, metadata []ConfigLinkMetadata, reverse bool, opts xraySubscriptionOptions) (string, error) {
+	configs := make([]map[string]any, 0, len(links))
+	current := opts.current
+	var templateConfig map[string]any
 	for i, link := range links {
 		parsed, parseErr := parseSubscriptionShareURL(link)
 		scheme, knownScheme := supportedSubscriptionScheme(link, parsed)
@@ -2325,14 +2350,31 @@ func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLin
 			continue
 		}
 		if i < len(metadata) {
-			if err := applyV2RayConfigLinkMetadata(outbound, metadata[i], muxTemplateContent, parseErr == nil && shareLinkHasFinalMask(link, parsed), current); err != nil {
+			if err := applyV2RayConfigLinkMetadata(outbound, metadata[i], opts.mux, parseErr == nil && shareLinkHasFinalMask(link, parsed), current); err != nil {
 				return "", err
 			}
 		}
 		if err := prepareV2RayOutboundFinalMask(outbound, current); err != nil {
 			return "", err
 		}
-		config := cloneJSONMap(templateConfig)
+		var config map[string]any
+		if opts.hostTemplates && i < len(metadata) && metadata[i].XrayJSONTemplate != "" {
+			// Decode into a fresh object. The global template must not contribute defaults.
+			var err error
+			config, err = xrayconfig.ParseHostXrayJSONTemplate([]byte(metadata[i].XrayJSONTemplate))
+			if err != nil {
+				return "", fmt.Errorf("Xray JSON link %d: %w", i+1, err)
+			}
+		} else {
+			if templateConfig == nil {
+				var err error
+				templateConfig, err = opts.loadDefault()
+				if err != nil {
+					return "", err
+				}
+			}
+			config = cloneJSONMap(templateConfig)
+		}
 		config["remarks"] = remark
 		existing := jsonvalue.ListAny(config["outbounds"])
 		config["outbounds"] = append([]any{outbound}, existing...)
