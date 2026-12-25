@@ -1022,6 +1022,28 @@ func (r Repository) recordCreatedTrafficTx(ctx context.Context, tx *sql.Tx, admi
 	return err
 }
 
+func (r Repository) chargeUsageResetTx(ctx context.Context, tx *sql.Tx, user existingUserRow, now time.Time) error {
+	if user.AdminID == nil || user.UsedTraffic <= 0 {
+		return nil
+	}
+	var role string
+	var useService int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(role, ''), COALESCE(use_service_traffic_limits, 0) FROM admins WHERE id = ?`, *user.AdminID).Scan(&role, &useService)
+	if stderrors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if role == adminRoleFullAccess() {
+		return nil
+	}
+	if err := r.ensureBulkCreatedTrafficLimitsTx(ctx, tx, []createdTrafficIncrement{{adminID: *user.AdminID, serviceID: user.ServiceID, amount: user.UsedTraffic}}); err != nil {
+		return err
+	}
+	return r.recordPeriodicResetCreatedTrafficTx(ctx, tx, resetCandidateRow{AdminID: user.AdminID, ServiceID: user.ServiceID, AdminRole: role, UseServiceCap: useService != 0}, user.UsedTraffic, now)
+}
+
 func (r Repository) recordDeletedUserUsageCreditTx(ctx context.Context, tx *sql.Tx, admin adminapp.Admin, user UserSnapshot, now time.Time) error {
 	if admin.ID <= 0 || user.UsedTraffic <= 0 {
 		return nil

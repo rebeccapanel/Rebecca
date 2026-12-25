@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 	nodev1 "github.com/rebeccapanel/rebecca/internal/proto/node/v1"
 )
 
@@ -117,7 +118,16 @@ func (c Controller) updateRuntimeNow(ctx context.Context, req Request) (RuntimeR
 		_ = c.repo.SetError(ctx, req.NodeID, err.Error())
 		return RuntimeResult{}, friendlyNodeError("update runtime", req.NodeID, err)
 	}
-	return c.finishRuntime(ctx, node, res.GetRuntime(), res.GetMessage())
+	result, err := c.finishRuntime(ctx, node, res.GetRuntime(), res.GetMessage())
+	if err != nil {
+		return result, err
+	}
+	if version := res.GetRuntime().GetCoreVersion(); version != "" && xrayconfig.UsesFlatOutbounds(version) != xrayconfig.UsesFlatOutbounds(node.XrayVersion) {
+		if err := c.repo.QueueSyncConfig(ctx, &req.NodeID, nil); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func (c Controller) updateGeoNow(ctx context.Context, req Request) (RuntimeResult, error) {

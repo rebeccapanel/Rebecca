@@ -74,6 +74,7 @@ type SubscriptionSettings struct {
 	SubscriptionPlaceholderEnabled bool                `json:"subscription_placeholder_enabled"`
 	SubscriptionPlaceholderRemark  string              `json:"subscription_placeholder_remark"`
 	SubscriptionWebPushEnabled     bool                `json:"subscription_web_push_enabled"`
+	XrayJSONFormat                 string              `json:"xray_json_format"`
 }
 
 type SubscriptionSettingsUpdate struct {
@@ -103,6 +104,7 @@ type SubscriptionSettingsUpdate struct {
 	SubscriptionPlaceholderEnabled *bool                `json:"subscription_placeholder_enabled,omitempty"`
 	SubscriptionPlaceholderRemark  *string              `json:"subscription_placeholder_remark,omitempty"`
 	SubscriptionWebPushEnabled     *bool                `json:"subscription_web_push_enabled,omitempty"`
+	XrayJSONFormat                 *string              `json:"xray_json_format,omitempty"`
 }
 
 type AdminSubscriptionSettings struct {

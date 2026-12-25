@@ -201,6 +201,8 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 	atLeast261010, _ := xrayVersionAtLeast(coreVersion, 26, 10, 10)
 	atLeast261017, _ := xrayVersionAtLeast(coreVersion, 26, 10, 17)
 	useSessionIDFields := atLeast26622
+	flatOutbounds := UsesFlatOutbounds(coreVersion)
+	var multiEndpointTags, unsupportedMuxTags []string
 	skippedLocalOSRules := 0
 	var droppedMasqueTags []string
 	if knownVersion && !atLeast261017 {
@@ -373,8 +375,20 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 		case fragmentUnknownVersion:
 			unknownFragmentTags = append(unknownFragmentTags, label)
 		}
+		switch adaptOutboundFormat(outbound, flatOutbounds) {
+		case outboundFormatMultipleEndpoints:
+			multiEndpointTags = append(multiEndpointTags, label)
+		case outboundFormatMuxUnsupported:
+			unsupportedMuxTags = append(unsupportedMuxTags, label)
+		}
 	}
 	warnings := make([]string, 0, 12)
+	if len(multiEndpointTags) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Xray after 26.11.9 accepts one server and one user per outbound; split these outbounds: %s", strings.Join(multiEndpointTags, ", ")))
+	}
+	if len(unsupportedMuxTags) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Xray after 26.11.9 supports multiplex only on VLESS and VMess; mux was removed on this node for: %s", strings.Join(unsupportedMuxTags, ", ")))
+	}
 	if len(droppedMasqueTags) > 0 {
 		warnings = append(warnings, fmt.Sprintf("MASQUE requires Xray 26.10.17+; these inbounds were left out of this node's runtime config: %s", strings.Join(droppedMasqueTags, ", ")))
 	}

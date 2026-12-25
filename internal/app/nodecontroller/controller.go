@@ -182,6 +182,9 @@ func (c Controller) Connect(ctx context.Context, req Request) (RuntimeResult, er
 		return RuntimeResult{}, friendlyNodeError("connect", req.NodeID, err)
 	}
 	state := connect.GetRuntime()
+	if version := state.GetCoreVersion(); version != "" {
+		node.XrayVersion = version
+	}
 	configJSON := strings.TrimSpace(req.ConfigJSON)
 	if configJSON == "" {
 		configJSON, err = c.buildRuntimeConfig(ctx, node)

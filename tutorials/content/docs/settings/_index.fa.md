@@ -187,7 +187,8 @@ Rebecca یک فایل قابل‌حمل با پسوند `.rbbackup` می‌سا�
 | **Subscription web push alerts** («هشدارهای وب‌پوش صفحه اشتراک») | به کاربران اجازه می‌دهد در صفحه اشتراک نوتیفیکیشن مرورگر را فعال کنند | روشن/خاموش؛ پیش‌فرض داخلی خاموش | آستانه مصرف (۸۰٪ / ۹۵٪)، یادآور انقضا (۲۴ ساعت)، اتمام حجم و منقضی شدن را پوشش می‌دهد. در صورت خاموش بودن هیچ پردازش پس‌زمینه‌ای اجرا نمی‌شود |
 | **Subscription alias URLs** | مسیرهای سازگار اضافی برای لینک‌های اشتراک | در هر خط یک نام مستعار، مثلاً `/mypath/`؛ پیش‌فرض خالی | مسیرهای قدیمی یا جایگزین کنار مسیر استاندارد کار می‌کنند |
 | **Subscription ports** | پورت‌های اضافی که به URLهای تولیدشده اضافه می‌شوند | پورت‌ها جداشده با کاما یا فاصله، مثلاً `443, 8443`؛ پیش‌فرض خالی | **Active ports** تجزیه‌شده زیر فیلد نمایش داده می‌شوند؛ پورت‌های نامعتبر یا تکراری حذف می‌شوند |
-| **Subscription Rules** («قوانین کلاینت‌ها») | قوانین تشخیص کلاینت‌ها به ترتیب اولویت | ۱۷ قانون داخلی؛ پایین را ببینید | تعیین می‌کند هر کلاینت چه قالب خروجی‌ای بگیرد |
+| **JSON subscription format** («قالب ساب JSON») | ساختار outbound در سابسکریپشن `v2ray-json` | **قالب جدید** (پیش‌فرض): مشخصات سرور مستقیم زیر `settings` است، همان‌طور که هسته‌های جدید Xray می‌خواهند. **قدیمی**: ساختار قبلی `vnext`/`servers` | خروجی `v2ray-json-flat` یا `v2ray-json-legacy` در یک قانون، برای کلاینتِ منطبق بر این انتخاب مقدم است |
+| **Subscription Rules** («قوانین کلاینت‌ها») | قوانین تشخیص کلاینت‌ها به ترتیب اولویت | ۱۸ قانون داخلی؛ پایین را ببینید | تعیین می‌کند هر کلاینت چه قالب خروجی‌ای بگیرد |
 
 ### تمپلیت‌ها {#templates}
 
@@ -227,12 +228,12 @@ Rebecca تمپلیت‌های پیش‌فرض را داخل باینری پنل 
 
 ### قوانین کلاینت‌ها
 
-قوانین از بالا به پایین بررسی می‌شوند؛ اولین قانونی که **Pattern** («الگو (Regex)») آن با کلاینت تطبیق کند، **Result** («خروجی (کلاینت)») یعنی قالب خروجی را تعیین می‌کند. مجموعهٔ داخلی ۱۷ قانون دارد که Clash/Mihomo، ‏Clash Mi، ‏Clash/Stash، ‏Karing، ‏Hiddify، ‏Sing-box (SFA/SFI/SFM/SFT)، ‏V2RayTun، ‏Shadowrocket، ‏NekoBox، ‏PassWall، ‏Throne، ‏Outline/Shadowsocks، ‏v2rayN، ‏v2rayNG، ‏Happ، ‏Incy و Streisand را پوشش می‌دهد.
+قوانین از بالا به پایین بررسی می‌شوند؛ اولین قانونی که **Pattern** («الگو (Regex)») آن با کلاینت تطبیق کند، **Result** («خروجی (کلاینت)») یعنی قالب خروجی را تعیین می‌کند. مجموعهٔ داخلی ۱۸ قانون دارد که Clash/Mihomo، ‏Clash Mi، ‏Clash/Stash، ‏Karing، ‏Hiddify، ‏Sing-box (SFA/SFI/SFM/SFT)، ‏V2RayTun، ‏Shadowrocket، ‏NekoBox، ‏PassWall، ‏Throne، ‏Outline/Shadowsocks، ‏v2rayN، ‏v2rayNG (نسخه‌های قدیمی‌تر از 2.3 قالب JSON قدیمی می‌گیرند)، ‏Happ، ‏Incy و Streisand را پوشش می‌دهد.
 
 | کنترل | چه کار می‌کند |
 | --- | --- |
 | **Pattern** («الگو (Regex)») | Regex که با user agent کلاینت تطبیق داده می‌شود |
-| **Result** («خروجی (کلاینت)») | یکی از `clash-meta`، ‏`clash-mi`، ‏`clash`، ‏`karing`، ‏`hiddify`، ‏`sing-box`، ‏`v2raytun`، ‏`shadowrocket`، ‏`nekobox`، ‏`passwall`، ‏`throne`، ‏`outline`، ‏`v2ray-json`، ‏`xray-json`، ‏`happ`، ‏`incy`، ‏`v2ray`، ‏`base64-links` یا `blocked` |
+| **Result** («خروجی (کلاینت)») | یکی از `clash-meta`، ‏`clash-mi`، ‏`clash`، ‏`karing`، ‏`hiddify`، ‏`sing-box`، ‏`v2raytun`، ‏`shadowrocket`، ‏`nekobox`، ‏`passwall`، ‏`throne`، ‏`outline`، ‏`v2ray-json`، ‏`v2ray-json-flat`، ‏`v2ray-json-legacy`، ‏`xray-json`، ‏`happ`، ‏`incy`، ‏`v2ray`، ‏`base64-links` یا `blocked` |
 | **Add Rule** («افزودن قانون») | قانونی با الگوی خالی و خروجی `v2ray` اضافه می‌کند؛ قانون‌های با الگوی خالی هنگام ذخیره حذف می‌شوند |
 | دکمه‌های پیکان | قانون را در اولویت بالا و پایین می‌برند |
 | دکمهٔ سطل زباله | قانون را حذف می‌کند |

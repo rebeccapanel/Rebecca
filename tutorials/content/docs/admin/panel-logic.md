@@ -57,13 +57,13 @@ This tab is only for admins, or admin services, whose traffic limit counts the t
 {{< panel-shot "panel-logic-created" "Step 2: Admins on created traffic" >}}
 
 1. **An admin-and-service rule** — `partner` is charged only half the user limit when creating users on the Germany service. Admin and service together is the most specific scope, so it wins over a rule for the admin alone or the service alone.
-2. **A rule with conditions** — resellers pay half of what the user used when they reset usage by hand, but only between 08:00 and 22:00. Outside those hours the default rule (nothing is taken) applies again.
+2. **A rule with conditions** — resellers pay half of what the user used when they reset usage by hand, but only between 08:00 and 22:00. Outside those hours the default rule (all of what the user used is taken) applies again.
 
 | Situation | Default |
 |---|---|
 | Creating a user | The full user limit is taken from the quota |
 | Changing a user's data limit | The change is taken; shrinking a limit gives quota back |
-| Resetting a user's usage by hand | Nothing is taken |
+| Resetting a user's usage by hand | What the user used is taken again from the owner admin's quota; the reset is refused when it does not fit |
 | Scheduled usage reset | The full user limit is taken again |
 | Deleting a user | What the user used is given back, only when the delete usage cap is on |
 | Moving a user to another service | The old service gets its limit back and the new service is charged |
