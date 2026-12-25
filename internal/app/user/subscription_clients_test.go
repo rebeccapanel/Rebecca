@@ -1043,3 +1043,52 @@ func decodeSubscriptionTestBody(body string) string {
 	}
 	return body
 }
+
+func TestStoredXrayJSONTemplatesByHostAndFormat(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	db := service.repo.db
+	if _, err := db.Exec(`UPDATE hosts SET xray_json_template='{"dns":{"servers":["9.9.9.9"]}}' WHERE id=1;
+		INSERT INTO hosts (id,inbound_tag,remark,address,security,alpn,fingerprint,is_disabled,mux_enable,random_user_agent,use_sni_as_host,xray_json_template) VALUES
+			(7,'vless-main','custom','custom.example.com','inbound_default','none','none',0,0,0,0,'{"inbounds":[{"protocol":"socks","port":10877}]}'),
+			(8,'vless-main','global','global.example.com','inbound_default','none','none',0,0,0,0,NULL);
+		INSERT INTO service_hosts (service_id,host_id,sort) VALUES (1,7,7),(1,8,8)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"xray-json", "v2ray-json", "happ", "incy"} {
+		t.Run(format, func(t *testing.T) {
+			response, err := service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: format, ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var configs []map[string]any
+			if err := json.Unmarshal(response.Body, &configs); err != nil {
+				t.Fatal(err)
+			}
+			byName := map[string]map[string]any{}
+			for _, c := range configs {
+				byName[c["remarks"].(string)] = c
+			}
+			for _, name := range []string{"xray-edge", "custom", "global"} {
+				c := byName[name]
+				out := listOfMaps(c["outbounds"])
+				if len(out) == 0 || out[0]["tag"] != "proxy" {
+					t.Fatalf("missing proxy for %s: %v", name, c)
+				}
+				servers, _ := mapValue(c["dns"])["servers"].([]any)
+				customDNS := len(servers) == 1 && servers[0] == "9.9.9.9"
+				if format == "xray-json" && name == "xray-edge" {
+					if c["inbounds"] != nil || !customDNS {
+						t.Fatalf("wrong DNS template: %v", c)
+					}
+				} else if format == "xray-json" && name == "custom" {
+					inbound := listOfMaps(c["inbounds"])
+					if c["dns"] != nil || len(inbound) != 1 || inbound[0]["port"] != float64(10877) {
+						t.Fatalf("wrong inbound template: %v", c)
+					}
+				} else if len(listOfMaps(c["inbounds"])) != 2 || customDNS {
+					t.Fatalf("unexpected template on %s: %v", name, c)
+				}
+			}
+		})
+	}
+}

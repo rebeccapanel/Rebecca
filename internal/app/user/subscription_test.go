@@ -2631,3 +2631,61 @@ func TestSubscriptionTokenAcceptsSignedUserID(t *testing.T) {
 		t.Fatal("accepted token signed by another key")
 	}
 }
+
+func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
+	const raw = `{
+ "remarks":"overwritten","dns":{"servers":["1.1.1.1"]},
+ "inbounds":[{"tag":"local","listen":"127.0.0.1","port":10808,"protocol":"socks","settings":{"udp":true}}],
+ "outbounds":[{"protocol":"freedom","tag":"direct"},{"protocol":"blackhole","tag":"block"}],
+ "routing":{"domainStrategy":"AsIs","rules":[{"type":"field","ip":["geoip:private"],"outboundTag":"direct"},{"type":"field","inboundTag":["local"],"outboundTag":"proxy"}]}
+ }`
+	const link = "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:443?type=tcp&security=none&encryption=none#edge"
+	meta := []ConfigLinkMetadata{{XrayJSONTemplate: raw, MuxEnabled: true}}
+	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "broken", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configs []map[string]any
+	if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 1 {
+		t.Fatalf("%s: %v", body, err)
+	}
+	out := listOfMaps(configs[0]["outbounds"])
+	if configs[0]["remarks"] != "edge" || len(out) != 3 || out[0]["tag"] != "proxy" || out[1]["tag"] != "direct" || out[2]["tag"] != "block" || mapValue(out[0]["mux"])["enabled"] != true {
+		t.Fatal(body)
+	}
+	if binary := os.Getenv("REBECCA_XRAY_CURRENT_TEST_BINARY"); binary != "" {
+		assertOfficialXraySubscription(t, binary, body)
+	}
+	meta[0].XrayJSONTemplate = "broken"
+	if _, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "", "", true); err == nil {
+		t.Fatal("corrupt host template silently ignored")
+	}
+	// A v2ray-json client may use current FinalMask syntax without opting into host templates.
+	if _, err := renderXraySubscription([]string{link}, meta, false, xraySubscriptionOptions{current: true, template: func() string { return "" }}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestXrayHostTemplateUserIsolation(t *testing.T) {
+	const first = "11111111-1111-4111-8111-111111111111"
+	const second = "22222222-2222-4222-8222-222222222222"
+	const raw = `{"log":{"loglevel":"debug"}}`
+	meta := []ConfigLinkMetadata{{}, {XrayJSONTemplate: raw}, {}}
+	for _, id := range []string{first, second} {
+		reads := 0
+		link := "vless://" + id + "@example.org:443?security=none&encryption=none"
+		body, err := renderXraySubscription([]string{link + "#A", link + "#B", link + "#C"}, meta, true, xraySubscriptionOptions{
+			current: true, hostTemplates: true, template: func() string { reads++; return `{"log":{"loglevel":"error"}}` },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads != 1 || strings.Count(body, id) != 3 || strings.Count(body, "debug") != 1 || strings.Count(body, `"loglevel": "error"`) != 2 {
+			t.Fatalf("global reads=%d body=%s", reads, body)
+		}
+		var configs []map[string]any
+		if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 3 || configs[0]["remarks"] != "C" || configs[2]["remarks"] != "A" || mapValue(configs[1]["log"])["loglevel"] != "debug" {
+			t.Fatalf("template order: %s (%v)", body, err)
+		}
+	}
+}

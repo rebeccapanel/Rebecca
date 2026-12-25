@@ -1,0 +1,36 @@
+name: Test host Xray templates
+
+on:
+  push:
+    paths:
+      - "internal/app/**"
+      - "templates/v2ray/**"
+      - ".github/workflows/test-host-xray.yml"
+  pull_request:
+    paths:
+      - "internal/app/**"
+      - "templates/v2ray/**"
+      - ".github/workflows/test-host-xray.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  host-xray:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: "go.mod"
+      - name: Verify Xray 26.9.9
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --silent --show-error https://github.com/XTLS/Xray-core/releases/download/v26.9.9/Xray-linux-64.zip -o xray.zip
+          echo "1eb9175d0f0a8f8149c9230a7fc5ae66ce332ed20a53155ce61fe62e3f58b7df  xray.zip" | sha256sum -c -
+          unzip -q xray.zip xray geoip.dat geosite.dat
+          chmod +x xray
+          echo "REBECCA_XRAY_CURRENT_TEST_BINARY=$PWD/xray" >> "$GITHUB_ENV"
+      - name: Check host templates and rendered subscriptions
+        run: |
+          go test ./internal/app/api ./internal/app/xrayconfig ./internal/app/user -run 'Test(HostXrayJSONTemplate|StoredXrayJSONTemplates|XrayHostTemplate|RestoreMutationSnapshotPreservesHostFinalMask)'
