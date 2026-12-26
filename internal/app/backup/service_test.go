@@ -1,5 +1,3 @@
-//go:build cgo
-
 package backup
 
 import (
@@ -13,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite"
 )
 
 func TestExportImportSQLiteDatabase(t *testing.T) {
@@ -196,7 +194,7 @@ func TestFilterMySQLDumpForDatabase(t *testing.T) {
 
 func openSQLiteForBackupTest(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite3", "file:"+path+"?_busy_timeout=30000")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(30000)")
 	if err != nil {
 		t.Fatal(err)
 	}

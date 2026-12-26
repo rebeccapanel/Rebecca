@@ -159,6 +159,9 @@ func parseInboundTagPath(path string) (string, bool) {
 }
 
 func writeInboundError(w http.ResponseWriter, err error) {
+	if writeCompositeConflict(w, err) {
+		return
+	}
 	detail := err.Error()
 	lowered := strings.ToLower(detail)
 	var syntaxErr *json.SyntaxError

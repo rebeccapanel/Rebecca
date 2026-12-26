@@ -238,21 +238,49 @@ func TestSubscriptionPushTestEndpointAndRateLimit(t *testing.T) {
 	}
 }
 
-func TestSubscriptionHTMLIncludesWebPushPublicKey(t *testing.T) {
-	server := newTestSubscriptionPushServer(t)
+func setTestSubscriptionPageTemplate(t *testing.T, server *Server, content string) {
+	t.Helper()
 	tplDir := t.TempDir()
 	subDir := filepath.Join(tplDir, "subscription")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(subDir, "index.html"), []byte(`<div data-key="{{ web_push_public_key }}" data-base="{{ web_push_base_url }}" data-sw="{{ web_push_sw_url }}" data-manifest="{{ web_push_manifest_url }}"></div>`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(subDir, "index.html"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := server.db.Exec(`UPDATE subscription_settings
-		SET custom_templates_directory = ?, subscription_page_template = 'subscription/index.html',
-		    template_defaults = '{"subscription_page_template":false}'`, tplDir); err != nil {
+	if _, err := server.db.Exec(`UPDATE subscription_settings SET custom_templates_directory = ?, subscription_page_template = 'subscription/index.html',
+		template_defaults = '{"subscription_page_template":false}'`, tplDir); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCompositeSubscriptionPageTemplate(t *testing.T) {
+	server, _ := newCompositeHostDependencyServer(t)
+	if _, err := server.SubscriptionSettings(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	execIntegritySQL(t, server.db, `INSERT INTO users (username, admin_id, service_id, status, credential_key, subscription_token)
+		VALUES ('alice', 1, 7, 'active', '0123456789abcdef0123456789abcdef', 'tok-composite')`)
+	setTestSubscriptionPageTemplate(t, server, `<div>{{ user.links|length }}</div>`)
+	for _, tc := range []struct{ policy, want string }{
+		{"expand", "<div>2</div>"}, {"omit", "<div>0</div>"},
+	} {
+		if _, err := server.db.Exec(`UPDATE service_composite_hosts SET other_clients = ? WHERE id = 9`, tc.policy); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/sub/tok-composite", nil)
+		req.Header.Set("Accept", "text/html")
+		server.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != tc.want {
+			t.Fatalf("%s: expected %q in the custom subscription page, got status %d and %.120s", tc.policy, tc.want, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestSubscriptionHTMLIncludesWebPushPublicKey(t *testing.T) {
+	server := newTestSubscriptionPushServer(t)
+	setTestSubscriptionPageTemplate(t, server, `<div data-key="{{ web_push_public_key }}" data-base="{{ web_push_base_url }}" data-sw="{{ web_push_sw_url }}" data-manifest="{{ web_push_manifest_url }}"></div>`)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/sub/tok-alice-push", nil)

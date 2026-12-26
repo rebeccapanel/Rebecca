@@ -14,6 +14,7 @@ import (
 
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"github.com/rebeccapanel/rebecca/internal/app/outboundsub"
+	settingsapp "github.com/rebeccapanel/rebecca/internal/app/settings"
 )
 
 func readTestTemplateFile(t *testing.T, relativePath string) string {
@@ -169,7 +170,7 @@ func TestShadowsocksTLSUsesClientNativeLinkWithoutLossyConversion(t *testing.T) 
 }
 
 func TestShadowsocksWebSocketHeartbeatSurvivesXrayJSON(t *testing.T) {
-	link, err := buildShareLink("ss", "ss.example.com", ResolvedInbound{
+	link, err := buildShareLink(targetOrdinary, "ss", "ss.example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "ws", "tls": "tls",
 		"sni": "ss.example.com", "path": "/ss", "heartbeatPeriod": 30,
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
@@ -1621,7 +1622,7 @@ func TestMKCPAndFinalMaskRoundTripThroughRawAndXrayJSON(t *testing.T) {
 		}
 	}
 
-	hysteria, err := hysteriaShareLink("hy", "example.com", ResolvedInbound{"port": 443, "finalmask": finalMask}, map[string]any{"auth": "secret"})
+	hysteria, err := hysteriaShareLink(targetOrdinary, "hy", "example.com", ResolvedInbound{"port": 443, "finalmask": finalMask}, map[string]any{"auth": "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1708,7 +1709,7 @@ func TestHysteria2OptionalAuthAndECHAcrossStructuredFormats(t *testing.T) {
 }
 
 func TestHysteria2UserPasswordAuthRoundTripsEveryOutput(t *testing.T) {
-	generated, err := hysteriaShareLink("auth ✓", "example.com", ResolvedInbound{"port": 443}, map[string]any{"auth": "alice:sec+ret"})
+	generated, err := hysteriaShareLink(targetOrdinary, "auth ✓", "example.com", ResolvedInbound{"port": 443}, map[string]any{"auth": "alice:sec+ret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2661,7 +2662,8 @@ func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
 		t.Fatal("corrupt host template silently ignored")
 	}
 	// A v2ray-json client may use current FinalMask syntax without opting into host templates.
-	if _, err := renderXraySubscription([]string{link}, meta, false, xraySubscriptionOptions{current: true, template: func() string { return "" }}); err != nil {
+	renderer := xraySubscriptionRenderer{current: true}
+	if _, err := renderer.render(ConfigLinksResponse{Links: []string{link}, Metadata: meta}, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -2674,9 +2676,14 @@ func TestXrayHostTemplateUserIsolation(t *testing.T) {
 	for _, id := range []string{first, second} {
 		reads := 0
 		link := "vless://" + id + "@example.org:443?security=none&encryption=none"
-		body, err := renderXraySubscription([]string{link + "#A", link + "#B", link + "#C"}, meta, true, xraySubscriptionOptions{
-			current: true, hostTemplates: true, template: func() string { reads++; return `{"log":{"loglevel":"error"}}` },
-		})
+		renderer := xraySubscriptionRenderer{
+			current: true, hostTemplates: true,
+			readTemplate: func() (settingsapp.TemplateContent, error) {
+				reads++
+				return settingsapp.TemplateContent{Content: `{"log":{"loglevel":"error"}}`}, nil
+			},
+		}
+		body, err := renderer.render(ConfigLinksResponse{Links: []string{link + "#A", link + "#B", link + "#C"}, Metadata: meta}, true)
 		if err != nil {
 			t.Fatal(err)
 		}

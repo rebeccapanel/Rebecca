@@ -190,11 +190,16 @@ func New(cfg Config) (*Server, error) {
 	certificateManager.SetControlCertificateGuard(server.guardControlCertificate)
 	server.startupNodeControl(migrationCtx)
 	server.nodeCoordinator = nodecontroller.NewCoordinator(server.nodeController)
+	validateCompositeHosts := func(ctx context.Context, tx *sql.Tx) error {
+		return userapp.ValidateCompositeHostsTx(ctx, tx, nil)
+	}
 	server.configRepo = xrayconfig.NewRepository(pool.DB, pool.Dialect, xrayconfig.Options{
-		MutationRecorder: server.recordXrayMutationTx,
-		RollbackMarker:   server.markRecentActionUndoneTx,
+		MutationRecorder:       server.recordXrayMutationTx,
+		RollbackMarker:         server.markRecentActionUndoneTx,
+		ValidateCompositeHosts: validateCompositeHosts,
 	})
-	server.nodeMutations = nodeMutationRepo.WithRecentActionRecorder(server.recordRecentActionEventTx)
+	server.nodeMutations = nodeMutationRepo.WithRecentActionRecorder(server.recordRecentActionEventTx).
+		WithCompositeHostValidator(validateCompositeHosts)
 	certificateManager.SetNodeIssuer(server.issueNodeCertificate)
 	if subSettings, err := settingsRepo.SubscriptionSettings(migrationCtx); err == nil {
 		server.applySubscriptionSettings(subSettings)

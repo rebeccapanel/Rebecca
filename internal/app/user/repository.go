@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
+	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
 
 type Repository struct {
@@ -25,7 +28,11 @@ func NewRepository(db *sql.DB, dialect string) Repository {
 // Legacy values remain read-only for backups with conflicting service flows.
 // An explicit inbound flow, including an empty one, always overrides them.
 func (r Repository) serviceFlows(ctx context.Context) (map[int64]string, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, COALESCE(flow, '') FROM services`)
+	return serviceFlows(ctx, r.db)
+}
+
+func serviceFlows(ctx context.Context, db inboundQuerier) (map[int64]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id, COALESCE(flow, '') FROM services`)
 	if err != nil {
 		message := strings.ToLower(err.Error())
 		if strings.Contains(message, "no such column") || strings.Contains(message, "unknown column") || strings.Contains(message, "no such table") || strings.Contains(message, "doesn't exist") {
@@ -47,12 +54,16 @@ func (r Repository) serviceFlows(ctx context.Context) (map[int64]string, error) 
 }
 
 func (r Repository) configServerIP(ctx context.Context) string {
+	return configServerIP(ctx, r.db)
+}
+
+func configServerIP(ctx context.Context, db inboundQuerier) string {
 	for _, query := range []string{
 		`SELECT address FROM nodes WHERE TRIM(COALESCE(address, '')) != '' AND LOWER(COALESCE(status, '')) = 'connected' ORDER BY id LIMIT 1`,
 		`SELECT address FROM nodes WHERE TRIM(COALESCE(address, '')) != '' AND LOWER(COALESCE(status, '')) <> 'deleted' ORDER BY id LIMIT 1`,
 	} {
 		var address sql.NullString
-		if err := r.db.QueryRowContext(ctx, query).Scan(&address); err == nil && address.Valid {
+		if err := db.QueryRowContext(ctx, query).Scan(&address); err == nil && address.Valid {
 			return strings.TrimSpace(address.String)
 		}
 	}
@@ -316,8 +327,98 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 	return item, nil
 }
 
+// Read membership, visibility and route definitions from the same snapshot.
+// Keep the authenticated service and credentials, but refresh the host order
+// along with the assignments when loading hosts for a subscription.
+func (r Repository) loadConfigLinkInputs(ctx context.Context, item *ConfigLinkUser, subscription bool) error {
+	if item.Username == "" {
+		return fmt.Errorf("username is required")
+	}
+	tx, err := xrayconfig.BeginConfigRead(ctx, r.db, r.dialect)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if subscription && item.ServiceID != nil && *item.ServiceID > 0 {
+		item.compositeHosts, err = compositehost.List(ctx, tx, *item.ServiceID)
+		if err != nil {
+			return err
+		}
+	}
+	return loadConfigLinkHostsTx(ctx, tx, item)
+}
+
+func loadConfigLinkHostsTx(ctx context.Context, tx *sql.Tx, item *ConfigLinkUser) error {
+	if item.ServiceID != nil {
+		id := *item.ServiceID
+		flows, err := serviceFlows(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if flow, ok := flows[id]; ok {
+			item.Flow = flow
+		}
+		if item.ServiceHostOrders == nil || len(item.Hosts) == 0 {
+			orders, err := serviceHostOrders(ctx, tx, []int64{id})
+			if err != nil {
+				return err
+			}
+			item.ServiceHostOrders = orders[id]
+		}
+	}
+	var err error
+	if len(item.XrayInboundsByTag) == 0 {
+		item.XrayInboundsByTag, item.XrayInboundOrder, err = resolvedInboundsByTag(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
+	if len(item.Hosts) == 0 {
+		item.Hosts, err = readHosts(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
+	if item.HostPreferences == nil && item.AdminID != nil {
+		prefs, err := adminHostPreferences(ctx, tx, []int64{*item.AdminID})
+		if err != nil {
+			return err
+		}
+		item.HostPreferences = prefs[*item.AdminID]
+	}
+	if strings.TrimSpace(item.ServerIP) == "" {
+		item.ServerIP = configServerIP(ctx, tx)
+	}
+	return nil
+}
+
+// Address allocation can write to the database. Finish the read transaction
+// before allocating addresses or generating links.
+func (r Repository) buildConfigLinks(ctx context.Context, item ConfigLinkUser, reverse bool) (ConfigLinksResponse, error) {
+	masks, err := r.uuidMasks(ctx)
+	if err != nil {
+		return ConfigLinksResponse{}, err
+	}
+	if err := r.populateWGAddresses(ctx, &item, item.XrayInboundsByTag); err != nil {
+		return ConfigLinksResponse{}, err
+	}
+	return BuildConfigLinks(item, item.XrayInboundsByTag, item.XrayInboundOrder, item.Hosts, masks, reverse)
+}
+
 func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]ResolvedInbound, []string, error) {
-	rawConfigs, err := r.rawXrayConfigs(ctx)
+	return resolvedInboundsByTag(ctx, r.db)
+}
+
+// Both subscriptions and service validation need the same merged inbounds and
+// HAProxy listener overrides. Use the caller's transaction for uncommitted edits.
+type inboundQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func resolvedInboundsByTag(ctx context.Context, db inboundQuerier) (map[string]ResolvedInbound, []string, error) {
+	rawConfigs, err := rawXrayConfigs(ctx, db)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -346,7 +447,7 @@ func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]Resol
 			order = append(order, tag)
 		}
 	}
-	publicPorts, err := r.haproxyPublicPorts(ctx)
+	publicPorts, err := haproxyPublicPorts(ctx, db)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -358,8 +459,8 @@ func (r Repository) ResolvedInboundsByTag(ctx context.Context) (map[string]Resol
 	return result, order, nil
 }
 
-func (r Repository) haproxyPublicPorts(ctx context.Context) (map[string]int, error) {
-	rows, err := r.db.QueryContext(ctx, `
+func haproxyPublicPorts(ctx context.Context, db inboundQuerier) (map[string]int, error) {
+	rows, err := db.QueryContext(ctx, `
 SELECT ht.listeners
 FROM haproxy_targets ht
 JOIN haproxy_configs hc ON hc.id = ht.config_id
@@ -406,10 +507,10 @@ WHERE hc.enabled = 1`)
 	return ports, rows.Err()
 }
 
-func (r Repository) rawXrayConfigs(ctx context.Context) ([]map[string]any, error) {
+func rawXrayConfigs(ctx context.Context, db inboundQuerier) ([]map[string]any, error) {
 	result := make([]map[string]any, 0, 2)
 	var master any
-	err := r.db.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&master)
+	err := db.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&master)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
@@ -419,7 +520,7 @@ func (r Repository) rawXrayConfigs(ctx context.Context) ([]map[string]any, error
 		}
 	}
 
-	rows, err := r.db.QueryContext(ctx, `SELECT xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
 	if err != nil {
 		return result, nil
 	}
@@ -491,7 +592,11 @@ func (r Repository) inbounds(ctx context.Context) ([]Inbound, error) {
 }
 
 func (r Repository) hosts(ctx context.Context) ([]Host, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, inbound_tag, remark, address,
+	return readHosts(ctx, r.db)
+}
+
+func readHosts(ctx context.Context, db inboundQuerier) ([]Host, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id, inbound_tag, remark, address,
 		COALESCE(dns_primary, ''), COALESCE(dns_secondary, ''),
 		address_options, COALESCE(address_selection_mode, ''), address_ttl_seconds,
 		port, path, sni, sni_options, COALESCE(sni_selection_mode, ''), sni_ttl_seconds,
@@ -583,7 +688,7 @@ func (r Repository) hosts(ctx context.Context) ([]Host, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := r.attachHostServices(ctx, result); err != nil {
+	if err := attachHostServices(ctx, db, result); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -595,16 +700,16 @@ func (r Repository) attachHostXrayTemplates(ctx context.Context, links ConfigLin
 	ids := make([]int64, 0, len(links.Metadata))
 	positions := make(map[int64][]int)
 	for i, meta := range links.Metadata {
-		if i >= len(links.Links) || meta.HostID <= 0 || meta.XrayJSONTemplate != "" {
+		if i >= len(links.Links) || meta.hostID <= 0 || meta.XrayJSONTemplate != "" {
 			continue
 		}
 		if scheme, supported := supportedSubscriptionScheme(links.Links[i], nil); !supported && scheme != "masque" {
 			continue
 		}
-		if _, seen := positions[meta.HostID]; !seen {
-			ids = append(ids, meta.HostID)
+		if _, seen := positions[meta.hostID]; !seen {
+			ids = append(ids, meta.hostID)
 		}
-		positions[meta.HostID] = append(positions[meta.HostID], i)
+		positions[meta.hostID] = append(positions[meta.hostID], i)
 	}
 	if len(ids) == 0 {
 		return nil
@@ -645,7 +750,7 @@ func parseHostOptionJSON(value sql.NullString) []string {
 	return normalizeHostOptionList(raw)
 }
 
-func (r Repository) attachHostServices(ctx context.Context, hosts []Host) error {
+func attachHostServices(ctx context.Context, db inboundQuerier, hosts []Host) error {
 	if len(hosts) == 0 {
 		return nil
 	}
@@ -659,7 +764,7 @@ func (r Repository) attachHostServices(ctx context.Context, hosts []Host) error 
 		`SELECT host_id, service_id FROM service_hosts WHERE host_id IN (%s) ORDER BY host_id, service_id`,
 		placeholders(len(ids)),
 	)
-	rows, err := r.db.QueryContext(ctx, query, int64Args(ids)...)
+	rows, err := db.QueryContext(ctx, query, int64Args(ids)...)
 	if err != nil {
 		return err
 	}
@@ -677,6 +782,10 @@ func (r Repository) attachHostServices(ctx context.Context, hosts []Host) error 
 }
 
 func (r Repository) serviceHostOrders(ctx context.Context, serviceIDs []int64) (map[int64]map[int64]int64, error) {
+	return serviceHostOrders(ctx, r.db, serviceIDs)
+}
+
+func serviceHostOrders(ctx context.Context, db inboundQuerier, serviceIDs []int64) (map[int64]map[int64]int64, error) {
 	result := make(map[int64]map[int64]int64, len(serviceIDs))
 	if len(serviceIDs) == 0 {
 		return result, nil
@@ -686,7 +795,7 @@ func (r Repository) serviceHostOrders(ctx context.Context, serviceIDs []int64) (
 		`SELECT service_id, host_id, sort FROM service_hosts WHERE service_id IN (%s) ORDER BY service_id, sort, host_id`,
 		placeholders(len(serviceIDs)),
 	)
-	rows, err := r.db.QueryContext(ctx, query, int64Args(serviceIDs)...)
+	rows, err := db.QueryContext(ctx, query, int64Args(serviceIDs)...)
 	if err != nil {
 		return nil, err
 	}

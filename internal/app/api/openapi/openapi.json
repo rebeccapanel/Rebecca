@@ -1318,14 +1318,47 @@
           "Services"
         ],
         "summary": "Create service",
-        "description": "Create a service, assign hosts, assign admins, and persist all changes transactionally.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin. Listing/detail respects service visibility. Service mutation, admin limits, reset, and auto-inbound actions require sudo/full_access.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Create a service with its host and admin assignments in one transaction. Requires full access or sudo with Services permission. Optional `composite_hosts` groups reference hosts assigned in this request. Omit group IDs on creation. Omitting the array or sending `[]` creates no groups. Invalid input, including `null`, returns 400. A duplicate service name returns 409.",
         "requestBody": {
-          "$ref": "#/components/requestBodies/JSON"
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {"$ref": "#/components/schemas/ServiceWrite"},
+                  {
+                    "type": "object",
+                    "required": ["name", "hosts"],
+                    "properties": {
+                      "composite_hosts": {"type": "array", "items": {"not": {"required": ["id"]}}}
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "name": "Europe",
+                "hosts": [{"host_id": 11}, {"host_id": 12}, {"host_id": 13}],
+                "composite_hosts": [{
+                  "name": "Europe Auto",
+                  "members": [
+                    {"host_id": 11, "mode": "inherit"},
+                    {"host_id": 12, "mode": "inherit"},
+                    {"host_id": 13, "mode": "inherit"}
+                  ],
+                  "strategy": "roundRobin",
+                  "fallback_host_id": 12,
+                  "other_clients": "expand"
+                }]
+              }
+            }
+          }
         },
         "responses": {
           "201": {
-            "$ref": "#/components/responses/JSON"
-          }
+            "$ref": "#/components/responses/ServiceDetail"
+          },
+          "400": {"$ref": "#/components/responses/Error"},
+          "409": {"$ref": "#/components/responses/Error"}
         },
         "operationId": "postV2Services"
       }
@@ -1336,7 +1369,7 @@
           "Services"
         ],
         "summary": "Get service",
-        "description": "Return service detail, assigned hosts, assigned admins, and service limit state.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin. Listing/detail respects service visibility. Service mutation, admin limits, reset, and auto-inbound actions require sudo/full_access.",
+        "description": "Return host assignments, admins and limits for a service visible to the authenticated admin. Global admins and admins with Hosts permission can read `composite_hosts` here. Other callers receive service details without that field.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ServiceID"
@@ -1344,7 +1377,7 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/JSON"
+            "$ref": "#/components/responses/ServiceDetail"
           }
         },
         "operationId": "getV2ServicesServiceId"
@@ -1354,19 +1387,44 @@
           "Services"
         ],
         "summary": "Update service",
-        "description": "Update service name, description, hosts, admin assignments, and enqueue config sync when hosts change.\n\nAuthentication: send `Authorization: Bearer <api_key>` for bots and third-party integrations. Create personal admin API keys from My Account -> API Keys; each key inherits the owner admin permissions and limits. The current dashboard JWT from `POST /api/admin/token` is also accepted for interactive dashboard sessions and for Swagger UI when opened from inside the panel.\n\nPermissions: Requires an authenticated admin. Listing/detail respects service visibility. Service mutation, admin limits, reset, and auto-inbound actions require sudo/full_access.\n\nRequest body: send JSON unless this operation explicitly declares multipart/form-data. Unknown fields are generally ignored only when the underlying handler is compatibility-oriented; business-rule violations return 400/403/409.\n\nSide effects: this is a mutation. Database writes are transactional where applicable; runtime-affecting changes enqueue node operations or call the node controller as documented by the route.",
+        "description": "Update the supplied service fields atomically. Requires full access or sudo with Services permission. Omit `composite_hosts` to preserve existing groups. An array replaces all groups in order, and `[]` clears them. Include each retained group's ID. Send `hosts` and `composite_hosts` together to change assignments and groups in one request. Changes to the service's active inbound tags trigger node synchronization. Invalid groups or `null` return 400. A duplicate service name or removing a host required by a preserved group returns 409.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ServiceID"
           }
         ],
         "requestBody": {
-          "$ref": "#/components/requestBodies/JSON"
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ServiceWrite"},
+              "examples": {
+                "replace": {
+                  "summary": "Keep group 7 and replace its members using configured host options",
+                  "value": {
+                    "composite_hosts": [{
+                      "id": 7,
+                      "name": "Europe Auto",
+                      "members": [
+                        {"host_id": 11, "mode": "pairs", "pairs": [{"address": "192.0.2.1", "sni": "a.example"}]},
+                        {"host_id": 12, "mode": "product", "addresses": ["192.0.2.2", "192.0.2.3"], "snis": ["b.example", "c.example"]}
+                      ],
+                      "strategy": "leastLoad",
+                      "monitoring": {"interval_seconds": 30, "sampling": 3, "timeout_seconds": 5},
+                      "other_clients": "omit"
+                    }]
+                  }
+                },
+                "clear": {"summary": "Remove all groups and keep the assigned hosts", "value": {"composite_hosts": []}}
+              }
+            }
+          }
         },
         "responses": {
           "200": {
-            "$ref": "#/components/responses/JSON"
-          }
+            "$ref": "#/components/responses/ServiceDetail"
+          },
+          "400": {"$ref": "#/components/responses/Error"},
+          "409": {"$ref": "#/components/responses/Error"}
         },
         "operationId": "putV2ServicesServiceId"
       },
@@ -5564,6 +5622,14 @@
       }
     },
     "responses": {
+      "ServiceDetail": {
+        "description": "Service details with ordered composite hosts when the caller can view them.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ServiceDetail"}
+          }
+        }
+      },
       "JSON": {
         "description": "JSON response. Exact object fields follow the dashboard-compatible Rebecca API response for the route.",
         "content": {
@@ -5610,6 +5676,146 @@
       }
     },
     "schemas": {
+      "ServiceWrite": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "description": {"type": "string", "nullable": true},
+          "usage_coefficient": {"type": "number", "minimum": 0.01, "maximum": 100},
+          "admin_ids": {"type": "array", "items": {"type": "integer", "format": "int64"}},
+          "hosts": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Service assignments. Each host ID must be unique. Sort defaults to the zero-based array position.",
+            "items": {
+              "type": "object",
+              "required": ["host_id"],
+              "properties": {
+                "host_id": {"type": "integer", "format": "int64", "minimum": 1},
+                "sort": {"type": "integer", "format": "int64", "nullable": true}
+              }
+            }
+          },
+          "composite_hosts": {
+            "type": "array",
+            "description": "Optional ordered replacement. On update, omission preserves the groups and [] clears all groups. The server rejects null. Members must belong to the service after any host assignment changes.",
+            "items": {"$ref": "#/components/schemas/CompositeHost"}
+          }
+        }
+      },
+      "ServiceDetail": {
+        "type": "object",
+        "required": ["id", "name", "host_ids"],
+        "properties": {
+          "id": {"type": "integer", "format": "int64"},
+          "name": {"type": "string"},
+          "host_ids": {"type": "array", "items": {"type": "integer", "format": "int64"}},
+          "composite_hosts": {
+            "type": "array",
+            "description": "Ordered groups, including their assigned IDs and normalized settings. Only visible to global admins or admins with Hosts permission and access to this service. An empty array means no groups.",
+            "items": {
+              "allOf": [
+                {"$ref": "#/components/schemas/CompositeHost"},
+                {"type": "object", "required": ["id", "monitoring", "show_members_in_xray", "other_clients"]}
+              ]
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "CompositeHost": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "members", "strategy"],
+        "properties": {
+          "id": {
+            "type": "integer", "format": "int64", "minimum": 1,
+            "description": "Omit to create a group. On update, use an existing ID from this service at most once to keep that group."
+          },
+          "name": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Trimmed profile name without control characters."},
+          "members": {
+            "type": "array", "minItems": 2, "maxItems": 32,
+            "description": "Ordered, distinct hosts. A host may belong to multiple groups. Each group can generate up to 32 outbounds across all address, SNI and effective port combinations.",
+            "items": {"$ref": "#/components/schemas/CompositeHostMember"}
+          },
+          "strategy": {"type": "string", "enum": ["random", "roundRobin", "leastPing", "leastLoad"]},
+          "fallback_host_id": {
+            "type": "integer", "format": "int64", "minimum": 1,
+            "description": "Optional member host ID. The first eligible outbound of this member is the fallback. Selecting a fallback requires monitoring."
+          },
+          "monitoring": {"$ref": "#/components/schemas/CompositeHostMonitoring"},
+          "show_members_in_xray": {
+            "type": "boolean", "default": false,
+            "description": "Also include standalone members alongside the combined Xray profile."
+          },
+          "other_clients": {
+            "type": "string", "enum": ["expand", "omit"], "default": "expand",
+            "description": "For other formats, expand includes standalone members and omit skips them. For either visibility setting, a shared member appears if any matching group allows it. Standalone entries keep normal host rotation and appear once per effective port."
+          }
+        }
+      },
+      "CompositeHostMember": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id", "mode"],
+        "description": "Choose raw host options before variable and wildcard expansion. Use configured addresses and effective SNI values, including inherited inbound names. Choose an SNI only when the host has SNI options. Each selected combination produces an outbound per effective port.",
+        "properties": {
+          "host_id": {
+            "type": "integer", "format": "int64", "minimum": 1,
+            "description": "Assigned host using VLESS, VMess, Trojan, Shadowsocks or Hysteria. The inbound tag `info` is reserved, ignoring case and surrounding whitespace. A temporarily disabled host can remain a member."
+          },
+          "mode": {
+            "type": "string", "enum": ["inherit", "pairs", "product"],
+            "description": "inherit uses normal host rotation. pairs selects specific address and SNI combinations. product combines every selected address with every selected SNI."
+          },
+          "pairs": {
+            "type": "array", "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["address"],
+              "properties": {
+                "address": {"type": "string", "minLength": 1},
+                "sni": {"type": "string", "minLength": 1, "description": "Required when the host has SNI options."}
+              }
+            }
+          },
+          "addresses": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "snis": {
+            "type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1},
+            "description": "For product mode, send a non-empty list exactly when the host has SNI options."
+          }
+        },
+        "oneOf": [
+          {"properties": {"mode": {"enum": ["inherit"]}, "pairs": {"maxItems": 0}, "addresses": {"maxItems": 0}, "snis": {"maxItems": 0}}},
+          {"required": ["pairs"], "properties": {"mode": {"enum": ["pairs"]}, "pairs": {"minItems": 1}, "addresses": {"maxItems": 0}, "snis": {"maxItems": 0}}},
+          {"required": ["addresses"], "properties": {"mode": {"enum": ["product"]}, "pairs": {"maxItems": 0}, "addresses": {"minItems": 1}}}
+        ]
+      },
+      "CompositeHostMonitoring": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "leastPing, leastLoad and an explicit fallback require monitoring. Otherwise probes default to off unless enabled or configured. When disabled, omit all other monitoring settings.",
+        "properties": {
+          "enabled": {"type": "boolean"},
+          "url": {
+            "type": "string", "format": "uri",
+            "description": "HTTP or HTTPS probe URL without credentials or fragment. Defaults to https://www.google.com/generate_204 when enabled."
+          },
+          "interval_seconds": {
+            "type": "integer", "minimum": 1, "maximum": 9223372036,
+            "description": "Defaults to 30 when enabled. leastLoad requires at least 10 seconds and twice the sampling window must fit in a signed 64-bit duration in nanoseconds."
+          },
+          "sampling": {
+            "type": "integer", "minimum": 1, "maximum": 512,
+            "description": "leastLoad only. Defaults to 3 samples. The sample count multiplied by the number of expanded outbounds must not exceed 1024."
+          },
+          "timeout_seconds": {
+            "type": "integer", "minimum": 1, "maximum": 9223372036,
+            "description": "leastLoad only. Defaults to 5 seconds."
+          }
+        }
+      },
       "OperatorMetadata": {
         "type": "object",
         "required": ["ip"],

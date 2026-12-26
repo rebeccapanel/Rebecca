@@ -19,6 +19,10 @@ type MutationRecorder func(context.Context, *sql.Tx, Mutation) error
 // RollbackMarker updates the source action in the same transaction as its restore.
 type RollbackMarker func(context.Context, *sql.Tx, int64) error
 
+// CompositeHostValidator checks subscription dependencies in the same
+// transaction, after all target changes and host replacements are complete.
+type CompositeHostValidator func(context.Context, *sql.Tx) error
+
 type Mutation struct {
 	ActionType   string
 	ResourceType string
@@ -206,7 +210,7 @@ func (r Repository) captureMutationForRecordTx(ctx context.Context, tx *sql.Tx, 
 }
 
 func (r Repository) RestoreMutationSnapshot(ctx context.Context, originalActionID int64, expectedAfterHash string, before MutationSnapshot, configPatches []ConfigPatch) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -243,6 +247,9 @@ func (r Repository) RestoreMutationSnapshot(ctx context.Context, originalActionI
 }
 
 func (r Repository) recordMutationTx(ctx context.Context, tx *sql.Tx, mutation Mutation) error {
+	if err := r.validateCompositeHostsTx(ctx, tx); err != nil {
+		return err
+	}
 	if r.options.MutationRecorder == nil {
 		return nil
 	}
@@ -392,6 +399,9 @@ func (r Repository) restoreMutationSnapshotTx(ctx context.Context, tx *sql.Tx, s
 	if err := restoreInboundHostsTx(ctx, tx, snapshot, current); err != nil {
 		return err
 	}
+	if err := r.validateCompositeHostsTx(ctx, tx); err != nil {
+		return err
+	}
 	if len(targetIDs) > 0 {
 		if err := r.enqueueSyncForTargetsTx(ctx, tx, targetIDs); err != nil {
 			return err
@@ -410,42 +420,72 @@ func restoreInboundHostsTx(ctx context.Context, tx *sql.Tx, snapshot MutationSna
 	if len(snapshot.HostTags) == 0 && snapshot.InboundTag == "" {
 		return nil
 	}
-	tags := append([]string(nil), snapshot.HostTags...)
-	if snapshot.InboundTag != "" {
-		tags = append(tags, snapshot.InboundTag)
+	// Deleting and reinserting surviving hosts would cascade-delete My Hosts
+	// preferences. Only remove IDs that were added by the action being undone.
+	retained := make(map[int64]bool, len(snapshot.Hosts))
+	for _, host := range snapshot.Hosts {
+		retained[host.ID] = false
 	}
-	tags = uniqueSortedStrings(tags)
-	placeholders := sqlPlaceholders(len(tags))
-	args := stringSliceToAny(tags)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM service_hosts WHERE host_id IN (SELECT id FROM hosts WHERE inbound_tag IN (`+placeholders+`))`, args...); err != nil {
-		return err
+	var currentIDs, removedIDs []int64
+	for _, host := range current.Hosts {
+		currentIDs = append(currentIDs, host.ID)
+		if _, restoring := retained[host.ID]; restoring {
+			retained[host.ID] = true
+		} else {
+			removedIDs = append(removedIDs, host.ID)
+		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM hosts WHERE inbound_tag IN (`+placeholders+`)`, args...); err != nil {
-		return err
-	}
-	if snapshot.InboundTag != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM inbounds WHERE tag = ?`, snapshot.InboundTag); err != nil {
+	if len(currentIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM service_hosts WHERE host_id IN (`+sqlPlaceholders(len(currentIDs))+`)`, int64SliceToAny(currentIDs)...); err != nil {
 			return err
 		}
-		if snapshot.Inbound != nil {
-			uplink, downlink := snapshot.Inbound.Uplink, snapshot.Inbound.Downlink
-			if current.Inbound != nil {
-				uplink, downlink = current.Inbound.Uplink, current.Inbound.Downlink
-			}
-			coefficient := normalizedInboundUsageCoefficient(snapshot.Inbound.UsageCoefficient)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO inbounds (id, tag, uplink, downlink, usage_coefficient) VALUES (?, ?, ?, ?, ?)`, snapshot.Inbound.ID, snapshot.Inbound.Tag, uplink, downlink, coefficient); err != nil {
-				return err
-			}
+	}
+	if len(removedIDs) > 0 {
+		// SQLite connections may run without foreign key enforcement.
+		placeholders, ids := sqlPlaceholders(len(removedIDs)), int64SliceToAny(removedIDs)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM admin_host_preferences WHERE host_id IN (`+placeholders+`)`, ids...); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM hosts WHERE id IN (`+placeholders+`)`, ids...); err != nil {
+			return err
 		}
 	}
+	if snapshot.InboundTag != "" {
+		var err error
+		inbound := snapshot.Inbound
+		switch {
+		case inbound == nil:
+			_, err = tx.ExecContext(ctx, `DELETE FROM inbounds WHERE tag = ?`, snapshot.InboundTag)
+		case current.Inbound != nil:
+			// Keep live traffic counters and references from surviving hosts.
+			_, err = tx.ExecContext(ctx, `UPDATE inbounds SET id = ?, usage_coefficient = ? WHERE tag = ?`,
+				inbound.ID, normalizedInboundUsageCoefficient(inbound.UsageCoefficient), snapshot.InboundTag)
+		default:
+			_, err = tx.ExecContext(ctx, `INSERT INTO inbounds (id, tag, uplink, downlink, usage_coefficient) VALUES (?, ?, ?, ?, ?)`,
+				inbound.ID, inbound.Tag, inbound.Uplink, inbound.Downlink, normalizedInboundUsageCoefficient(inbound.UsageCoefficient))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	columns := []string{
+		"inbound_tag", "remark", "address", "dns_primary", "dns_secondary", "address_options", "address_selection_mode", "address_ttl_seconds",
+		"port", "path", "sni", "sni_options", "sni_selection_mode", "sni_ttl_seconds", "host", "host_options", "host_selection_mode",
+		"host_ttl_seconds", "security", "alpn", "fingerprint", "verify_peer_cert_by_name", "pinned_peer_cert_sha256", "host_encryption",
+		"allowinsecure", "is_disabled", "mux_enable", "fragment_setting", "noise_setting", "finalmask", "random_user_agent", "use_sni_as_host", "client_settings", "xray_json_template",
+	}
+	insert := `INSERT INTO hosts (` + strings.Join(columns, ", ") + `, id) VALUES (` + sqlPlaceholders(len(columns)+1) + `)`
+	update := `UPDATE hosts SET ` + strings.Join(columns, " = ?, ") + ` = ? WHERE id = ?`
 	for _, host := range snapshot.Hosts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO hosts (
-			id, inbound_tag, remark, address, dns_primary, dns_secondary, address_options, address_selection_mode, address_ttl_seconds,
-			port, path, sni, sni_options, sni_selection_mode, sni_ttl_seconds, host, host_options, host_selection_mode,
-			host_ttl_seconds, security, alpn, fingerprint, verify_peer_cert_by_name, pinned_peer_cert_sha256, host_encryption, allowinsecure, is_disabled, mux_enable, fragment_setting, noise_setting, finalmask,
-			random_user_agent, use_sni_as_host, client_settings, xray_json_template
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			host.ID, host.InboundTag, host.Remark, host.Address, host.DNSPrimary, host.DNSSecondary, nullableString(host.AddressOptions), host.AddressMode, nullableInt64(host.AddressTTL), nullableInt64(host.Port), nullableString(host.Path), nullableString(host.SNI), nullableString(host.SNIOptions), host.SNIMode, nullableInt64(host.SNITTL), nullableString(host.Host), nullableString(host.HostOptions), host.HostMode, nullableInt64(host.HostTTL), host.Security, host.ALPN, host.Fingerprint, host.VerifyPeerCertByName, host.PinnedPeerCertSHA256, host.HostEncryption, nullableBool(host.AllowInsecure), boolToDB(host.IsDisabled), boolToDB(host.MuxEnable), nullableString(host.FragmentSetting), nullableString(host.NoiseSetting), nullableString(host.FinalMask), boolToDB(host.RandomUserAgent), boolToDB(host.UseSNIAsHost), nullableString(host.ClientSettings), nullableString(host.XrayJSONTemplate)); err != nil {
+		statement := insert
+		if retained[host.ID] {
+			statement = update
+		}
+		if _, err := tx.ExecContext(ctx, statement,
+			host.InboundTag, host.Remark, host.Address, host.DNSPrimary, host.DNSSecondary, nullableString(host.AddressOptions), host.AddressMode, nullableInt64(host.AddressTTL),
+			nullableInt64(host.Port), nullableString(host.Path), nullableString(host.SNI), nullableString(host.SNIOptions), host.SNIMode, nullableInt64(host.SNITTL), nullableString(host.Host), nullableString(host.HostOptions), host.HostMode,
+			nullableInt64(host.HostTTL), host.Security, host.ALPN, host.Fingerprint, host.VerifyPeerCertByName, host.PinnedPeerCertSHA256, host.HostEncryption,
+			nullableBool(host.AllowInsecure), boolToDB(host.IsDisabled), boolToDB(host.MuxEnable), nullableString(host.FragmentSetting), nullableString(host.NoiseSetting), nullableString(host.FinalMask), boolToDB(host.RandomUserAgent), boolToDB(host.UseSNIAsHost), nullableString(host.ClientSettings), nullableString(host.XrayJSONTemplate), host.ID); err != nil {
 			return err
 		}
 	}

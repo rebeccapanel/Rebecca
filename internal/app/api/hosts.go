@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	adminapp "github.com/rebeccapanel/rebecca/internal/app/admin"
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
 	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
@@ -248,6 +251,16 @@ func (s *Server) handleHostsRoot(w http.ResponseWriter, r *http.Request) {
 			return s.modifyHosts(r, payload)
 		})
 		if err != nil {
+			// A shared host can be assigned to services outside the editor's scope.
+			principal, _ := r.Context().Value(adminContextKey).(adminPrincipal)
+			admin := principal.Context.Admin
+			if !admin.Role.IsGlobal() && errors.Is(err, compositehost.ErrInvalid) {
+				var conflict *userapp.CompositeHostConflict
+				if !errors.As(err, &conflict) || s.ensureServiceVisible(r.Context(), conflict.ServiceID, admin) != nil {
+					writeError(w, http.StatusConflict, "Host is required by a composite host")
+					return
+				}
+			}
 			writeServiceError(w, err)
 			return
 		}
@@ -338,15 +351,19 @@ func requireHostsPermission(r *http.Request) error {
 }
 
 func (s *Server) listHostsGrouped(r *http.Request) (map[string][]hostResponse, error) {
-	tags, err := s.manageableInboundTags(r)
-	if err != nil {
-		return nil, err
-	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := xrayconfig.LockConfigReadTx(r.Context(), tx, s.dialect); err != nil {
+		return nil, err
+	}
+	protocols, err := s.hostInboundProtocolsTx(r.Context(), tx)
+	if err != nil {
+		return nil, err
+	}
+	tags := sortedMapKeys(protocols)
 	for _, tag := range tags {
 		if err := ensureHostInboundRecordTx(r.Context(), tx, tag); err != nil {
 			return nil, err
@@ -384,24 +401,6 @@ func (s *Server) attachHostTags(ctx context.Context, grouped map[string][]hostRe
 }
 
 func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) (map[string][]hostResponse, error) {
-	tags, err := s.manageableInboundTags(r)
-	if err != nil {
-		return nil, err
-	}
-	tagSet := make(map[string]bool, len(tags))
-	for _, tag := range tags {
-		tagSet[tag] = true
-	}
-	for inboundTag := range payload {
-		if !tagSet[inboundTag] {
-			return nil, statusError{status: http.StatusBadRequest, detail: fmt.Sprintf("Inbound %s doesn't exist", inboundTag)}
-		}
-	}
-	inboundProtocols := make(map[string]string, len(payload))
-	for inboundTag := range payload {
-		inboundProtocols[inboundTag] = s.hostInboundProtocol(r.Context(), inboundTag)
-	}
-
 	allKeptIDs := make(map[int64]bool)
 	for _, hosts := range payload {
 		for _, host := range hosts {
@@ -412,11 +411,21 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 	}
 
 	inboundTags := sortedMapKeys(payload)
-	tx, err := s.db.BeginTx(r.Context(), nil)
+	tx, err := xrayconfig.BeginConfigWrite(r.Context(), s.db, s.dialect)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	// A pending inbound edit may have removed the tag or changed its protocol.
+	inboundProtocols, err := s.hostInboundProtocolsTx(r.Context(), tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, tag := range inboundTags {
+		if _, ok := inboundProtocols[tag]; !ok {
+			return nil, statusError{status: http.StatusBadRequest, detail: fmt.Sprintf("Inbound %s doesn't exist", tag)}
+		}
+	}
 	var before xrayconfig.MutationSnapshot
 	if s.recentActionsEnabled {
 		before, err = s.configRepo.CaptureMutationSnapshotTx(r.Context(), tx, xrayconfig.SnapshotScope{HostTags: inboundTags})
@@ -432,6 +441,11 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 			return nil, err
 		}
 		if err := s.replaceHostsForInboundTx(r, tx, inboundTag, inboundProtocols[inboundTag], payload[inboundTag], allKeptIDs, affectedServices, beforeServiceTags); err != nil {
+			return nil, err
+		}
+	}
+	if len(affectedServices) > 0 {
+		if err := userapp.ValidateCompositeHostsTx(r.Context(), tx, slices.Sorted(maps.Keys(affectedServices))); err != nil {
 			return nil, err
 		}
 	}
@@ -462,7 +476,7 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 }
 
 func (s *Server) updateHostStatus(r *http.Request, hostID int64, disabled bool) (hostResponse, error) {
-	tx, err := s.db.BeginTx(r.Context(), nil)
+	tx, err := xrayconfig.BeginConfigWrite(r.Context(), s.db, s.dialect)
 	if err != nil {
 		return hostResponse{}, err
 	}
@@ -600,14 +614,6 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 	return nil
 }
 
-func (s *Server) hostInboundProtocol(ctx context.Context, tag string) string {
-	inbound, err := s.configRepo.GetInbound(ctx, tag)
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(strings.TrimSpace(fmt.Sprint(inbound["protocol"])))
-}
-
 func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string) hostPayload {
 	if protocol == "wireguard" {
 		if payload.DNSPrimary = strings.TrimSpace(payload.DNSPrimary); payload.DNSPrimary == "" {
@@ -650,36 +656,28 @@ func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string)
 	return payload
 }
 
-func (s *Server) manageableInboundTags(r *http.Request) ([]string, error) {
-	tags, err := queryRegisteredInboundTags(r.Context(), s.db)
+func (s *Server) hostInboundProtocolsTx(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
+	tags, err := queryRegisteredInboundTags(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	inbounds, err := s.configRepo.FullInbounds(r.Context())
+	protocols, err := s.configRepo.ManageableInboundProtocolsTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	tagSet := make(map[string]bool)
+	// Keep registered tags without a stored config, as before. A configured
+	// protocol that does not support hosts always takes precedence.
 	for _, tag := range tags {
-		tagSet[tag] = true
-	}
-	blocked := make(map[string]bool)
-	for _, inbound := range inbounds {
-		if tag, ok := inbound["tag"].(string); ok {
-			if tag = strings.TrimSpace(tag); tag != "" {
-				if !xrayconfig.InboundSupportsHosts(fmt.Sprint(inbound["protocol"])) {
-					blocked[tag] = true
-					delete(tagSet, tag)
-					continue
-				}
-				if blocked[tag] {
-					continue
-				}
-				tagSet[tag] = true
-			}
+		if _, ok := protocols[tag]; !ok {
+			protocols[tag] = ""
 		}
 	}
-	return sortedMapKeys(tagSet), nil
+	for tag, protocol := range protocols {
+		if protocol != "" && !xrayconfig.InboundSupportsHosts(protocol) {
+			delete(protocols, tag)
+		}
+	}
+	return protocols, nil
 }
 
 func queryRegisteredInboundTags(ctx context.Context, db queryer) ([]string, error) {
