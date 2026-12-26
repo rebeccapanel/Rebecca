@@ -102,7 +102,7 @@ func applyHostLinkSettings(effective ResolvedInbound, host Host) {
 }
 
 func mergeHostFieldsFold(base, override map[string]any) map[string]any {
-	result := make(map[string]any, len(base)+len(override))
+	result := make(map[string]any, max(len(base), len(override)))
 	for name, value := range base {
 		if !hasHostHeader(override, name) {
 			result[name] = value
