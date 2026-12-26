@@ -1212,6 +1212,17 @@ func isXrayPublicDestination(value string) bool {
 	return strings.TrimSpace(value) != "" && !isXrayPrivateDestination(value)
 }
 
+// Xray's outbound TLS check uses IP address properties, not the broader
+// special-use address list used by the configuration diagnostics.
+func AllowsPlaintextDestination(value string) bool {
+	host := strings.TrimSpace(value)
+	if address, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		address = address.Unmap()
+		return address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast()
+	}
+	return host != "" && isXrayPrivateDestination(host)
+}
+
 func isXrayPrivateDestination(value string) bool {
 	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
 	if host == "" {
@@ -2296,7 +2307,8 @@ func (c *Config) resolveInbound(inbound map[string]any) (ResolvedInbound, error)
 		resolved["port"] = inbound["port"]
 	}
 	if protocol == "vless" {
-		if encryption := jsonvalue.FirstNonEmpty(settings["encryption"]); encryption != "" {
+		resolved["encrypted"] = VLESSEncrypted(settings)
+		if encryption := VLESSClientEncryption(settings); encryption != "" {
 			resolved["encryption"] = encryption
 		}
 		if flow, configured := settings["flow"]; configured {
@@ -2327,8 +2339,7 @@ func (c *Config) resolveInbound(inbound map[string]any) (ResolvedInbound, error)
 	if len(stream) == 0 {
 		return resolved, nil
 	}
-	network := streamNetwork(stream)
-	networkSettings := mapValue(stream[NetworkSettingsKey(network)])
+	network, networkSettings := HostTransport(stream)
 	security := strings.ToLower(jsonvalue.String(stream["security"]))
 	securitySettings := mapValue(stream[security+"Settings"])
 	securityMeta := mapValue(securitySettings["settings"])
@@ -2338,6 +2349,7 @@ func (c *Config) resolveInbound(inbound map[string]any) (ResolvedInbound, error)
 	switch security {
 	case "tls":
 		resolved["tls"] = "tls"
+		resolved["echDNS"] = strings.Contains(jsonvalue.FirstNonEmpty(securityMeta["echConfigList"], securitySettings["echConfigList"]), "://")
 		if fp := jsonvalue.FirstNonEmpty(securityMeta["fingerprint"], securitySettings["fingerprint"]); fp != "" {
 			resolved["fp"] = fp
 		}
@@ -2359,7 +2371,7 @@ func (c *Config) resolveInbound(inbound map[string]any) (ResolvedInbound, error)
 			sni = jsonvalue.NonEmptyStrings(jsonvalue.FirstNonEmpty(securityMeta["serverName"], securitySettings["serverName"], securityMeta["sni"], securitySettings["sni"]))
 		}
 		resolved["sni"] = sni
-		pbk := jsonvalue.FirstNonEmpty(securityMeta["publicKey"], securitySettings["publicKey"], securityMeta["public_key"], securitySettings["public_key"])
+		pbk := jsonvalue.FirstNonEmpty(securityMeta["password"], securityMeta["publicKey"], securitySettings["password"], securitySettings["publicKey"], securityMeta["public_key"], securitySettings["public_key"])
 		if pbk == "" {
 			privateKey := jsonvalue.FirstNonEmpty(securitySettings["privateKey"], securityMeta["privateKey"])
 			if privateKey == "" {
@@ -2372,16 +2384,7 @@ func (c *Config) resolveInbound(inbound map[string]any) (ResolvedInbound, error)
 			pbk = derived
 		}
 		resolved["pbk"] = pbk
-		sids := stringList(securitySettings["shortIds"])
-		if len(sids) == 0 {
-			sids = stringList(securitySettings["shortId"])
-		}
-		if len(sids) == 0 {
-			sids = stringList(securityMeta["shortIds"])
-		}
-		if len(sids) == 0 {
-			sids = stringList(securityMeta["shortId"])
-		}
+		sids := RealityShortIDs(securitySettings)
 		resolved["sids"] = sids
 		if len(sids) > 0 {
 			resolved["sid"] = sids[0]
@@ -2504,7 +2507,7 @@ func migrateStreamSettings(stream map[string]any, useVerifyPeerCertByName bool) 
 		header := mapValue(tcp["header"])
 		request := mapValue(header["request"])
 		headers := mapValue(request["headers"])
-		if host := jsonvalue.String(headers["Host"]); host != "" {
+		if host, ok := headers["Host"].(string); ok && host != "" {
 			headers["Host"] = []any{host}
 			request["headers"] = headers
 			header["request"] = request
@@ -2606,6 +2609,7 @@ func applyNetworkSettings(resolved ResolvedInbound, network string, settings map
 			return errors.New("for path and host must be list, not str")
 		}
 		resolved["path"] = firstStringList(pathRaw)
+		resolved["paths"] = stringList(pathRaw)
 		resolved["host"] = stringList(hostRaw)
 	case "ws":
 		pathRaw := settings["path"]
@@ -2635,6 +2639,7 @@ func applyNetworkSettings(resolved ResolvedInbound, network string, settings map
 		resolved["path"] = jsonvalue.String(settings["path"])
 		resolved["host"] = stringList(settings["host"])
 	case "splithttp", "xhttp":
+		resolved["downloadSettings"] = len(mapValue(settings["downloadSettings"])) != 0
 		resolved["path"] = jsonvalue.String(settings["path"])
 		resolved["host"] = stringList(settings["host"])
 		for _, key := range []string{
@@ -2648,7 +2653,12 @@ func applyNetworkSettings(resolved ResolvedInbound, network string, settings map
 		}
 		jsonvalue.CopyOptional(resolved, "sessionIDPlacement", settings, "sessionPlacement")
 		jsonvalue.CopyOptional(resolved, "sessionIDKey", settings, "sessionKey")
+	case "masque":
+		resolved["path"] = jsonvalue.String(settings["path"])
+		resolved["host"] = stringList(settings["host"])
+		copyOptional(resolved, "xmux", settings)
 	case "kcp":
+		copyOptional(resolved, "mtu", settings)
 		header := mapValue(settings["header"])
 		resolved["header_type"] = jsonvalue.String(header["type"])
 		resolved["path"] = jsonvalue.String(settings["seed"])

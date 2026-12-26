@@ -1915,8 +1915,7 @@ func singBoxVMessOutbound(link string, tag string) (map[string]any, bool) {
 	query.Set("type", jsonvalue.FirstNonEmpty(payload["net"], "tcp"))
 	query.Set("security", jsonvalue.String(payload["tls"]))
 	query.Set("headerType", jsonvalue.String(payload["type"]))
-	query.Set("path", jsonvalue.String(payload["path"]))
-	query.Set("host", jsonvalue.String(payload["host"]))
+	setVMessTransport(query, payload)
 	query.Set("sni", jsonvalue.FirstNonEmpty(payload["sni"], payload["host"]))
 	query.Set("fp", jsonvalue.String(payload["fp"]))
 	query.Set("cs", jsonvalue.FirstNonEmpty(payload["cs"], payload["cipherSuites"]))
@@ -2421,20 +2420,25 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 		mux["enabled"] = true
 		outbound["mux"] = mux
 	}
-	if err := ValidateHostClientSettings(metadata.ClientSettings); err != nil {
+	if err := (hostSettingsValidator{stored: true}).validate(metadata.ClientSettings); err != nil {
 		return err
 	}
-	applyHostClientSettings(outbound, metadata.ClientSettings)
+	applyHostClientSettingsForDialect(outbound, metadata.ClientSettings, current)
 	return nil
 }
 
 func (m ConfigLinkMetadata) usesMuxTemplate(outbound map[string]any) bool {
-	return m.MuxEnabled && !v2rayOutboundUsesVision(outbound)
+	// Legacy Vision hosts remain unchanged. An explicit XUDP pool can
+	// opt in to UDP multiplexing, but the server never accepts TCP mux.
+	return m.MuxEnabled && (!v2rayOutboundUsesVision(outbound) || hostVisionUDPMux(mapValue(m.ClientSettings["mux"])))
 }
 
 func v2rayOutboundUsesVision(outbound map[string]any) bool {
 	if !strings.EqualFold(jsonvalue.String(outbound["protocol"]), "vless") {
 		return false
+	}
+	if normalizeFlowForServer(jsonvalue.String(mapValue(outbound["settings"])["flow"])) == "xtls-rprx-vision" {
+		return true
 	}
 	for _, server := range listOfMaps(mapValue(outbound["settings"])["vnext"]) {
 		for _, user := range listOfMaps(server["users"]) {
@@ -2618,6 +2622,9 @@ func v2rayMasqueOutbound(parsed *url.URL) (string, map[string]any, bool) {
 	query := parsed.Query()
 	query.Set("security", "tls")
 	masqueSettings := map[string]any{"user": user, "pass": pass}
+	if host := query.Get("host"); host != "" {
+		masqueSettings["host"] = host
+	}
 	if path := query.Get("path"); path != "" {
 		masqueSettings["path"] = path
 	}
@@ -2797,8 +2804,7 @@ func v2rayHysteriaOutbound(parsed *url.URL) (string, map[string]any, bool) {
 		tlsQuery.Set("pcs", pin)
 	}
 	hysteriaSettings := map[string]any{
-		"version":        version,
-		"udpIdleTimeout": 60,
+		"version": version,
 	}
 	if auth := outboundsubapp.DecodedURLUserInfo(parsed.User); auth != "" {
 		hysteriaSettings["auth"] = auth
@@ -2839,6 +2845,17 @@ func v2rayHysteriaOutbound(parsed *url.URL) (string, map[string]any, bool) {
 		"streamSettings": stream,
 	}
 	return v2rayLinkRemark(parsed), outbound, true
+}
+
+func setVMessTransport(query url.Values, payload map[string]any) {
+	query.Set("path", jsonvalue.String(payload["path"]))
+	query.Set("host", jsonvalue.String(payload["host"]))
+	if network := query.Get("type"); network == "grpc" || network == "gun" {
+		query.Set("serviceName", jsonvalue.FirstNonEmpty(payload["serviceName"], payload["path"]))
+		query.Set("authority", jsonvalue.FirstNonEmpty(payload["authority"], payload["host"]))
+		query.Set("mode", jsonvalue.FirstNonEmpty(payload["mode"], payload["type"]))
+	}
+	query.Set("heartbeatPeriod", jsonvalue.String(payload["heartbeatPeriod"]))
 }
 
 func v2rayVMessOutbound(link string, current bool) (string, map[string]any, bool) {
@@ -2884,8 +2901,7 @@ func v2rayVMessOutbound(link string, current bool) (string, map[string]any, bool
 	} else {
 		query.Set("headerType", jsonvalue.String(payload["type"]))
 	}
-	query.Set("path", jsonvalue.String(payload["path"]))
-	query.Set("host", jsonvalue.String(payload["host"]))
+	setVMessTransport(query, payload)
 	query.Set("sni", jsonvalue.FirstNonEmpty(payload["sni"], payload["host"]))
 	query.Set("fp", jsonvalue.String(payload["fp"]))
 	query.Set("cs", jsonvalue.FirstNonEmpty(payload["cs"], payload["cipherSuites"]))
@@ -2940,7 +2956,11 @@ func v2rayStreamSettingsForDialect(query url.Values, current bool) map[string]an
 			settings["path"] = path
 		}
 		if host := query.Get("host"); host != "" {
-			settings["headers"] = map[string]any{"Host": host}
+			if current {
+				settings["host"] = host
+			} else {
+				settings["headers"] = map[string]any{"Host": host}
+			}
 		}
 		if heartbeat := jsonvalue.Int(query.Get("heartbeatPeriod")); heartbeat > 0 {
 			settings["heartbeatPeriod"] = heartbeat
@@ -3026,7 +3046,7 @@ func v2rayStreamSettingsForDialect(query url.Values, current bool) map[string]an
 				extraMap := map[string]any{}
 				for _, key := range []string{
 					"scMaxEachPostBytes", "scMinPostsIntervalMs",
-					"xPaddingBytes", "noGRPCHeader", "keepAlivePeriod", "xmux",
+					"xPaddingBytes", "noGRPCHeader", "h2Params", "xmux",
 					"xPaddingObfsMode", "xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "xPaddingMethod",
 					"uplinkHTTPMethod", "seqPlacement", "seqKey",
 					"uplinkDataPlacement", "uplinkDataKey", "uplinkChunkSize", "downloadSettings",
@@ -3298,10 +3318,10 @@ func xrayJSONCurrentFinalMaskCompatibilityError(link string, parsed *url.URL) er
 
 func xrayJSONCurrentFinalMaskValueCompatibilityError(finalMask map[string]any) error {
 	currentTypes := map[string]map[string]bool{
-		"tcp": {"header-custom": true, "fragment": true, "sudoku": true},
+		"tcp": {"header-custom": true, "fragment": true, "sudoku": true, "xmc": true},
 		"udp": {
 			"header-custom": true, "mkcp-legacy": true, "noise": true, "salamander": true,
-			"sudoku": true, "xdns": true, "xicmp": true, "realm": true,
+			"sudoku": true, "xdns": true, "xicmp": true, "realm": true, "udphop": true,
 		},
 	}
 	for family, supported := range currentTypes {
@@ -3311,7 +3331,7 @@ func xrayJSONCurrentFinalMaskValueCompatibilityError(finalMask map[string]any) e
 			if !supported[typeName] {
 				return fmt.Errorf("xray-json cannot represent unsupported FinalMask %s type %q", strings.ToUpper(family), typeName)
 			}
-			if family == "udp" && (typeName == "realm" || typeName == "xicmp") && index != 0 {
+			if family == "udp" && finalMaskFirstUDP(typeName) && index != 0 {
 				return fmt.Errorf("xray-json requires FinalMask UDP %s at index 0", typeName)
 			}
 			if family == "udp" && typeName == "sudoku" && index != len(masks)-1 {
@@ -3432,8 +3452,8 @@ func v2rayRealitySettings(query url.Values) map[string]any {
 	if pbk := query.Get("pbk"); pbk != "" {
 		settings["publicKey"] = pbk
 	}
-	if sid := query.Get("sid"); sid != "" {
-		settings["shortId"] = sid
+	if query.Has("sid") {
+		settings["shortId"] = query.Get("sid")
 	}
 	if spx := query.Get("spx"); spx != "" {
 		settings["spiderX"] = spx
@@ -3589,7 +3609,7 @@ func mergeCurrentGeneratedFinalMask(base, generated map[string]any, afterLeading
 			index = 0
 			if len(existing) > 0 {
 				typeName := strings.ToLower(strings.TrimSpace(jsonvalue.String(mapValue(existing[0])["type"])))
-				if typeName == "realm" || typeName == "xicmp" {
+				if finalMaskFirstUDP(typeName) {
 					index = 1
 				}
 			}
@@ -4299,8 +4319,7 @@ func clashVMessProxy(name string, parsed *url.URL) (map[string]any, bool) {
 	}
 	query := url.Values{}
 	query.Set("security", security)
-	query.Set("path", jsonvalue.String(payload["path"]))
-	query.Set("host", jsonvalue.String(payload["host"]))
+	setVMessTransport(query, payload)
 	query.Set("sni", jsonvalue.FirstNonEmpty(payload["sni"], payload["host"]))
 	query.Set("fp", jsonvalue.String(payload["fp"]))
 	query.Set("cs", jsonvalue.FirstNonEmpty(payload["cs"], payload["cipherSuites"]))

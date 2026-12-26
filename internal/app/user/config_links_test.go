@@ -203,6 +203,16 @@ func TestVMessShareLinkKeepsUnicodeRemark(t *testing.T) {
 	}
 }
 
+func TestHostPortRespectsProfileProtocol(t *testing.T) {
+	port := int64(8443)
+	for protocol, want := range map[string]int64{"gre": 47, "anyconnect": port, "sstp": port, "amneziawg": port} {
+		_, _, effective, ok := effectiveInboundForHost("", nil, ResolvedInbound{"protocol": protocol, "port": int64(47)}, Host{Address: "localhost", Port: &port})
+		if !ok || effective["port"] != want {
+			t.Errorf("%s: got port %v, want %d", protocol, effective["port"], want)
+		}
+	}
+}
+
 func TestHostRotationSelectionModes(t *testing.T) {
 	value := "one.example.com,two.example.com,one.example.com"
 	selected := selectHostRotationValue(10, "address", value, nil, "random", nil)
@@ -473,7 +483,7 @@ func TestBuildConfigLinksFallsBackToInboundTransportSettingsWhenHostUsesDefaults
 		"sni":           "inbound-sni.example.com",
 		"fp":            "chrome",
 		"alpn":          "h2,http/1.1",
-		"allowInsecure": "1",
+		"allowInsecure": "", // An explicit false clears the legacy inbound flag.
 	} {
 		if got := query.Get(key); got != expected {
 			t.Fatalf("expected query %s=%q, got %q link=%s", key, expected, got, links.Links[0])
@@ -1074,7 +1084,7 @@ func TestHysteriaHostFinalMaskRebuildsNativeShareFieldsAndLegacyMetadata(t *test
 		},
 	}
 	_, address, effective, ok := effectiveInboundForHost("user", map[string]string{}, inbound, host)
-	if !ok || effective["obfs"] != "salamander" || effective["obfs-password"] != "new" || effective["hysteria_gecko_packet_size"] != nil || effective["mport"] != "3000-4000" {
+	if !ok || effective["obfs"] != "gecko" || effective["obfs-password"] != "old" || effective["hysteria_gecko_packet_size"] != "512-1200" || effective["mport"] != "3000-4000" {
 		t.Fatalf("host FinalMask left stale Hysteria share fields: %#v", effective)
 	}
 	link, err := hysteriaShareLink(targetOrdinary, "hy", address, effective, map[string]any{"auth": "secret"})
@@ -1082,7 +1092,7 @@ func TestHysteriaHostFinalMaskRebuildsNativeShareFieldsAndLegacyMetadata(t *test
 		t.Fatal(err)
 	}
 	parsed, err := parseHysteria2ShareURL(link)
-	if err != nil || parsed.Query().Get("obfs") != "salamander" || !strings.Contains(parsed.Query().Get("mport"), "3000-4000") {
+	if err != nil || parsed.Query().Get("obfs") != "gecko" || !strings.Contains(parsed.Query().Get("mport"), "3000-4000") {
 		t.Fatalf("host FinalMask was not represented in native Hysteria fields: %s err=%v", link, err)
 	}
 
@@ -1651,7 +1661,7 @@ func TestShadowsocksClientLinkRejectsUnsupportedTransport(t *testing.T) {
 func TestShadowsocksClientLinkPreservesXHTTPKeepAlive(t *testing.T) {
 	link, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "xhttp", "tls": "tls",
-		"sni": "example.com", "path": "/ss", "keepAlivePeriod": 30,
+		"sni": "example.com", "path": "/ss", "xmux": map[string]any{"hKeepAlivePeriod": 30}, "keepAlivePeriod": 31,
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
 	if err != nil {
 		t.Fatal(err)
@@ -1661,7 +1671,7 @@ func TestShadowsocksClientLinkPreservesXHTTPKeepAlive(t *testing.T) {
 		t.Fatal(err)
 	}
 	extra := map[string]any{}
-	if err := json.Unmarshal([]byte(profile.TransportExtra.XHTTPExtra), &extra); err != nil || extra["keepAlivePeriod"] != float64(30) {
+	if err := json.Unmarshal([]byte(profile.TransportExtra.XHTTPExtra), &extra); err != nil || mapValue(extra["xmux"])["hKeepAlivePeriod"] != float64(30) || extra["keepAlivePeriod"] != nil {
 		t.Fatalf("XHTTP keepAlivePeriod was lost: extra=%#v err=%v", extra, err)
 	}
 }

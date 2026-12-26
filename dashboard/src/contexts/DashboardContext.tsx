@@ -1,3 +1,5 @@
+import type { HostClientInbound } from "utils/hostClientSettings";
+import type { FinalMaskObject } from "utils/finalmask";
 import { fetch } from "service/http";
 import type {
 	AdvancedUserActionPayload,
@@ -38,7 +40,8 @@ export type ProtocolType =
 	| "vless"
 	| "trojan"
 	| "shadowsocks"
-	| "hysteria";
+	| "hysteria"
+	| "masque";
 
 export type FilterUsageType = {
 	start?: string;
@@ -186,7 +189,9 @@ const normalizeUsersListResponse = (
 	};
 };
 
-export type InboundType = {
+export type InboundType = HostClientInbound & {
+	method?: string;
+	finalmask?: FinalMaskObject | null;
 	tag: string;
 	protocol: ProtocolType;
 	network: string;

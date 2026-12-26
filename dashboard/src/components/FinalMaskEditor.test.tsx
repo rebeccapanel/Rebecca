@@ -48,4 +48,41 @@ describe("FinalMaskEditor", () => {
 			settings: { client: [{}], server: [{}] },
 		});
 	});
+
+	it("shows only the host controls for inherited masks and MASQUE H3", () => {
+		const html = renderToStaticMarkup(
+			<ColorModeProvider>
+				<FinalMaskEditor
+					value={{
+						udp: [
+							{ type: "realm", settings: { ipMode: "dual", tlsConfig: {} } },
+						],
+						quicParams: {},
+					}}
+					onChange={() => undefined}
+					capabilities={getFinalMaskCapabilities({
+						client: true,
+						protocol: "masque",
+						network: "masque",
+						inherited: { udp: [{ type: "realm" }, { type: "salamander" }] },
+					})}
+				/>
+			</ColorModeProvider>,
+		);
+		expect(html).toContain("Inherited from inbound");
+		expect(html).toContain("Port mapping");
+		expect(html).toContain("disableGSO");
+		for (const field of [
+			"Realm URL",
+			"ECH server keys",
+			"Master key log",
+			"Private key",
+			"Reject unknown SNI",
+			"disableStatelessReset",
+			"disableChromeParrot",
+			"Maximum incoming streams",
+		]) {
+			expect(html).not.toContain(field);
+		}
+	});
 });

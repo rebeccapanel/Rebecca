@@ -8,7 +8,6 @@ import { Button } from "components/ui/button";
 import { Textarea } from "components/ui/textarea";
 import { Collapsible, CollapsibleContent } from "components/ui/collapsible";
 import { Badge } from "components/ui/badge";
-import { CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 
 import { cn } from "lib/cn";
@@ -16,6 +15,9 @@ import type { FC, ReactNode } from "react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	clientQuicFieldAllowed,
+	isFirstUdpMask,
+	sanitizeFinalMask,
 	type FinalMaskCapabilities,
 	type FinalMaskLayer,
 	type FinalMaskObject,
@@ -106,7 +108,7 @@ const TextField: FC<{
 }> = ({ label, value, onChange, placeholder }) => (
 	<Field>
 		<FieldLabel className="text-[0.875rem]">{label}</FieldLabel>
-		<Input value={textValue(value)} onChange={(event) => onChange(optionalText(event.target.value))} />
+		<Input placeholder={placeholder} value={textValue(value)} onChange={(event) => onChange(optionalText(event.target.value))} />
 	</Field>
 );
 
@@ -120,7 +122,7 @@ const NumberField: FC<{
 }> = ({ label, value, onChange, min = 0, max, placeholder }) => (
 	<Field>
 		<FieldLabel className="text-[0.875rem]">{label}</FieldLabel>
-		<Input type="number" min={min} max={max} value={textValue(value)} onChange={(event) => onChange(optionalNumber(event.target.value))} />
+		<Input type="number" placeholder={placeholder} min={min} max={max} value={textValue(value)} onChange={(event) => onChange(optionalNumber(event.target.value))} />
 	</Field>
 );
 
@@ -274,15 +276,13 @@ const FilterSettings: FC<{
 	</div>
 );
 
-const UDP_FIRST_TYPES = new Set(["realm", "xicmp"]);
-
-const normalizeUdpLayers = (layers: FinalMaskLayer[]) => {
-	const first = layers.find((layer) => UDP_FIRST_TYPES.has(layer.type));
+const normalizeUdpLayers = (layers: FinalMaskLayer[], client?: boolean) => {
+	const first = layers.find((layer) => isFirstUdpMask(layer.type, client));
 	const sudoku = layers.find((layer) => layer.type === "sudoku");
 	return [
 		...(first ? [first] : []),
 		...layers.filter(
-			(layer) => !UDP_FIRST_TYPES.has(layer.type) && layer.type !== "sudoku",
+			(layer) => !isFirstUdpMask(layer.type, client) && layer.type !== "sudoku",
 		),
 		...(sudoku ? [sudoku] : []),
 	];
@@ -291,7 +291,9 @@ const normalizeUdpLayers = (layers: FinalMaskLayer[]) => {
 export const createFinalMaskLayer = (
 	direction: Direction,
 	type: string,
+	client?: boolean,
 ): FinalMaskLayer => {
+	if (client && type === "udphop") return { type, settings: { mode: "intervalRemote", interval: 30 } };
 	if (type === "fragment") {
 		return {
 			type,
@@ -331,7 +333,7 @@ const StringArrayField: FC<{
 	return (
 		<Field>
 			<FieldLabel className="text-[0.875rem]">{label}</FieldLabel>
-			<Textarea rows={3} value={stringArray(value).join("\n")} onChange={(event) =>
+			<Textarea rows={3} placeholder={placeholder} value={stringArray(value).join("\n")} onChange={(event) =>
 					onChange(
 						event.target.value === ""
 							? undefined
@@ -393,7 +395,7 @@ const PemLinesField: FC<{
 }> = ({ label, value, onChange, placeholder }) => (
 	<Field>
 		<FieldLabel className="text-[0.875rem]">{label}</FieldLabel>
-		<Textarea value={stringArray(value).join("\n")} onChange={(event) =>
+		<Textarea placeholder={placeholder} value={stringArray(value).join("\n")} onChange={(event) =>
 				onChange(
 					event.target.value === ""
 						? undefined
@@ -634,10 +636,11 @@ const TcpHeaderVariants: FC<{
 };
 
 const HeaderCustomSettings: FC<{
+	client?: boolean;
 	direction: Direction;
 	settings: FinalMaskSettings;
 	onChange: (value: FinalMaskSettings) => void;
-}> = ({ direction, settings, onChange }) => {
+}> = ({ direction, settings, onChange, client }) => {
 	const update = (key: string, next: unknown) =>
 		onChange(setKey(settings, key, next));
 	if (direction === "tcp") {
@@ -653,11 +656,11 @@ const HeaderCustomSettings: FC<{
 					value={settings.servers}
 					onChange={(next) => update("servers", next)}
 				/>
-				<TcpHeaderVariants
+				{!client && (<TcpHeaderVariants
 					label="Error variants"
 					value={settings.errors}
 					onChange={(next) => update("errors", next)}
-				/>
+				/>)}
 			</div>
 		);
 	}
@@ -874,9 +877,10 @@ const CertificateList: FC<{
 };
 
 const RealmTlsSettings: FC<{
+	client?: boolean;
 	value: unknown;
 	onChange: (value: FinalMaskSettings | undefined) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, onChange, client }) => {
 	const enabled =
 		typeof value === "object" && value !== null && !Array.isArray(value);
 	const settings = asRecord(value);
@@ -948,16 +952,16 @@ const RealmTlsSettings: FC<{
 							value={settings.pinnedPeerCertSha256}
 							onChange={(next) => update("pinnedPeerCertSha256", next)}
 						/>
-						<TextField
+						{!client && (<TextField
 							label="Master key log"
 							value={settings.masterKeyLog}
 							onChange={(next) => update("masterKeyLog", next)}
-						/>
-						<TextField
+						/>)}
+						{!client && (<TextField
 							label="ECH server keys"
 							value={settings.echServerKeys}
 							onChange={(next) => update("echServerKeys", next)}
-						/>
+						/>)}
 						<TextField
 							label="ECH config list"
 							value={settings.echConfigList}
@@ -979,11 +983,11 @@ const RealmTlsSettings: FC<{
 						/>
 					</div>
 					<div className="flex flex-row items-center gap-6 flex-wrap">
-						<BooleanField
+						{!client && (<BooleanField
 							label="Reject unknown SNI"
 							value={settings.rejectUnknownSni}
 							onChange={(next) => update("rejectUnknownSni", next)}
-						/>
+						/>)}
 						<BooleanField
 							label="Disable system roots"
 							value={settings.disableSystemRoot}
@@ -995,22 +999,43 @@ const RealmTlsSettings: FC<{
 							onChange={(next) => update("enableSessionResumption", next)}
 						/>
 					</div>
-					<CertificateList
+					{!client && (<CertificateList
 						value={settings.certificates}
 						onChange={(next) => update("certificates", next)}
-					/>
+					/>)}
 				</div>
 			</CollapsibleContent></Collapsible>
 		</div>
 	);
 };
 
+const RealmPortMapping: FC<{
+	value: unknown;
+	onChange: (value: FinalMaskSettings | undefined) => void;
+}> = ({ value, onChange }) => {
+	const mapping = asRecord(value);
+	const update = (key: string, next: unknown) => onChange(setKey(mapping, key, next));
+	return (
+		<div className="grid gap-3 md:grid-cols-2">
+			<Hinted name="portMapping">
+				<BooleanField label="Port mapping" value={mapping.enabled} onChange={(next) => update("enabled", next)} />
+			</Hinted>
+			{mapping.enabled === true && <>
+				<NumberField label="Timeout (s)" value={mapping.timeout} onChange={(next) => update("timeout", next)} />
+				<NumberField label="Lifetime (s)" value={mapping.lifetime} onChange={(next) => update("lifetime", next)} />
+			</>}
+		</div>
+	);
+};
+
 const UdpSettings: FC<{
+	client?: boolean;
+	inherited?: boolean;
 	type: string;
 	settings: FinalMaskSettings;
 	onChange: (value: FinalMaskSettings) => void;
 	allowGecko: boolean;
-}> = ({ type, settings, onChange, allowGecko }) => {
+}> = ({ type, settings, onChange, allowGecko, client, inherited }) => {
 	const update = (key: string, next: unknown) =>
 		onChange(setKey(settings, key, next));
 	switch (type) {
@@ -1094,13 +1119,13 @@ const UdpSettings: FC<{
 						placeholder="30-60"
 						onChange={(next) => update("reset", next)}
 					/>
-					<Hinted name="noiseScript">
+					{!client && (<Hinted name="noiseScript">
 						<TextField
 							label="script"
 							value={settings.script}
 							onChange={(next) => update("script", next)}
 						/>
-					</Hinted>
+					</Hinted>)}
 					<PacketListEditor
 						label="Noise packets"
 						value={settings.noise}
@@ -1133,14 +1158,14 @@ const UdpSettings: FC<{
 		case "xdns":
 			return (
 				<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-					<Hinted name="xdnsDomains">
+					{!inherited && (<Hinted name="xdnsDomains">
 						<JsonField
 							label="domains"
 							value={settings.domains}
 							placeholder='[{ "names": ["t.example.com"], "types": [16] }]'
 							onChange={(next) => update("domains", next)}
 						/>
-					</Hinted>
+					</Hinted>)}
 					<Hinted name="xdnsResolvers">
 						<JsonField
 							label="resolvers"
@@ -1178,19 +1203,28 @@ const UdpSettings: FC<{
 		case "realm":
 			return (
 				<div className="flex flex-col gap-3">
-					<TextField
+					{!inherited && (<TextField
 						label="Realm URL"
 						value={settings.url}
 						placeholder="realm://token@example.com/id"
 						onChange={(next) => update("url", next)}
-					/>
+					/>)}
 					<StringArrayField
 						label="STUN servers"
 						value={settings.stunServers}
 						placeholder="stun.example.com:3478"
 						onChange={(next) => update("stunServers", next)}
 					/>
-					<Hinted name="ipMode">
+					{client ? <>
+						<Hinted name="ipMode">
+							<SelectField label="IP mode" value={settings.ipMode}
+								options={[{ value: "", label: "Default" }, "dual", "v4", "v6"]}
+								onChange={(next) => update("ipMode", next)}
+							/>
+						</Hinted>
+						<RealmPortMapping value={settings.portMapping} onChange={(next) => update("portMapping", next)} />
+					</> : <>
+						<Hinted name="ipMode">
 						<TextField
 							label="ipMode"
 							value={settings.ipMode}
@@ -1204,7 +1238,9 @@ const UdpSettings: FC<{
 							onChange={(next) => update("portMapping", next)}
 						/>
 					</Hinted>
+					</>}
 					<RealmTlsSettings
+						client={client}
 						value={settings.tlsConfig}
 						onChange={(next) => update("tlsConfig", next)}
 					/>
@@ -1216,17 +1252,21 @@ const UdpSettings: FC<{
 };
 
 const LayerSettings: FC<{
+	client?: boolean;
+	inherited?: boolean;
 	direction: Direction;
 	layer: FinalMaskLayer;
 	onChange: (value: FinalMaskLayer) => void;
 	allowGecko: boolean;
-}> = ({ direction, layer, onChange, allowGecko }) => {
+}> = ({ direction, layer, onChange, allowGecko, client, inherited }) => {
 	const settings = asRecord(layer.settings);
 	const update = (next: FinalMaskSettings) =>
 		onChange({ ...layer, settings: next });
 	if (direction === "udp") {
 		return (
 			<UdpSettings
+				client={client}
+				inherited={inherited}
 				type={layer.type}
 				settings={settings}
 				onChange={update}
@@ -1247,25 +1287,25 @@ const LayerSettings: FC<{
 							onChange={(next) => update(setKey(settings, "hostname", next))}
 						/>
 					</Hinted>
-					<Hinted name="xmcPassword">
+					{!client && (<Hinted name="xmcPassword">
 						<PasswordField
 							label="password"
 							value={settings.password}
 							onChange={(next) => update(setKey(settings, "password", next))}
 						/>
-					</Hinted>
-					<Hinted name="xmcProfiles">
+					</Hinted>)}
+					{!client && (<Hinted name="xmcProfiles">
 						<JsonField
 							label="profiles"
 							value={settings.profiles}
 							onChange={(next) => update(setKey(settings, "profiles", next))}
 						/>
-					</Hinted>
+					</Hinted>)}
 				</div>
 			);
 		case "header-custom":
 			return (
-				<HeaderCustomSettings settings={settings} onChange={update} direction="tcp" />
+				<HeaderCustomSettings settings={settings} onChange={update} direction="tcp" client={client} />
 			);
 		case "fragment":
 			return <FragmentSettings settings={settings} onChange={update} />;
@@ -1277,26 +1317,32 @@ const LayerSettings: FC<{
 };
 
 const LayerCollection: FC<{
+	client?: boolean;
+	inherited?: FinalMaskLayer[];
 	direction: Direction;
 	types: string[];
 	value: FinalMaskLayer[];
 	onChange: (value: FinalMaskLayer[]) => void;
 	allowGecko?: boolean;
-}> = ({ direction, types, value, onChange, allowGecko = false }) => {
+}> = ({ direction, types, value, onChange, allowGecko = false, client, inherited = [] }) => {
+	const inheritedTypes = inherited.map((layer) => layer.type);
 	const { t } = useTranslation();
-	const firstUdpType = value.find((layer) => UDP_FIRST_TYPES.has(layer.type));
+	const firstUdpType = value.find((layer) => isFirstUdpMask(layer.type, client));
 	const availableTypes = types.filter(
-		(type) =>
-			direction !== "udp" ||
-			((!UDP_FIRST_TYPES.has(type) || !firstUdpType) &&
-				(type !== "sudoku" || !value.some((layer) => layer.type === "sudoku"))),
+		(type) => {
+			if (inheritedTypes.includes(type) &&
+				value.filter((layer) => layer.type === type).length >= inheritedTypes.filter((kind) => kind === type).length) return false;
+			return direction !== "udp" ||
+				((!isFirstUdpMask(type, client) || !firstUdpType) &&
+					(type !== "sudoku" || !value.some((layer) => layer.type === "sudoku")));
+		},
 	);
 	const [pendingType, setPendingType] = useState(availableTypes[0] ?? "");
 	const selectedType = availableTypes.includes(pendingType)
 		? pendingType
 		: (availableTypes[0] ?? "");
 	const emit = (layers: FinalMaskLayer[]) =>
-		onChange(direction === "udp" ? normalizeUdpLayers(layers) : layers);
+		onChange(direction === "udp" ? normalizeUdpLayers(layers, client) : layers);
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="flex-col md:flex-row flex items-stretch md:items-center justify-between gap-2">
@@ -1305,8 +1351,9 @@ const LayerCollection: FC<{
 						{direction === "tcp" ? "TCP connection masks" : "UDP packet masks"}
 					</p>
 					<p className="text-[0.75rem] text-gray-500">
-						Add only what you need. Layer 1 runs closest to the original
-						traffic.
+						{client && inheritedTypes.length > 0
+							? <>Inherited from inbound · <bdi dir="ltr">{inheritedTypes.map(typeLabel).join(" → ")}</bdi></>
+							: "Add only what you need. Layer 1 runs closest to the original traffic."}
 					</p>
 				</div>
 				<div className="flex flex-row gap-2 items-stretch">
@@ -1322,13 +1369,13 @@ const LayerCollection: FC<{
 						/>
 					</div>
 					<Button disabled={!selectedType} onClick={() =>
-							emit([...value, createFinalMaskLayer(direction, selectedType)])
+							emit([...value, createFinalMaskLayer(direction, selectedType, client)])
 						} size="sm">{<Plus className="w-[14px]" />}
 						{t("add")}
 					</Button>
 				</div>
 			</div>
-			{value.length === 0 && (
+			{value.length === 0 && !inheritedTypes.length && (
 				<div className="border border-dashed rounded-lg p-4">
 					<p className="text-[0.875rem] font-medium">
 						No {direction.toUpperCase()} mask is active
@@ -1355,13 +1402,13 @@ const LayerCollection: FC<{
 							length={value.length}
 							disableUp={
 								direction === "udp" &&
-								(UDP_FIRST_TYPES.has(layer.type) ||
+								(isFirstUdpMask(layer.type, client) ||
 									layer.type === "sudoku" ||
 									(index === 1 && Boolean(firstUdpType)))
 							}
 							disableDown={
 								direction === "udp" &&
-								(UDP_FIRST_TYPES.has(layer.type) ||
+								(isFirstUdpMask(layer.type, client) ||
 									layer.type === "sudoku" ||
 									(index === value.length - 2 &&
 										value[value.length - 1]?.type === "sudoku"))
@@ -1377,6 +1424,8 @@ const LayerCollection: FC<{
 						{typeDescription(layer.type)}
 					</p>
 					<LayerSettings
+						client={client}
+						inherited={inheritedTypes.includes(layer.type)}
 						direction={direction}
 						layer={layer}
 						allowGecko={allowGecko}
@@ -1442,11 +1491,12 @@ const QUIC_NUMBER_FIELDS: Array<{
 ];
 
 const QuicParamsEditor: FC<{
+	capabilities: FinalMaskCapabilities;
 	value: unknown;
 	onChange: (value: FinalMaskSettings | undefined) => void;
 	allowUdpHop: boolean;
 	allowNegotiatedBrutal: boolean;
-}> = ({ value, onChange, allowUdpHop, allowNegotiatedBrutal }) => {
+}> = ({ value, onChange, allowUdpHop, allowNegotiatedBrutal, capabilities }) => {
 	const { t } = useTranslation();
 	const enabled =
 		typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1463,6 +1513,10 @@ const QuicParamsEditor: FC<{
 			: configuredCongestion;
 	const update = (key: string, next: unknown) => {
 		const updated = setKey(params, key, next);
+		if (capabilities.client && key === "congestion" && !["brutal", "force-brutal"].includes(textValue(next))) {
+			delete updated.brutalUp;
+			delete updated.brutalDisableLossCompensation;
+		}
 		if (
 			!allowUdpHop &&
 			typeof asRecord(updated.udpHop).ports === "string" &&
@@ -1478,6 +1532,13 @@ const QuicParamsEditor: FC<{
 		}
 		onChange(updated);
 	};
+	const flags = [
+		"brutalDisableLossCompensation",
+		"disableChromeParrot",
+		"disableGSO",
+		"disableStatelessReset",
+	].filter((key) => clientQuicFieldAllowed(key, capabilities) &&
+		(!capabilities.client || key !== "brutalDisableLossCompensation" || ["brutal", "force-brutal"].includes(congestion)));
 	const updateHop = (key: string, next: unknown) =>
 		update("udpHop", setKey(udpHop, key, next));
 	return (
@@ -1486,7 +1547,7 @@ const QuicParamsEditor: FC<{
 				<div>
 					<p className="font-semibold">QUIC parameters</p>
 					<p className="text-[0.75rem] text-gray-500">
-						Used by Hysteria and XHTTP H3.
+						{capabilities.client ? "Used by Hysteria, XHTTP H3 and MASQUE H3." : "Used by Hysteria and XHTTP H3."}
 					</p>
 				</div>
 				<Switch aria-label="Enable QUIC parameters" checked={enabled} onCheckedChange={(checked: boolean) => {
@@ -1535,7 +1596,7 @@ const QuicParamsEditor: FC<{
 							/>
 						)}
 						{allowNegotiatedBrutal &&
-							["brutal", "force-brutal"].includes(congestion) && (
+							(capabilities.client || ["brutal", "force-brutal"].includes(congestion)) && (
 								<TextField
 									label="Brutal download rate"
 									value={params.brutalDown}
@@ -1555,14 +1616,7 @@ const QuicParamsEditor: FC<{
 							value={params.disablePathMTUDiscovery}
 							onChange={(next) => update("disablePathMTUDiscovery", next)}
 						/>
-						{(
-							[
-								"brutalDisableLossCompensation",
-								"disableChromeParrot",
-								"disableGSO",
-								"disableStatelessReset",
-							] as const
-						).map((key) => (
+						{flags.map((key) => (
 							<BooleanField
 								key={key}
 								label={key}
@@ -1579,12 +1633,7 @@ const QuicParamsEditor: FC<{
 						)}
 					</div>
 					<ul className="flex flex-col gap-1 text-xs text-muted-foreground">
-						{[
-							"brutalDisableLossCompensation",
-							"disableChromeParrot",
-							"disableGSO",
-							"disableStatelessReset",
-						].map((key) => (
+						{flags.map((key) => (
 							<li key={key}>
 								<code dir="ltr">{key}</code>: {t(`xrayFields.hint.${key}`)}
 							</li>
@@ -1607,7 +1656,7 @@ const QuicParamsEditor: FC<{
 						</div>
 					)}
 					<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-						{QUIC_NUMBER_FIELDS.map((field) => (
+						{QUIC_NUMBER_FIELDS.filter((field) => clientQuicFieldAllowed(field.key, capabilities)).map((field) => (
 							<NumberField
 								key={field.key}
 								label={field.label}
@@ -1632,9 +1681,10 @@ export const FinalMaskEditor: FC<FinalMaskEditorProps> = ({
 }) => {
 	const { t } = useTranslation();
 	if (!capabilities.supported) return null;
-	const current = value ?? {};
+	const client = capabilities.client;
+	const current = (client ? sanitizeFinalMask(value, capabilities) : value) ?? {};
 	const hasExclusiveUdp = Array.isArray(current.udp)
-		? current.udp.some((layer) => UDP_FIRST_TYPES.has(layer.type))
+		? current.udp.some((layer) => isFirstUdpMask(layer.type, client))
 		: false;
 	const allowNegotiatedBrutal = capabilities.allowNegotiatedBrutal;
 	const updateSection = (direction: Direction, layers: FinalMaskLayer[]) => {
@@ -1643,7 +1693,7 @@ export const FinalMaskEditor: FC<FinalMaskEditorProps> = ({
 		else delete next[direction];
 		if (
 			direction === "udp" &&
-			layers.some((layer) => UDP_FIRST_TYPES.has(layer.type)) &&
+			layers.some((layer) => isFirstUdpMask(layer.type, client)) &&
 			typeof next.quicParams === "object" &&
 			next.quicParams !== null &&
 			!Array.isArray(next.quicParams) &&
@@ -1671,15 +1721,16 @@ export const FinalMaskEditor: FC<FinalMaskEditorProps> = ({
 			</div>
 			<div className="flex flex-col gap-5">
 				{capabilities.tcp && (
-					<LayerCollection types={capabilities.tcpTypes} value={Array.isArray(current.tcp) ? current.tcp : []} onChange={(layers) => updateSection("tcp", layers)} direction="tcp" />
+					<LayerCollection client={client} inherited={capabilities.inherited?.tcp} types={capabilities.tcpTypes} value={Array.isArray(current.tcp) ? current.tcp : []} onChange={(layers) => updateSection("tcp", layers)} direction="tcp" />
 				)}
 				{capabilities.udp && (
-					<LayerCollection types={capabilities.udpTypes} value={Array.isArray(current.udp) ? current.udp : []} allowGecko={capabilities.quic} onChange={(layers) => updateSection("udp", layers)} direction="udp" />
+					<LayerCollection client={client} inherited={capabilities.inherited?.udp} types={capabilities.udpTypes} value={Array.isArray(current.udp) ? current.udp : []} allowGecko={capabilities.quic} onChange={(layers) => updateSection("udp", layers)} direction="udp" />
 				)}
 				{capabilities.quic && (
 					<QuicParamsEditor
+						capabilities={capabilities}
 						value={current.quicParams}
-						allowUdpHop={!hasExclusiveUdp}
+						allowUdpHop={!hasExclusiveUdp && (!client || !!current.quicParams?.udpHop)}
 						allowNegotiatedBrutal={allowNegotiatedBrutal}
 						onChange={updateQuic}
 					/>

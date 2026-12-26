@@ -52,6 +52,16 @@ func IsAuxiliaryInboundProtocol(protocol string) bool {
 	return ok
 }
 
+// A GRE inbound uses IP protocol number 47 in the port field. The other
+// profiles below use the inbound or a fixed port in the client configuration.
+func SupportsHostPort(protocol string) bool {
+	switch normalizeProxyProtocol(protocol) {
+	case OVProtocol, L2TPProtocol, PPTPProtocol, IKEv2Protocol, GREProtocol:
+		return false
+	}
+	return true
+}
+
 func InboundSupportsHosts(protocol string) bool {
 	switch normalizeProxyProtocol(protocol) {
 	case "mtproto", "web":

@@ -13,7 +13,15 @@ export type FinalMaskObject = {
 	[key: string]: unknown;
 };
 
-export type FinalMaskCapabilities = {
+type FinalMaskClientContext = {
+	client?: boolean;
+	inherited?: FinalMaskObject | null;
+	address?: string;
+	addressOptions?: string[];
+};
+
+export type FinalMaskCapabilities = FinalMaskClientContext & {
+	transport?: string | null;
 	supported: boolean;
 	tcp: boolean;
 	udp: boolean;
@@ -24,7 +32,7 @@ export type FinalMaskCapabilities = {
 	udpTypes: string[];
 };
 
-export type FinalMaskInbound = {
+export type FinalMaskInbound = FinalMaskClientContext & {
 	protocol?: string;
 	network?: string;
 	alpn?: string;
@@ -32,6 +40,11 @@ export type FinalMaskInbound = {
 	flow?: string;
 	proxyNetwork?: string;
 };
+
+export const isFirstUdpMask = (type: string, client?: boolean) =>
+	type === "realm" ||
+	type === "xicmp" ||
+	(Boolean(client) && type === "udphop");
 
 const TCP_TYPES = ["header-custom", "fragment", "sudoku", "filter", "xmc"];
 const UDP_TYPES = [
@@ -72,6 +85,7 @@ export const REALM_TLS_FINGERPRINTS = [
 	"hellochrome_120",
 	"hellochrome_131",
 	"hellochrome_133",
+	"hellochrome_155",
 	"helloios_13",
 	"helloios_14",
 	"helloedge_106",
@@ -159,6 +173,8 @@ const normalizedTransport = (network?: string) => {
 			return "xhttp";
 		case "hysteria":
 			return "hysteria";
+		case "masque":
+			return "masque";
 		default:
 			return null;
 	}
@@ -171,11 +187,16 @@ export const getFinalMaskCapabilities = ({
 	security,
 	flow,
 	proxyNetwork,
+	...context
 }: FinalMaskInbound): FinalMaskCapabilities => {
 	const normalizedProtocol = (protocol ?? "").trim().toLowerCase();
 	const transport = normalizedTransport(network);
 	const supported =
-		STREAM_PROTOCOLS.has(normalizedProtocol) &&
+		(STREAM_PROTOCOLS.has(normalizedProtocol) ||
+			(Boolean(context.client) &&
+				normalizedProtocol === "masque" &&
+				transport === "masque")) &&
+		(transport !== "masque" || Boolean(context.client)) &&
 		transport !== null &&
 		(normalizedProtocol !== "hysteria" || transport === "hysteria");
 	const normalizedAlpn = alpnValues(alpn);
@@ -184,6 +205,9 @@ export const getFinalMaskCapabilities = ({
 		(security ?? "").trim().toLowerCase() === "tls" &&
 		normalizedAlpn.length === 1 &&
 		normalizedAlpn[0] === "h3";
+	const masqueH3 =
+		transport === "masque" &&
+		(!normalizedAlpn.includes("h2") || normalizedAlpn.includes("h3"));
 	const proxyNetworks = (proxyNetwork ?? "tcp")
 		.toLowerCase()
 		.split(",")
@@ -194,7 +218,7 @@ export const getFinalMaskCapabilities = ({
 		!proxyNetworks.includes("tcp");
 	const transportUsesUDP =
 		!shadowsocksUDPOnly &&
-		(transport === "kcp" || transport === "hysteria" || xhttpH3);
+		(transport === "kcp" || transport === "hysteria" || xhttpH3 || masqueH3);
 	const shadowsocksNativeUDP =
 		normalizedProtocol === "shadowsocks" && proxyNetworks.includes("udp");
 	const shadowsocksAllowsTCP =
@@ -202,22 +226,47 @@ export const getFinalMaskCapabilities = ({
 	const udp = supported && (transportUsesUDP || shadowsocksNativeUDP);
 	const tcp = supported && !transportUsesUDP && shadowsocksAllowsTCP;
 	const quic =
-		supported && !shadowsocksUDPOnly && (transport === "hysteria" || xhttpH3);
+		supported &&
+		!shadowsocksUDPOnly &&
+		(transport === "hysteria" || xhttpH3 || masqueH3);
+	const maskTypes = (direction: "tcp" | "udp", types: string[]) => {
+		if (!context.client) return [...types];
+		const inherited = context.inherited?.[direction]?.map(maskType) ?? [];
+		const first = inherited.find((kind) => isFirstUdpMask(kind, true));
+		return types.filter((kind) => {
+			if (kind === "filter") return false;
+			if (kind === "xmc") return inherited.includes(kind);
+			if (first && isFirstUdpMask(kind, true) && kind !== first) return false;
+			return (
+				!inherited.includes(kind) ||
+				["fragment", "noise", "xdns", "realm", "xicmp", "udphop"].includes(kind)
+			);
+		});
+	};
 	const udpTypes = udp
-		? UDP_TYPES.filter((type) => type !== "xdns" || !quic)
+		? maskTypes(
+				"udp",
+				UDP_TYPES.filter((type) => type !== "xdns" || !quic),
+			)
 		: [];
 	const visionTCP =
 		normalizedProtocol === "vless" &&
 		tcp &&
 		(flow ?? "").trim().toLowerCase() === "xtls-rprx-vision";
 	return {
+		...context,
+		transport,
 		supported,
 		tcp,
 		udp,
 		quic,
 		allowNegotiatedBrutal: quic && transport === "hysteria",
-		mux: supported && !visionTCP && !shadowsocksUDPOnly,
-		tcpTypes: tcp ? [...TCP_TYPES] : [],
+		mux:
+			supported &&
+			(context.client
+				? ["vless", "vmess"].includes(normalizedProtocol)
+				: !visionTCP && !shadowsocksUDPOnly),
+		tcpTypes: tcp ? maskTypes("tcp", TCP_TYPES) : [],
 		udpTypes,
 	};
 };
@@ -299,6 +348,80 @@ export const hostFinalMaskValue = (
 	return mergeLegacyFinalMask(null, fragment, noise);
 };
 
+const cleanClientTLS = (value: FinalMaskSettings) => {
+	const tls = { ...value };
+	for (const key of [
+		"echServerKeys",
+		"masterKeyLog",
+		"rejectUnknownSni",
+		"allowInsecure",
+	])
+		delete tls[key];
+	if (Array.isArray(tls.certificates)) {
+		tls.certificates = tls.certificates.flatMap((cert) =>
+			isFinalMaskObject(cert) && Array.isArray(cert.certificate)
+				? [{ certificate: cert.certificate, usage: cert.usage }]
+				: [],
+		);
+	}
+	return tls;
+};
+
+const clientLayer = (
+	layer: FinalMaskLayer,
+	family: "tcp" | "udp",
+	capabilities: FinalMaskCapabilities,
+): FinalMaskLayer => {
+	const type = maskType(layer);
+	if (!capabilities.client || !layer.settings) return { ...layer, type };
+	const settings = { ...layer.settings };
+	if (type === "xmc") {
+		return {
+			type,
+			settings:
+				settings.hostname === undefined ? {} : { hostname: settings.hostname },
+		};
+	}
+	if (type === "realm" && isFinalMaskObject(settings.tlsConfig)) {
+		settings.tlsConfig = cleanClientTLS(settings.tlsConfig);
+	}
+	if (type === "xdns" && Array.isArray(settings.resolvers)) {
+		settings.resolvers = settings.resolvers.map((resolver) =>
+			isFinalMaskObject(resolver) && isFinalMaskObject(resolver.tlsConfig)
+				? { ...resolver, tlsConfig: cleanClientTLS(resolver.tlsConfig) }
+				: resolver,
+		);
+	}
+	if (type === "noise") delete settings.script;
+	if (type === "header-custom") delete settings.errors;
+	if (
+		capabilities.inherited?.[family]?.some((item) => maskType(item) === type)
+	) {
+		if (type === "xdns") delete settings.domains;
+		if (type === "realm") delete settings.url;
+	}
+	return { type, settings };
+};
+
+export const clientQuicFieldAllowed = (
+	key: string,
+	capabilities: FinalMaskCapabilities,
+) => {
+	if (!capabilities.client) return true;
+	switch (key) {
+		case "disableStatelessReset":
+			return false;
+		case "disableChromeParrot":
+			return capabilities.transport !== "masque";
+		case "maxIncomingStreams":
+			return capabilities.transport === "xhttp";
+		case "brutalDown":
+			return capabilities.allowNegotiatedBrutal;
+		default:
+			return true;
+	}
+};
+
 export const sanitizeFinalMask = (
 	value: FinalMaskObject | null,
 	capabilities: FinalMaskCapabilities,
@@ -313,7 +436,7 @@ export const sanitizeFinalMask = (
 					isFinalMaskObject(layer) &&
 					capabilities.tcpTypes.includes(maskType(layer)),
 			)
-			.map((layer) => ({ ...layer, type: maskType(layer) }));
+			.map((layer) => clientLayer(layer, "tcp", capabilities));
 		if (!next.tcp.length) delete next.tcp;
 	}
 	if (capabilities.udp && Array.isArray(value.udp)) {
@@ -323,15 +446,17 @@ export const sanitizeFinalMask = (
 					isFinalMaskObject(layer) &&
 					capabilities.udpTypes.includes(maskType(layer)),
 			)
-			.map((layer) => ({ ...layer, type: maskType(layer) }));
+			.map((layer) => clientLayer(layer, "udp", capabilities));
 		const socket = layers.find((layer) =>
-			["realm", "xicmp"].includes(maskType(layer)),
+			isFirstUdpMask(maskType(layer), capabilities?.client),
 		);
 		const sudoku = layers.find((layer) => maskType(layer) === "sudoku");
 		next.udp = [
 			...(socket ? [socket] : []),
 			...layers.filter(
-				(layer) => !["realm", "xicmp", "sudoku"].includes(maskType(layer)),
+				(layer) =>
+					!isFirstUdpMask(maskType(layer), capabilities.client) &&
+					maskType(layer) !== "sudoku",
 			),
 			...(sudoku ? [sudoku] : []),
 		];
@@ -356,7 +481,11 @@ export const sanitizeFinalMask = (
 		if (!next.udp.length) delete next.udp;
 	}
 	if (capabilities.quic && isFinalMaskObject(value.quicParams)) {
-		next.quicParams = { ...value.quicParams };
+		next.quicParams = Object.fromEntries(
+			Object.entries(value.quicParams).filter(([key]) =>
+				clientQuicFieldAllowed(key, capabilities),
+			),
+		);
 		if (
 			!capabilities.allowNegotiatedBrutal &&
 			typeof next.quicParams.congestion === "string" &&
@@ -365,7 +494,9 @@ export const sanitizeFinalMask = (
 			delete next.quicParams.congestion;
 		}
 		if (
-			next.udp?.some((layer) => ["realm", "xicmp"].includes(maskType(layer))) &&
+			next.udp?.some((layer) =>
+				isFirstUdpMask(maskType(layer), capabilities?.client),
+			) &&
 			hasActiveUdpHop(next.quicParams)
 		) {
 			delete next.quicParams.udpHop;
@@ -764,7 +895,28 @@ const splitHostPort = (
 
 const XDNS_RECORD_TYPES = [1, 5, 16, 28];
 
-const validateXdns = (settings: FinalMaskSettings): string | null => {
+const inRange = (value: unknown, min: number, max: number) =>
+	typeof value === "number" &&
+	Number.isSafeInteger(value) &&
+	value >= min &&
+	value <= max;
+
+const validateXdns = (
+	settings: FinalMaskSettings,
+	client?: boolean,
+	inherited?: boolean,
+): string | null => {
+	if (client) {
+		if (!Array.isArray(settings.resolvers) || !settings.resolvers.length)
+			return "XDNS requires client resolvers.";
+		if (
+			!inherited &&
+			(!Array.isArray(settings.domains) || !settings.domains.length)
+		)
+			return "XDNS requires domains.";
+		if (settings.extraPoll !== undefined && !inRange(settings.extraPoll, 0, 3))
+			return "XDNS extraPoll must be from 0 to 3.";
+	}
 	if (hasOwn(settings, "domains")) {
 		if (!Array.isArray(settings.domains)) return "XDNS domains must be a list.";
 		for (const domain of settings.domains) {
@@ -776,8 +928,31 @@ const validateXdns = (settings: FinalMaskSettings): string | null => {
 				true,
 			);
 			if (error) return error;
-			const invalid = (domain.names as string[]).find((name) => !isDnsName(name));
+			const invalid = (domain.names as string[]).find(
+				(name) => !isDnsName(name),
+			);
 			if (invalid) return `Invalid XDNS domain: ${invalid}.`;
+			if (client) {
+				if (
+					!inRange(domain.lenLimit ?? 0, 0, 255) ||
+					!inRange(domain.labelLimit ?? 0, 0, 63)
+				)
+					return "Invalid XDNS domain length limits.";
+				if (
+					domain.edns0 !== undefined &&
+					domain.edns0 !== 0 &&
+					!inRange(domain.edns0, 512, 4096)
+				)
+					return "XDNS edns0 must be 0 or from 512 to 4096.";
+				if (
+					domain.alphabet !== undefined &&
+					domain.alphabet !== "" &&
+					(typeof domain.alphabet !== "string" ||
+						!/^[a-z0-9]{32}$/i.test(domain.alphabet) ||
+						new Set(domain.alphabet.toLowerCase()).size !== 32)
+				)
+					return "XDNS alphabet requires 32 distinct letters or digits.";
+			}
 			if (
 				domain.types !== undefined &&
 				(!Array.isArray(domain.types) ||
@@ -805,6 +980,40 @@ const validateXdns = (settings: FinalMaskSettings): string | null => {
 				address.includes("://") && !/^(udp|tcp|https):\/\/./.test(address),
 		);
 		if (invalid) return `Invalid XDNS resolver: ${invalid}.`;
+		if (client) {
+			for (const address of resolver.addrs as string[]) {
+				try {
+					const parsed = new URL(
+						address.includes("://") ? address : `udp://${address}`,
+					);
+					if (!parsed.hostname || parsed.port === "0")
+						return "Invalid XDNS resolver address.";
+					if (parsed.protocol === "https:" && !resolver.tlsConfig)
+						return "XDNS HTTPS resolvers require tlsConfig.";
+				} catch {
+					return "Invalid XDNS resolver address.";
+				}
+			}
+			if (
+				resolver.worker !== undefined &&
+				!inRange(resolver.worker, 0, INT32_MAX)
+			)
+				return "XDNS worker must be a non-negative integer.";
+			if (resolver.tlsConfig !== undefined) {
+				const error = validateRealmTls(resolver.tlsConfig);
+				if (error) return error.replace("Realm", "XDNS");
+			}
+			if (resolver.quicConfig !== undefined) {
+				if (
+					!isFinalMaskObject(resolver.quicConfig) ||
+					"udpHop" in resolver.quicConfig ||
+					String(resolver.quicConfig.congestion).toLowerCase() === "brutal"
+				)
+					return "Invalid XDNS quicConfig.";
+				const error = validateQuicParams(resolver.quicConfig);
+				if (error) return error;
+			}
+		}
 	}
 	return null;
 };
@@ -1044,7 +1253,7 @@ const validateRealmTls = (value: unknown): string | null => {
 };
 
 // QUIC validation.
-const parseBandwidth = (value: unknown): number | null => {
+const parseBandwidth = (value: unknown, base: number): number | null => {
 	if (typeof value !== "string") return null;
 	const match =
 		/^(\d+(?:\.\d*)?)\s*(b|bps|k|kb|kbps|m|mb|mbps|g|gb|gbps|t|tb|tbps)?$/i.exec(
@@ -1061,7 +1270,7 @@ const parseBandwidth = (value: unknown): number | null => {
 				: unit.startsWith("t")
 					? 4
 					: 0;
-	const bytesPerSecond = (Number(match[1]) * 1024 ** exponent) / 8;
+	const bytesPerSecond = (Number(match[1]) * base ** exponent) / 8;
 	return Number.isFinite(bytesPerSecond) ? bytesPerSecond : null;
 };
 
@@ -1078,6 +1287,15 @@ const validateQuicParams = (
 	value: FinalMaskSettings,
 	capabilities?: FinalMaskCapabilities,
 ): string | null => {
+	const inbound = capabilities && !capabilities.client;
+	const bandwidthBase = inbound ? 1024 : 1000;
+	if (capabilities?.client) {
+		if (!capabilities.quic) return "QUIC parameters require a QUIC transport.";
+		for (const key of Object.keys(value)) {
+			if (!clientQuicFieldAllowed(key, capabilities))
+				return `QUIC ${key} is unavailable for this transport.`;
+		}
+	}
 	if (hasOwn(value, "congestion")) {
 		if (
 			typeof value.congestion !== "string" ||
@@ -1092,7 +1310,9 @@ const validateQuicParams = (
 			capabilities?.quic &&
 			!capabilities.allowNegotiatedBrutal
 		) {
-			return "Negotiated brutal congestion is not supported by XHTTP H3.";
+			return capabilities.transport === "masque"
+				? "Negotiated brutal congestion requires Hysteria."
+				: "Negotiated brutal congestion is not supported by XHTTP H3.";
 		}
 	}
 	if (
@@ -1104,14 +1324,20 @@ const validateQuicParams = (
 	) {
 		return "QUIC BBR profile is invalid.";
 	}
-	for (const field of ["debug", "disablePathMTUDiscovery"] as const) {
+	for (const field of [
+		"debug",
+		"disablePathMTUDiscovery",
+		"disableGSO",
+		"disableChromeParrot",
+		"brutalDisableLossCompensation",
+	] as const) {
 		if (hasOwn(value, field) && typeof value[field] !== "boolean") {
 			return `QUIC ${field} must be a boolean.`;
 		}
 	}
 	for (const field of ["brutalUp", "brutalDown"] as const) {
 		if (!hasOwn(value, field)) continue;
-		const bandwidth = parseBandwidth(value[field]);
+		const bandwidth = parseBandwidth(value[field], bandwidthBase);
 		if (bandwidth === null || (bandwidth > 0 && bandwidth < 65_536)) {
 			return `QUIC ${field} must be 0 or at least 65536 bytes per second.`;
 		}
@@ -1119,7 +1345,7 @@ const validateQuicParams = (
 	if (
 		typeof value.congestion === "string" &&
 		value.congestion.toLowerCase() === "force-brutal" &&
-		(parseBandwidth(value.brutalUp) ?? 0) <= 0
+		(parseBandwidth(value.brutalUp, bandwidthBase) ?? 0) <= 0
 	) {
 		return "QUIC force-brutal requires a non-zero brutalUp bandwidth.";
 	}
@@ -1185,7 +1411,7 @@ const validateQuicParams = (
 		}
 		if (active && typeof hop.ports === "string") {
 			for (const token of hop.ports.split(",")) {
-				const match = /^(\d+)(?:-(\d+))?$/.exec(token);
+				const match = /^(\d+)(?:-(\d+))?$/.exec(token.trim());
 				const from = Number(match?.[1]);
 				const to = Number(match?.[2] ?? match?.[1]);
 				if (!match || from < 1 || to < from || to > 65_535) {
@@ -1200,8 +1426,9 @@ const validateQuicParams = (
 		const interval = parseInt32Range(hop.interval);
 		if (
 			interval &&
-			((interval.from !== 0 && interval.from < 5) ||
-				(interval.to !== 0 && interval.to < 5))
+			interval.to !== 0 &&
+			interval.from < 5 &&
+			(!inbound || interval.from !== 0 || interval.to < 5)
 		) {
 			return "QUIC UDP-hop interval must be at least 5 seconds.";
 		}
@@ -1213,12 +1440,27 @@ const validateLayerSettings = (
 	direction: "tcp" | "udp",
 	typeName: string,
 	settings: FinalMaskSettings,
+	capabilities?: FinalMaskCapabilities,
 ): string | null => {
+	const client = capabilities?.client;
+	const inherited =
+		client &&
+		capabilities?.inherited?.[direction]?.some(
+			(item) => maskType(item) === typeName,
+		);
 	if (typeName === "header-custom")
 		return validateHeaderCustom(settings, direction);
 	if (typeName === "sudoku") return validateSudoku(settings);
 	if (typeName === "filter") return null;
 	if (typeName === "xmc") {
+		if (client) {
+			if (!inherited || Object.keys(settings).some((key) => key !== "hostname"))
+				return "XMC requires inherited channels, version, padding and profiles.";
+			return settings.hostname !== undefined &&
+				typeof settings.hostname !== "string"
+				? "XMC hostname must be a string."
+				: null;
+		}
 		return typeof settings.password === "string" &&
 			settings.password &&
 			Array.isArray(settings.profiles) &&
@@ -1227,7 +1469,32 @@ const validateLayerSettings = (
 			: "XMC requires a password and at least one profile.";
 	}
 	if (typeName === "udphop") {
-		const modes = String(settings.mode ?? "").toLowerCase().split(",");
+		if (client) {
+			if (
+				settings.remoteIPs !== undefined &&
+				(!Array.isArray(settings.remoteIPs) ||
+					settings.remoteIPs.some((entry) => {
+						if (typeof entry !== "string") return true;
+						const [ip, prefix, ...rest] = entry.split("/");
+						return (
+							!isIPAddress(ip) ||
+							rest.length > 0 ||
+							(prefix !== undefined &&
+								(!/^\d+$/.test(prefix) ||
+									Number(prefix) > (isIPv4(ip) ? 32 : 128)))
+						);
+					}))
+			)
+				return "UDP hop remoteIPs require IP addresses or CIDR prefixes.";
+			const hop: FinalMaskSettings = {};
+			if (settings.remotePorts !== undefined) hop.ports = settings.remotePorts;
+			if (settings.interval !== undefined) hop.interval = settings.interval;
+			const error = validateQuicParams({ udpHop: hop });
+			if (error) return error.replace("QUIC UDP-hop", "UDP hop");
+		}
+		const modes = String(settings.mode ?? "")
+			.toLowerCase()
+			.split(",");
 		return modes.every((mode) =>
 			["intervallocal", "intervalremote", "perconnremote"].includes(mode),
 		)
@@ -1283,8 +1550,16 @@ const validateLayerSettings = (
 			? "Salamander packetSize must be 0 or a range from 1 to 2048."
 			: null;
 	}
-	if (typeName === "xdns") return validateXdns(settings);
+	if (typeName === "xdns") return validateXdns(settings, client, inherited);
 	if (typeName === "xicmp") {
+		if (
+			client &&
+			(!Array.isArray(settings.ips) || !settings.ips.length) &&
+			[capabilities?.address, ...(capabilities?.addressOptions ?? [])].some(
+				(address) => address && !isIPAddress(address.replace(/^\[|\]$/g, "")),
+			)
+		)
+			return "XICMP requires IP addresses for domain destinations.";
 		if (hasOwn(settings, "dgram") && typeof settings.dgram !== "boolean") {
 			return "XICMP dgram must be a boolean.";
 		}
@@ -1297,8 +1572,35 @@ const validateLayerSettings = (
 		}
 		return null;
 	}
-	if (!validateRealmUrl(settings.url)) {
+	if (client) {
+		if (
+			settings.ipMode !== undefined &&
+			!["", "dual", "v4", "v6"].includes(String(settings.ipMode).toLowerCase())
+		)
+			return "Realm ipMode must be dual, v4 or v6.";
+		if (settings.portMapping !== undefined) {
+			if (!isFinalMaskObject(settings.portMapping))
+				return "Realm portMapping must be an object.";
+			for (const [key, value] of Object.entries(settings.portMapping)) {
+				if (
+					key === "enabled"
+						? typeof value !== "boolean"
+						: !["timeout", "lifetime"].includes(key) ||
+							!inRange(value, 0, 9_223_372_036)
+				)
+					return `Invalid Realm portMapping.${key}.`;
+			}
+		}
+	}
+	if (!inherited && !validateRealmUrl(settings.url)) {
 		return "Realm requires a valid realm[+http]://token@host[:port]/id URL.";
+	}
+	if (inherited && settings.stunServers === undefined) {
+		if (!Object.keys(settings).length)
+			return "Choose at least one Realm client option.";
+		return settings.tlsConfig !== undefined
+			? validateRealmTls(settings.tlsConfig)
+			: null;
 	}
 	const stunError = validateStringArray(
 		settings.stunServers,
@@ -1343,7 +1645,13 @@ export const finalMaskValidationError = (
 		if (!Array.isArray(layers)) {
 			return `${direction.toUpperCase()} masks must be a list.`;
 		}
-		const allowed = direction === "tcp" ? TCP_TYPES : UDP_TYPES;
+		const allowed = capabilities?.client
+			? direction === "tcp"
+				? capabilities.tcpTypes
+				: capabilities.udpTypes
+			: direction === "tcp"
+				? TCP_TYPES
+				: UDP_TYPES;
 		for (const [index, layer] of layers.entries()) {
 			const typeName = isFinalMaskObject(layer)
 				? String(layer.type).trim().toLowerCase()
@@ -1363,15 +1671,16 @@ export const finalMaskValidationError = (
 			}
 			if (
 				direction === "udp" &&
-				["realm", "xicmp"].includes(typeName) &&
+				isFirstUdpMask(typeName, capabilities?.client) &&
 				index !== 0
 			) {
-				return "Realm or XICMP must be the first UDP layer.";
+				return "Realm, XICMP or UDP hop must be the first UDP layer.";
 			}
 			const error = validateLayerSettings(
 				direction,
 				typeName,
 				isFinalMaskObject(layer.settings) ? layer.settings : {},
+				capabilities,
 			);
 			if (error)
 				return `${direction.toUpperCase()} layer ${index + 1}: ${error}`;
@@ -1384,15 +1693,18 @@ export const finalMaskValidationError = (
 		}
 		if (
 			direction === "udp" &&
-			layers.filter((layer) => ["realm", "xicmp"].includes(maskType(layer)))
-				.length > 1
+			layers.filter((layer) =>
+				isFirstUdpMask(maskType(layer), capabilities?.client),
+			).length > 1
 		) {
-			return "Realm and XICMP are mutually exclusive.";
+			return "Realm, XICMP and UDP hop are mutually exclusive.";
 		}
 	}
 	if (
 		Array.isArray(value.udp) &&
-		value.udp.some((layer) => ["realm", "xicmp"].includes(maskType(layer))) &&
+		value.udp.some((layer) =>
+			isFirstUdpMask(maskType(layer), capabilities?.client),
+		) &&
 		hasActiveUdpHop(value.quicParams)
 	) {
 		return "Realm and XICMP cannot be combined with QUIC UDP hopping.";

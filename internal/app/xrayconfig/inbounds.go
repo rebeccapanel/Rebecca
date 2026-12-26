@@ -32,6 +32,10 @@ type InboundMutationResult struct {
 }
 
 func (r Repository) GroupedInbounds(ctx context.Context) (map[string][]map[string]any, error) {
+	return r.GroupedInboundsWithMasks(ctx, nil)
+}
+
+func (r Repository) GroupedInboundsWithMasks(ctx context.Context, sanitize func(map[string]any) map[string]any) (map[string][]map[string]any, error) {
 	stored, err := r.IterStoredConfigs(ctx)
 	if err != nil {
 		return nil, err
@@ -53,6 +57,11 @@ func (r Repository) GroupedInbounds(ctx context.Context) (map[string][]map[strin
 			resolved, err := resolver.resolveInbound(inbound)
 			if err != nil {
 				resolved = ResolvedInbound{"tag": inbound["tag"], "protocol": inbound["protocol"], "port": inbound["port"], "network": streamNetwork(mapValue(inbound["streamSettings"])), "tls": "none"}
+			}
+			if sanitize != nil {
+				if mask := mapValue(mapValue(inbound["streamSettings"])["finalmask"]); len(mask) > 0 {
+					resolved["finalmask"] = sanitize(mask)
+				}
 			}
 			if validationErr := inboundValidationError(inbound); validationErr != nil {
 				resolved["validation_error"] = validationErr.Error()
@@ -118,20 +127,32 @@ func (r Repository) FullInbounds(ctx context.Context) ([]map[string]any, error) 
 // ManageableInboundProtocolsTx reads the same first definition per tag as
 // FullInbounds, without leaving the transaction that will edit its hosts.
 func (r Repository) ManageableInboundProtocolsTx(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
+	inbounds, err := r.ManageableInboundsTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	protocols := make(map[string]string, len(inbounds))
+	for tag, inbound := range inbounds {
+		protocols[tag] = strings.ToLower(jsonvalue.String(inbound["protocol"]))
+	}
+	return protocols, nil
+}
+
+func (r Repository) ManageableInboundsTx(ctx context.Context, tx *sql.Tx) (map[string]map[string]any, error) {
 	stored, err := r.storedConfigs(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	protocols := make(map[string]string)
+	inbounds := make(map[string]map[string]any)
 	for _, item := range stored {
 		for _, inbound := range listOfMaps(item.Config["inbounds"]) {
 			tag := jsonvalue.String(inbound["tag"])
-			if _, seen := protocols[tag]; tag != "" && !seen && r.isManageableInbound(inbound) {
-				protocols[tag] = strings.ToLower(jsonvalue.String(inbound["protocol"]))
+			if _, seen := inbounds[tag]; tag != "" && !seen && r.isManageableInbound(inbound) {
+				inbounds[tag] = inbound
 			}
 		}
 	}
-	return protocols, nil
+	return inbounds, nil
 }
 
 func (r Repository) GetInbound(ctx context.Context, tag string) (map[string]any, error) {

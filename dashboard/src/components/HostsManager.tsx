@@ -16,7 +16,6 @@ import { Spinner } from "components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "components/ui/tooltip";
 import { Checkbox } from "components/ui/checkbox";
 import { toast } from "components/ui/sonner";
-import { CircleAlert, TriangleAlert } from "lucide-react";
 import { withClass } from "lib/withClass";
 import type { SortingState } from "@tanstack/react-table";
 import { buildSortOptions, DataTableSortMenu } from "components/ui/DataTableSortMenu";
@@ -38,12 +37,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
 import { ChevronDown, Network, RefreshCw, CircleCheck, Info, Pencil, Plus, Trash2, CircleX } from "lucide-react";
 
 import { cn } from "lib/cn";
-import {
-	proxyFingerprint,
-	proxyHostSecurity,
-} from "constants/Proxies";
+import { proxyFingerprint, proxyHostSecurity } from "constants/Proxies";
 import { fetchInbounds, useDashboard } from "contexts/DashboardContext";
-import { type HostsSchema, useHosts } from "contexts/HostsContext";
+import { useHosts } from "contexts/HostsContext";
 import { type NodeType, useNodesQuery } from "contexts/NodesContext";
 import {
 	type FC,
@@ -61,19 +57,44 @@ import { useTranslation } from "react-i18next";
 import { EntityNotePanel } from "components/EntityNotePanel";
 import { fetch as apiFetch } from "service/http";
 import { type HostDefaults, useEffectiveDefaults } from "service/defaults";
+import { finalMaskValidationError, sanitizeFinalMask } from "utils/finalmask";
 import {
-	cloneFinalMask,
-	type FinalMaskObject,
-	finalMaskValidationError,
-	getFinalMaskCapabilities,
-	hostFinalMaskValue,
-	isFinalMaskObject,
-	sanitizeFinalMask,
-} from "utils/finalmask";
-import { getHostFormFields } from "utils/hostFormFields";
-import { Textarea } from "components/ui/textarea";
-import { HOST_ENCRYPTION_PLACEHOLDERS, normalizeHostEncryption, hostEncryptionValid } from "utils/hostEncryption";
-import { hostClientSettingsError, parseHostClientSettings } from "utils/hostClientSettings";
+	type HostData,
+	type HostState,
+	type InboundOption,
+	EMPTY_HOST_DATA,
+	inheritedHostValue,
+	finalMaskCapabilitiesForHost,
+	fitHostToInbound,
+	createUid,
+	rotationOptionsToText,
+	rotationTextToOptions,
+	rotationValue,
+	hasMultipleRotationValues,
+	cloneHostData,
+	isHostDirty,
+	formatHostForApi,
+	sortHosts,
+	mapHostsToState,
+	buildInboundPayload,
+	parseHostEditorJSON,
+	switchHostInbound,
+	enableVisionMux,
+	legacyOverrideFields,
+} from "utils/hostEditorData";
+import { effectiveHostSecurity, getHostFormFields, hostSecurityChoice, normalizeHostNetwork, supportsHostDNS, supportsHostPort } from "utils/hostFormFields";
+import { hostEncryptionValid } from "utils/hostEncryption";
+import {
+	hostClientSettingsError,
+	hostClientValidationError,
+	isVision,
+	parseHostClientSettings,
+	readMuxOption,
+	settingsObject,
+	setClientOption,
+	readClientOption,
+} from "utils/hostClientSettings";
+
 import { HostClientSettingsEditor } from "./HostClientSettingsEditor";
 import {
 	DEFAULT_SEARCH_MATCH_OPTIONS,
@@ -104,173 +125,6 @@ const FinalMaskEditor = lazy(async () => ({
 const JsonEditor = lazy(async () => ({
 	default: (await import("./JsonEditor")).JsonEditor,
 }));
-
-type HostData = {
-	id: number | null;
-	tags: string[];
-	remark: string;
-	address: string;
-	dns_primary: string;
-	dns_secondary: string;
-	address_options: string;
-	address_selection_mode: string;
-	address_ttl_seconds: number | null;
-	port: number | null;
-	path: string;
-	sni: string;
-	sni_options: string;
-	sni_selection_mode: string;
-	sni_ttl_seconds: number | null;
-	host: string;
-	host_options: string;
-	host_selection_mode: string;
-	host_ttl_seconds: number | null;
-	mux_enable: boolean;
-	allowinsecure: boolean;
-	is_disabled: boolean;
-	fragment_setting: string;
-	noise_setting: string;
-	finalmask: FinalMaskObject | null;
-	client_settings: string;
-	random_user_agent: boolean;
-	security: string;
-	alpn: string;
-	fingerprint: string;
-	verify_peer_cert_by_name: string;
-	pinned_peer_cert_sha256: string;
-	host_encryption: string;
-	use_sni_as_host: boolean;
-};
-
-const coerceHostValue = <Key extends keyof HostData>(
-	key: Key,
-	value: unknown,
-	currentData: HostData,
-): HostData[Key] => {
-	if (
-		key === "port" ||
-		key === "address_ttl_seconds" ||
-		key === "sni_ttl_seconds" ||
-		key === "host_ttl_seconds"
-	) {
-		if (value === null || value === "") {
-			return null as HostData[Key];
-		}
-		const numeric = Number(value);
-		return Number.isFinite(numeric)
-			? (numeric as HostData[Key])
-			: (currentData[key] as HostData[Key]);
-	}
-	if (key === "id") {
-		if (value === null || value === "") {
-			return null as HostData[Key];
-		}
-		const numeric = Number(value);
-		return Number.isFinite(numeric)
-			? (numeric as HostData[Key])
-			: (currentData.id as HostData[Key]);
-	}
-	if (
-		key === "mux_enable" ||
-		key === "allowinsecure" ||
-		key === "is_disabled" ||
-		key === "random_user_agent" ||
-		key === "use_sni_as_host"
-	) {
-		return Boolean(value) as HostData[Key];
-	}
-	if (
-		key === "address_options" ||
-		key === "sni_options" ||
-		key === "host_options"
-	) {
-		if (Array.isArray(value)) {
-			return rotationOptionsToText(
-				value.filter((item): item is string => typeof item === "string"),
-			) as HostData[Key];
-		}
-		return String(value ?? "") as HostData[Key];
-	}
-	if (
-		key === "address_selection_mode" ||
-		key === "sni_selection_mode" ||
-		key === "host_selection_mode"
-	) {
-		return normalizeRotationMode(String(value ?? "")) as HostData[Key];
-	}
-	if (key === "finalmask") {
-		return (
-			isFinalMaskObject(value)
-				? cloneFinalMask(value)
-				: value === null
-					? null
-					: currentData.finalmask
-		) as HostData[Key];
-	}
-	if (key === "client_settings") {
-		return (typeof value === "string" ? value : JSON.stringify(value ?? {}, null, 2)) as HostData[Key];
-	}
-	return (value ?? "") as HostData[Key];
-};
-
-const EMPTY_HOST_DATA: HostData = {
-	id: null,
-	tags: [],
-	remark: "",
-	address: "",
-	dns_primary: "1.1.1.1",
-	dns_secondary: "8.8.8.8",
-	address_options: "",
-	address_selection_mode: "random",
-	address_ttl_seconds: null,
-	port: null,
-	path: "",
-	sni: "",
-	sni_options: "",
-	sni_selection_mode: "random",
-	sni_ttl_seconds: null,
-	host: "",
-	host_options: "",
-	host_selection_mode: "random",
-	host_ttl_seconds: null,
-	mux_enable: false,
-	allowinsecure: false,
-	is_disabled: false,
-	fragment_setting: "",
-	noise_setting: "",
-	finalmask: null,
-	client_settings: "{}",
-	random_user_agent: false,
-	security: "inbound_default",
-	alpn: "",
-	fingerprint: "",
-	verify_peer_cert_by_name: "",
-	pinned_peer_cert_sha256: "",
-	host_encryption: "",
-	use_sni_as_host: false,
-};
-
-type HostState = {
-	uid: string;
-	inboundTag: string;
-	initialInboundTag: string;
-	data: HostData;
-	original: HostData;
-};
-
-type InboundOption = {
-	label: string;
-	value: string;
-	protocol: string;
-	network: string;
-	headerType?: string;
-	alpn?: string;
-	tls?: string;
-	flow?: string;
-	proxyNetwork?: string;
-	port?: number;
-	validationError?: string;
-};
 
 const profileHostNameError = (protocol: string | undefined, value: string) => {
 	const name = value.trim();
@@ -303,7 +157,6 @@ const emptyCreateHostValues = (
 	...(hostDefaults?.sni ? { sni: hostDefaults.sni } : {}),
 	...(hostDefaults?.host ? { host: hostDefaults.host } : {}),
 	...(hostDefaults?.path ? { path: hostDefaults.path } : {}),
-	...(typeof hostDefaults?.allowinsecure === "boolean" ? { allowinsecure: hostDefaults.allowinsecure } : {}),
 	...(typeof hostDefaults?.mux_enable === "boolean" ? { mux_enable: hostDefaults.mux_enable } : {}),
 	inboundTag,
 });
@@ -401,41 +254,6 @@ const getNodeAddressOptions = (
 			return options;
 		}, []);
 
-const inboundPortPlaceholder = (inbound?: InboundOption) =>
-	inbound?.port ? `Inbound default: ${inbound.port}` : "Inherited from inbound";
-
-const inheritedHostValue = (value: string, fallback?: string) =>
-	["", "none", "default", "inbound_default", "inbound-default"].includes(
-		value.trim().toLowerCase(),
-	)
-		? fallback
-		: value;
-
-const finalMaskCapabilitiesForHost = (
-	data: HostData,
-	inbound?: InboundOption,
-) =>
-	getFinalMaskCapabilities({
-		protocol: inbound?.protocol,
-		network: inbound?.network,
-		alpn: inheritedHostValue(data.alpn, inbound?.alpn),
-		security: inheritedHostValue(data.security, inbound?.tls),
-		flow: inbound?.flow,
-		proxyNetwork: inbound?.proxyNetwork,
-	});
-
-const fitHostToInbound = (
-	data: HostData,
-	inbound?: InboundOption,
-): HostData => {
-	const capabilities = finalMaskCapabilitiesForHost(data, inbound);
-	return {
-		...data,
-		finalmask: sanitizeFinalMask(data.finalmask, capabilities),
-		mux_enable: capabilities.mux && data.mux_enable,
-	};
-};
-
 const DynamicTokensPopover: FC = () => {
 	const { t } = useTranslation();
 
@@ -469,41 +287,6 @@ const DynamicTokensPopover: FC = () => {
 		</Popover>
 	);
 };
-
-const createUid = () =>
-	`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-
-const normalizeString = (value: string | null | undefined) =>
-	(value ?? "").trim();
-
-const normalizeRotationMode = (value: string | null | undefined) =>
-	value === "ttl" ? "ttl" : "random";
-
-const rotationOptionsToText = (values: string[] | null | undefined) =>
-	(values ?? [])
-		.map((value) => value.trim())
-		.filter(Boolean)
-		.join("\n");
-
-const rotationTextToOptions = (value: string) =>
-	value
-		.split(/\r?\n|,/)
-		.map((item) => item.trim())
-		.filter(Boolean);
-
-const mergeRotationValue = (
-	value: string | null | undefined,
-	options: string[] | null | undefined,
-) =>
-	rotationTextToOptions([value ?? "", ...(options ?? [])].join(",")).join(", ");
-
-const hasMultipleRotationValues = (value: string) =>
-	rotationTextToOptions(value).length > 1;
-
-const normalizeBoolean = (
-	value: boolean | null | undefined,
-	fallback = false,
-) => (typeof value === "boolean" ? value : fallback);
 
 const certificatePinsValid = (value: string) =>
 	!value.trim() ||
@@ -559,106 +342,6 @@ const CertificateFingerprintField: FC<{
 	);
 };
 
-const normalizeHostData = (host: HostsSchema[string][number]): HostData => ({
-	id: host.id ?? null,
-	tags: host.tags ?? [],
-	remark: host.remark ?? "",
-	address: mergeRotationValue(host.address, host.address_options),
-	dns_primary: normalizeString(host.dns_primary) || "1.1.1.1",
-	dns_secondary: normalizeString(host.dns_secondary) || "8.8.8.8",
-	address_options: "",
-	address_selection_mode: normalizeRotationMode(host.address_selection_mode),
-	address_ttl_seconds: host.address_ttl_seconds ?? null,
-	port: host.port ?? null,
-	path: normalizeString(host.path),
-	sni: mergeRotationValue(host.sni, host.sni_options),
-	sni_options: "",
-	sni_selection_mode: normalizeRotationMode(host.sni_selection_mode),
-	sni_ttl_seconds: host.sni_ttl_seconds ?? null,
-	host: mergeRotationValue(host.host, host.host_options),
-	host_options: "",
-	host_selection_mode: normalizeRotationMode(host.host_selection_mode),
-	host_ttl_seconds: host.host_ttl_seconds ?? null,
-	mux_enable: normalizeBoolean(host.mux_enable),
-	allowinsecure: normalizeBoolean(host.allowinsecure),
-	is_disabled: normalizeBoolean(host.is_disabled, false),
-	fragment_setting: "",
-	noise_setting: "",
-	finalmask: hostFinalMaskValue(
-		host.finalmask,
-		normalizeString(host.fragment_setting),
-		normalizeString(host.noise_setting),
-	),
-	client_settings: JSON.stringify(host.client_settings ?? {}, null, 2),
-	random_user_agent: normalizeBoolean(host.random_user_agent),
-	security: host.security ?? "inbound_default",
-	alpn: host.alpn ?? "",
-	fingerprint: host.fingerprint ?? "",
-	verify_peer_cert_by_name: host.verify_peer_cert_by_name ?? "",
-	pinned_peer_cert_sha256: host.pinned_peer_cert_sha256 ?? "",
-	host_encryption: host.host_encryption ?? "",
-	use_sni_as_host: normalizeBoolean(host.use_sni_as_host),
-});
-
-const cloneHostData = (data: HostData): HostData => ({
-	id: data.id ?? null,
-	tags: [...(data.tags ?? [])],
-	remark: data.remark,
-	address: data.address,
-	dns_primary: data.dns_primary,
-	dns_secondary: data.dns_secondary,
-	address_options: data.address_options,
-	address_selection_mode: data.address_selection_mode,
-	address_ttl_seconds: data.address_ttl_seconds ?? null,
-	port: data.port ?? null,
-	path: data.path,
-	sni: data.sni,
-	sni_options: data.sni_options,
-	sni_selection_mode: data.sni_selection_mode,
-	sni_ttl_seconds: data.sni_ttl_seconds ?? null,
-	host: data.host,
-	host_options: data.host_options,
-	host_selection_mode: data.host_selection_mode,
-	host_ttl_seconds: data.host_ttl_seconds ?? null,
-	mux_enable: data.mux_enable,
-	allowinsecure: data.allowinsecure,
-	is_disabled: data.is_disabled,
-	fragment_setting: data.fragment_setting,
-	noise_setting: data.noise_setting,
-	finalmask: cloneFinalMask(data.finalmask),
-	client_settings: data.client_settings,
-	random_user_agent: data.random_user_agent,
-	security: data.security,
-	alpn: data.alpn,
-	fingerprint: data.fingerprint,
-	verify_peer_cert_by_name: data.verify_peer_cert_by_name,
-	pinned_peer_cert_sha256: data.pinned_peer_cert_sha256,
-	host_encryption: data.host_encryption,
-	use_sni_as_host: data.use_sni_as_host,
-});
-
-const serializeHostData = (data: HostData) => ({
-	...data,
-	client_settings: hostClientSettingsError(data.client_settings) ? data.client_settings : parseHostClientSettings(data.client_settings),
-	id: data.id ?? null,
-	port: data.port ?? null,
-	path: normalizeString(data.path),
-	sni: normalizeString(data.sni),
-	host: normalizeString(data.host),
-	address_options: rotationTextToOptions(data.address_options),
-	address_selection_mode: normalizeRotationMode(data.address_selection_mode),
-	address_ttl_seconds: data.address_ttl_seconds ?? null,
-	sni_options: rotationTextToOptions(data.sni_options),
-	sni_selection_mode: normalizeRotationMode(data.sni_selection_mode),
-	sni_ttl_seconds: data.sni_ttl_seconds ?? null,
-	host_options: rotationTextToOptions(data.host_options),
-	host_selection_mode: normalizeRotationMode(data.host_selection_mode),
-	host_ttl_seconds: data.host_ttl_seconds ?? null,
-	fragment_setting: "",
-	noise_setting: "",
-	finalmask: data.finalmask,
-});
-
 const validateHostState = (
 	inboundTag: string,
 	data: HostData | CreateHostValues,
@@ -675,10 +358,7 @@ const validateHostState = (
 	if (profileNameError) {
 		errors.push(profileNameError);
 	}
-	if (
-		!data.address.trim() &&
-		rotationTextToOptions(data.address_options).length === 0
-	) {
+	if (!data.address.trim() && rotationTextToOptions(data.address_options).length === 0) {
 		errors.push("Address is required.");
 	}
 	if (data.port !== null) {
@@ -688,18 +368,26 @@ const validateHostState = (
 		}
 	}
 	const path = data.path.trim();
-	if (path && !path.startsWith("/")) {
+	const fields = getHostFormFields(inbound?.network, inbound?.tls, inbound?.headerType, inbound?.protocol);
+	if (fields.showsRequestPath && path && !path.startsWith("/")) {
 		errors.push("Path must start with /.");
 	}
 	if (!certificatePinsValid(data.pinned_peer_cert_sha256)) {
-		errors.push(
-			"Certificate pins must be comma-separated SHA-256 fingerprints.",
-		);
+		errors.push("Certificate pins must be comma-separated SHA-256 fingerprints.");
+	}
+	const alpn = data.alpn.split(",").map((token) => token.trim());
+	if (alpn.includes("fromMitm") && alpn.length > 1) errors.push("hostsPage.error.alpn");
+	if (
+		inbound?.tls === "reality" &&
+		inbound.sni?.length &&
+		rotationTextToOptions(rotationValue(data, "sni")).some((name) => !inbound.sni?.includes(name))
+	) {
+		errors.push("hostsPage.error.realitySNI");
 	}
 	if (!hostEncryptionValid(data.host_encryption)) {
 		errors.push("Encryption must be a single value without spaces, &, # or ?.");
 	}
-	const clientSettingsError = hostClientSettingsError(data.client_settings);
+	const clientSettingsError = hostClientValidationError(data.client_settings, inbound, data.mux_enable);
 	if (clientSettingsError) errors.push(clientSettingsError);
 	for (const [label, mode, ttl] of [
 		["Address", data.address_selection_mode, data.address_ttl_seconds],
@@ -717,153 +405,18 @@ const validateHostState = (
 		["Primary DNS", data.dns_primary],
 		["Secondary DNS", data.dns_secondary],
 	] as const) {
-		if (!value.trim()) {
+		if (supportsHostDNS(inbound?.protocol) && !value.trim()) {
 			errors.push(`${label} is required.`);
 		}
 	}
 	const finalMaskError = finalMaskValidationError(
 		fitHostToInbound(data, inbound).finalmask,
+		finalMaskCapabilitiesForHost(data, inbound),
 	);
 	if (finalMaskError) {
 		errors.push(finalMaskError);
 	}
 	return errors;
-};
-
-const isHostDirty = (host: HostState) => {
-	const current = serializeHostData(host.data);
-	const original = serializeHostData(host.original);
-	if (host.inboundTag !== host.initialInboundTag) {
-		return true;
-	}
-	return JSON.stringify(current) !== JSON.stringify(original);
-};
-
-const formatHostForApi = (
-	rawData: HostData,
-	inbound?: InboundOption,
-	fitToInbound = true,
-): HostsSchema[string][number] => {
-	const data = fitToInbound ? fitHostToInbound(rawData, inbound) : rawData;
-	return {
-		id: data.id ?? null,
-		tags: data.tags ?? [],
-		remark: data.remark.trim(),
-		address: rotationTextToOptions(data.address).join(", "),
-		dns_primary: data.dns_primary.trim(),
-		dns_secondary: data.dns_secondary.trim(),
-		address_options: [],
-		address_selection_mode: normalizeRotationMode(data.address_selection_mode),
-		address_ttl_seconds: data.address_ttl_seconds ?? null,
-		port: data.port,
-		path: data.path.trim() ? data.path.trim() : null,
-		sni: rotationTextToOptions(data.sni).join(", ") || null,
-		sni_options: [],
-		sni_selection_mode: normalizeRotationMode(data.sni_selection_mode),
-		sni_ttl_seconds: data.sni_ttl_seconds ?? null,
-		host: rotationTextToOptions(data.host).join(", ") || null,
-		host_options: [],
-		host_selection_mode: normalizeRotationMode(data.host_selection_mode),
-		host_ttl_seconds: data.host_ttl_seconds ?? null,
-		mux_enable: data.mux_enable,
-		allowinsecure: data.allowinsecure,
-		is_disabled: data.is_disabled,
-		fragment_setting: null,
-		noise_setting: null,
-		finalmask: cloneFinalMask(data.finalmask),
-		client_settings: parseHostClientSettings(data.client_settings),
-		random_user_agent: data.random_user_agent,
-		security: data.security || "inbound_default",
-		alpn: data.alpn || "",
-		fingerprint: data.fingerprint || "",
-		verify_peer_cert_by_name: data.verify_peer_cert_by_name.trim(),
-		pinned_peer_cert_sha256: data.pinned_peer_cert_sha256.trim(),
-		host_encryption: normalizeHostEncryption(data.host_encryption),
-		use_sni_as_host: data.use_sni_as_host,
-	};
-};
-
-const sortHosts = (hosts: HostState[]) =>
-	[...hosts].sort((a, b) => {
-		const inboundDiff = a.inboundTag.localeCompare(b.inboundTag);
-		if (inboundDiff !== 0) return inboundDiff;
-		const leftID = a.data.id ?? Number.MAX_SAFE_INTEGER;
-		const rightID = b.data.id ?? Number.MAX_SAFE_INTEGER;
-		if (leftID !== rightID) return leftID - rightID;
-		return a.data.remark.localeCompare(b.data.remark);
-	});
-
-const mapHostsToState = (hosts: HostsSchema): HostState[] => {
-	const result: HostState[] = [];
-	if (!hosts || typeof hosts !== "object") {
-		return result;
-	}
-	Object.entries(hosts).forEach(([tag, hostList]) => {
-		if (!Array.isArray(hostList)) {
-			console.warn(`Host list for tag ${tag} is not an array:`, hostList);
-			return;
-		}
-		hostList.forEach((host, index) => {
-			try {
-				const normalized = normalizeHostData(host);
-				const persistentUid =
-					normalized.id != null ? `host-${normalized.id}` : createUid();
-				result.push({
-					uid: persistentUid,
-					inboundTag: tag,
-					initialInboundTag: tag,
-					data: cloneHostData(normalized),
-					original: cloneHostData(normalized),
-				});
-			} catch (error) {
-				console.error(
-					`Failed to normalize host at index ${index} for tag ${tag}:`,
-					error,
-					host,
-				);
-			}
-		});
-	});
-	return sortHosts(result);
-};
-
-const groupHostsByInbound = (
-	items: HostState[],
-	inboundOptions: InboundOption[],
-	fitHostUid?: string,
-): HostsSchema => {
-	const grouped = new Map<string, HostState[]>();
-	items.forEach((host) => {
-		const list = grouped.get(host.inboundTag) ?? [];
-		list.push(host);
-		grouped.set(host.inboundTag, list);
-	});
-	const result: HostsSchema = {};
-	grouped.forEach((value, key) => {
-		result[key] = value.map((host) =>
-			formatHostForApi(
-				host.data,
-				inboundOptions.find((option) => option.value === host.inboundTag),
-				host.uid === fitHostUid,
-			),
-		);
-	});
-	return result;
-};
-
-const buildInboundPayload = (
-	items: HostState[],
-	inboundTags: Iterable<string>,
-	inboundOptions: InboundOption[],
-	fitHostUid?: string,
-): Partial<HostsSchema> => {
-	const grouped = groupHostsByInbound(items, inboundOptions, fitHostUid);
-	const uniqueTags = Array.from(new Set(inboundTags));
-	const payload: Partial<HostsSchema> = {};
-	uniqueTags.forEach((tag) => {
-		payload[tag] = grouped[tag] ?? [];
-	});
-	return payload;
 };
 
 const HostFormSection: FC<{
@@ -997,16 +550,15 @@ const HostDialogShell: FC<HostDialogShellProps> = ({
 			</DialogContent>
 		</Dialog>
 	);
-};type HostFormProps = {
+};
+
+type HostFormProps = {
 	data: HostData;
 	inboundTag: string;
 	inboundOptions: InboundOption[];
 	nodes?: NodeType[];
 	initialFocusRef?: RefObject<HTMLInputElement | null>;
-	onChange: <Key extends keyof HostData>(
-		key: Key,
-		value: HostData[Key],
-	) => void;
+	onChange: <Key extends keyof HostData>(key: Key, value: HostData[Key]) => void;
 	onChangeInbound: (value: string) => void;
 };
 
@@ -1024,35 +576,34 @@ const HostForm: FC<HostFormProps> = ({
 		() => inboundOptions.find((option) => option.value === inboundTag),
 		[inboundOptions, inboundTag],
 	);
-	const nodeAddressOptions = useMemo(
-		() => getNodeAddressOptions(nodes),
-		[nodes],
-	);
+	const nodeAddressOptions = useMemo(() => getNodeAddressOptions(nodes), [nodes]);
 	const isWireGuardInbound = selectedInbound?.protocol === "wireguard";
-	const isProfileHostInbound =
-		isWireGuardInbound || selectedInbound?.protocol === "openvpn";
-	const isVirtualTunnelInbound = [
-		"openvpn",
-		"l2tp",
-		"pptp",
-		"ikev2",
-		"anyconnect",
-	].includes(selectedInbound?.protocol ?? "");
-	const remarkError = profileHostNameError(
-		selectedInbound?.protocol,
-		data.remark,
-	);
+	const isProfileHostInbound = isWireGuardInbound || selectedInbound?.protocol === "openvpn";
+	const showPort = supportsHostPort(selectedInbound?.protocol);
+	const remarkError = profileHostNameError(selectedInbound?.protocol, data.remark);
 	const capabilities = finalMaskCapabilitiesForHost(data, selectedInbound);
 	const sanitizedFinalMask = sanitizeFinalMask(data.finalmask, capabilities);
-	const finalMaskError = finalMaskValidationError(sanitizedFinalMask);
+	const finalMaskError = finalMaskValidationError(sanitizedFinalMask, capabilities);
 	const maskCount =
 		(sanitizedFinalMask?.tcp?.length ?? 0) +
 		(sanitizedFinalMask?.udp?.length ?? 0) +
 		(sanitizedFinalMask?.quicParams ? 1 : 0);
-	const effectiveSecurity =
-		inheritedHostValue(data.security, selectedInbound?.tls)
-			?.trim()
-			.toLowerCase() ?? "";
+	const effectiveSecurity = effectiveHostSecurity(
+		data.security,
+		selectedInbound?.tls,
+		selectedInbound?.protocol,
+	);
+	const effectiveALPN = inheritedHostValue(data.alpn, selectedInbound?.alpn);
+	const changeRotation = (key: "host" | "address" | "sni", value: string) => {
+		const options = `${key}_options` as const;
+		if (data[options]) {
+			const [first = "", ...rest] = rotationTextToOptions(value);
+			onChange(key, first);
+			onChange(options, rotationOptionsToText(rest));
+		} else {
+			onChange(key, value);
+		}
+	};
 	const { data: knownHostTags = [] } = useTags("host");
 	const {
 		showsRequestHost,
@@ -1068,31 +619,69 @@ const HostForm: FC<HostFormProps> = ({
 		effectiveSecurity,
 		selectedInbound?.headerType,
 		selectedInbound?.protocol,
+		effectiveALPN,
 	);
 	const inboundProtocol = (selectedInbound?.protocol ?? "").trim().toLowerCase();
-	const encryptionPlaceholder = HOST_ENCRYPTION_PLACEHOLDERS[inboundProtocol];
+	const reality = effectiveSecurity === "reality";
+	const staleOverrides = legacyOverrideFields(data, selectedInbound);
+	const fixedSecurity = reality || ["hysteria", "masque"].includes(inboundProtocol);
+	const visionNeedsTLS = isVision(selectedInbound) && !selectedInbound?.encrypted;
+	const lockedEncryption = ["vless", "shadowsocks"].includes(inboundProtocol);
 	const hasAdvancedSettings =
-		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || Boolean(encryptionPlaceholder);
-	const transport = selectedInbound?.network.trim().toLowerCase() ?? "";
-	const requestHostLabel =
-		transport === "grpc"
-			? t("inbounds.grpc.authority")
-			: transport === "quic"
-				? t("inbounds.quic.security")
-				: t("hostsDialog.host");
-	const requestPathLabel =
-		transport === "grpc"
-			? t("serviceName")
-			: transport === "kcp"
-				? t("inbounds.kcp.seed")
-				: transport === "quic"
-					? t("inbounds.quic.key")
-					: t("hostsDialog.path");
-	const requestPathPlaceholder = ["grpc", "kcp"].includes(transport)
-		? ""
-		: transport === "quic"
-			? "none"
-			: "/";
+		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || lockedEncryption;
+	const transport = normalizeHostNetwork(selectedInbound?.network);
+	const requestHostLabel = transport === "grpc" ? t("inbounds.grpc.authority") : t("hostsDialog.host");
+	const requestPathPlaceholder = selectedInbound?.path || "/";
+	const sniNames = Array.isArray(selectedInbound?.sni) ? selectedInbound.sni : [];
+	const rawPathKey = "tcpSettings.header.request.path";
+	const validSettings = !hostClientSettingsError(data.client_settings);
+	const clientSettings = validSettings ? parseHostClientSettings(data.client_settings) : {};
+	const rawPaths = readClientOption(clientSettings, rawPathKey);
+	const requestPaths = Array.isArray(rawPaths)
+		? rawPaths.filter((path): path is string => typeof path === "string")
+		: [];
+	const changeRawPaths = (value: string) => {
+		const paths = rotationTextToOptions(value);
+		onChange("path", paths.length === 1 ? paths[0] : "");
+		onChange(
+			"client_settings",
+			JSON.stringify(
+				setClientOption(clientSettings, rawPathKey, paths.length > 1 ? paths : undefined),
+				null,
+				2,
+			),
+		);
+	};
+	const requestHosts = Array.isArray(selectedInbound?.host) ? selectedInbound.host : [];
+	const hostOverride = rotationTextToOptions(rotationValue(data, "host")).some(
+		(item) => !requestHosts.includes(item),
+	);
+	const pathOverride =
+		requestPaths.some((path) => !selectedInbound?.paths?.includes(path)) ||
+		Boolean(
+			data.path &&
+				!(transport === "xhttp"
+					? data.path.startsWith(requestPathPlaceholder)
+					: (selectedInbound?.paths ?? [requestPathPlaceholder]).includes(data.path)),
+		);
+	const muxVisible =
+		capabilities.mux &&
+		data.mux_enable &&
+		(!isVision(selectedInbound) ||
+			readMuxOption(settingsObject(clientSettings.mux), "xudpMaxInnerConns") !== undefined);
+	const onMuxChange = (enabled: boolean) => {
+		onChange("mux_enable", enabled);
+		if (enabled && isVision(selectedInbound))
+			onChange("client_settings", enableVisionMux(data.client_settings));
+	};
+	const changeInbound = (value: string) => {
+		const inbound = inboundOptions.find((option) => option.value === value);
+		const next = switchHostInbound(data, inbound, selectedInbound);
+		onChangeInbound(value);
+		for (const key of Object.keys(EMPTY_HOST_DATA) as Array<keyof HostData>) {
+			if (next[key] !== data[key]) onChange(key, next[key]);
+		}
+	};
 
 	return (
 		<div className="flex flex-col gap-5">
@@ -1105,10 +694,12 @@ const HostForm: FC<HostFormProps> = ({
 					<FormField label={t("hostsPage.inboundLabel")} description={t("hostsPage.inboundHint")}>
 						<SearchableTagSelect
 							value={inboundTag}
+							className="[&_button>.truncate]:[unicode-bidi:plaintext]"
 							options={inboundOptions}
 							placeholder={t("hostsPage.inboundLabel")}
-							onChange={(value) => onChangeInbound(String(value))}
+							onChange={(value) => changeInbound(String(value))}
 						/>
+						<p className="text-xs text-panel-text-muted">{t("hostsDialog.switchInboundHint")}</p>
 					</FormField>
 					<FormField
 						label={t("hostsDialog.remark")}
@@ -1118,11 +709,12 @@ const HostForm: FC<HostFormProps> = ({
 						<div className="relative">
 							<EmojiShortcodeInput
 								ref={initialFocusRef}
+								dir="auto"
 								value={data.remark}
 								maxLength={isWireGuardInbound ? 15 : undefined}
 								placeholder={t("hostsPage.remarkPlaceholder")}
 								aria-invalid={Boolean(remarkError) || undefined}
-								className={cn(!isProfileHostInbound && "pe-10")}
+								className={cn(!isProfileHostInbound && "px-10")}
 								enabled={!isProfileHostInbound}
 								onChange={(value) => onChange("remark", value)}
 							/>
@@ -1143,24 +735,26 @@ const HostForm: FC<HostFormProps> = ({
 					<FormField
 						label={t("hostsDialog.address")}
 						description={t("hostsPage.addressHint")}
-						className={cn(isVirtualTunnelInbound && "md:col-span-2")}
+						className={cn(!showPort && "md:col-span-2")}
 					>
 						<MultiValueAutocomplete
-							value={data.address}
+							value={rotationValue(data, "address")}
 							options={nodeAddressOptions}
 							placeholder={t("hostsDialog.addressPlaceholder")}
-							onChange={(value) => onChange("address", value)}
+							onChange={(value) => changeRotation("address", value)}
 							rightElement={<DynamicTokensPopover />}
 						/>
 					</FormField>
-					{!isVirtualTunnelInbound ? (
+					{showPort ? (
 						<FormField label={t("port")} description={t("hostsPage.portHint")}>
 							<NumericInput
 								value={data.port ?? ""}
 								min={1}
 								max={65535}
 								fieldProps={{
-									placeholder: inboundPortPlaceholder(selectedInbound),
+									placeholder: selectedInbound?.port
+										? t("hostsPage.inheritedPort", { value: selectedInbound.port })
+										: t("hostsDialog.clientInherit"),
 								}}
 								onChange={(_, num) => onChange("port", Number.isNaN(num) ? null : num)}
 							/>
@@ -1168,7 +762,7 @@ const HostForm: FC<HostFormProps> = ({
 					) : null}
 				</div>
 
-				{hasMultipleRotationValues(data.address) ? (
+				{hasMultipleRotationValues(rotationValue(data, "address")) ? (
 					<RotationControls
 						mode={data.address_selection_mode}
 						ttl={data.address_ttl_seconds}
@@ -1177,13 +771,21 @@ const HostForm: FC<HostFormProps> = ({
 					/>
 				) : null}
 
-				{isWireGuardInbound ? (
+				{supportsHostDNS(selectedInbound?.protocol) ? (
 					<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 						<FormField label={t("hostsDialog.dnsPrimary")}>
-							<UiInput value={data.dns_primary} placeholder="1.1.1.1" onChange={(event) => onChange("dns_primary", event.target.value)} />
+							<UiInput
+								value={data.dns_primary}
+								placeholder="1.1.1.1"
+								onChange={(event) => onChange("dns_primary", event.target.value)}
+							/>
 						</FormField>
 						<FormField label={t("hostsDialog.dnsSecondary")}>
-							<UiInput value={data.dns_secondary} placeholder="8.8.8.8" onChange={(event) => onChange("dns_secondary", event.target.value)} />
+							<UiInput
+								value={data.dns_secondary}
+								placeholder="8.8.8.8"
+								onChange={(event) => onChange("dns_secondary", event.target.value)}
+							/>
 						</FormField>
 					</div>
 				) : null}
@@ -1196,45 +798,92 @@ const HostForm: FC<HostFormProps> = ({
 				>
 					<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 						<FormField label={t("hostsDialog.security")}>
-	<SegmentedControl<string>
-		label={t("hostsDialog.security")}
-		value={data.security}
-		options={proxyHostSecurity.map((option) => ({
-			value: option.value,
-			label: option.title,
-		}))}
-		onChange={(value) => onChange("security", value)}
-	/>
-</FormField>
+							{fixedSecurity ? (
+								<UiInput readOnly value={effectiveSecurity.toUpperCase()} />
+							) : (
+								<SegmentedControl<string>
+									label={t("hostsDialog.security")}
+									value={hostSecurityChoice(data.security)}
+									options={proxyHostSecurity.map(({ value, title }) => ({
+										value,
+										label: value === "inbound_default" ? t("hostsDialog.inboundDefault") : title,
+										disabled: value === "force_none" && visionNeedsTLS,
+									}))}
+									onChange={(value) => {
+										if (hostSecurityChoice(data.security) === value) return;
+										onChange("security", value);
+										if (effectiveHostSecurity(value, selectedInbound?.tls, inboundProtocol) !== "tls") {
+											if (validSettings && clientSettings.tlsSettings) {
+												onChange(
+													"client_settings",
+													JSON.stringify(setClientOption(clientSettings, "tlsSettings", undefined), null, 2),
+												);
+											}
+											onChange("alpn", "");
+											onChange("fingerprint", "");
+											onChange("pinned_peer_cert_sha256", "");
+											onChange("verify_peer_cert_by_name", "");
+											onChange("allowinsecure", false);
+											onChange("use_sni_as_host", false);
+										}
+									}}
+								/>
+							)}
+							{!fixedSecurity && (visionNeedsTLS || data.security === "force_none") && (
+								<p className="text-xs text-orange-500">
+									{t(visionNeedsTLS ? "hostsDialog.visionNeedsTLS" : "hostsDialog.forceNoneHint")}
+								</p>
+							)}
+						</FormField>
 						{showsSNI ? (
 							<FormField label={t("hostsDialog.sni")}>
 								<MultiValueAutocomplete
-									value={data.sni}
-									placeholder={t("hostsPage.inheritHint")}
-									onChange={(value) => onChange("sni", value)}
+									value={rotationValue(data, "sni")}
+									allowCustom={!reality}
+									options={sniNames.map((name) => ({ label: name, value: name }))}
+									placeholder={sniNames.join(", ") || t("hostsPage.inheritHint")}
+									onChange={(value) => changeRotation("sni", value)}
 								/>
 							</FormField>
 						) : null}
 						{showsALPN ? (
 							<FormField label={t("hostsDialog.alpn")}>
-	<SearchableTagSelect
-		mode="multiple"
-		value={data.alpn ? data.alpn.split(",") : []}
-		options={tlsAlpnOptions}
-		placeholder={t("inbounds.tls.selectAlpn")}
-		searchPlaceholder={t("inbounds.tls.searchAlpn")}
-		onChange={(value) => onChange("alpn", [value].flat().filter(Boolean).join(","))}
-	/>
-</FormField>
+								<SearchableTagSelect
+									mode="multiple"
+									value={data.alpn ? data.alpn.split(",") : []}
+									options={[...tlsAlpnOptions, "fromMitm"]}
+									placeholder={selectedInbound?.alpn || t("hostsPage.inheritHint")}
+									searchPlaceholder={t("inbounds.tls.searchAlpn")}
+									onChange={(value) => {
+										const choices = [value].flat().filter(Boolean);
+										const next =
+											choices.includes("fromMitm") && choices.length > 1
+												? data.alpn === "fromMitm"
+													? choices.filter((v) => v !== "fromMitm")
+													: ["fromMitm"]
+												: choices;
+										onChange("alpn", next.join(","));
+									}}
+								/>
+							</FormField>
 						) : null}
 						{showsFingerprint ? (
 							<FormField label={t("hostsDialog.fingerprint")}>
+								{usesTLS && Boolean(readClientOption(clientSettings, "tlsSettings.cipherSuites")) && (
+									<p className="text-sm text-orange-500">{t("hostsDialog.cipherFingerprint")}</p>
+								)}
 								<SearchableTagSelect
 									value={data.fingerprint}
-									options={proxyFingerprint.map((option) => ({
-										value: option.value,
-										label: option.title,
-									}))}
+									options={proxyFingerprint
+										.filter((option) => !reality || !["unsafe", "hellogolang"].includes(option.value))
+										.map((option) => ({
+											value: option.value,
+											label:
+												option.title ||
+												(selectedInbound?.fp
+													? `${t("hostsDialog.clientInherit")} (${selectedInbound.fp})`
+													: t("hostsDialog.clientInherit")),
+										}))}
 									placeholder={t("hostsDialog.fingerprint")}
 									onChange={(value) => onChange("fingerprint", String(value))}
 								/>
@@ -1243,10 +892,19 @@ const HostForm: FC<HostFormProps> = ({
 						{showsCertificateVerification ? (
 							<>
 								<FormField label={t("hostsDialog.verifyPeerCertByName")}>
-									<UiInput dir="ltr" value={data.verify_peer_cert_by_name} onChange={(event) => onChange("verify_peer_cert_by_name", event.target.value)} />
+									<UiInput
+										dir="ltr"
+										value={data.verify_peer_cert_by_name}
+										onChange={(event) => onChange("verify_peer_cert_by_name", event.target.value)}
+									/>
 								</FormField>
 								<CertificateFingerprintField
-									data={data}
+									data={{
+										...data,
+										address: rotationValue(data, "address"),
+										host: rotationValue(data, "host"),
+										sni: rotationValue(data, "sni"),
+									}}
 									port={data.port ?? selectedInbound?.port ?? 443}
 									value={data.pinned_peer_cert_sha256}
 									onChange={(value) => onChange("pinned_peer_cert_sha256", value)}
@@ -1255,27 +913,68 @@ const HostForm: FC<HostFormProps> = ({
 						) : null}
 						{showsRequestHost ? (
 							<FormField label={requestHostLabel}>
+								{data.use_sni_as_host && showsSNI && (
+									<p className="text-sm text-orange-500">{t("hostsPage.useSniAsHostHint")}</p>
+								)}
 								<MultiValueAutocomplete
-									value={data.host}
-									placeholder={t("hostsPage.inheritHint")}
-									onChange={(value) => onChange("host", value)}
+									value={rotationValue(data, "host")}
+									placeholder={requestHosts.join(", ") || t("hostsPage.inheritHint")}
+									onChange={(value) => changeRotation("host", value)}
 									rightElement={<DynamicTokensPopover />}
 								/>
 							</FormField>
 						) : null}
 						{showsRequestPath ? (
-							<FormField
-								label={requestPathLabel}
-								description={!["grpc", "kcp", "quic"].includes(transport) ? t("hostsPage.pathHint") : undefined}
-							>
-								<UiInput dir="ltr" value={data.path} placeholder={requestPathPlaceholder} onChange={(event) => onChange("path", event.target.value)} />
+							<FormField label={t("hostsDialog.path")} description={t("hostsPage.pathHint")}>
+								{transport === "tcp" ? (
+									<MultiValueAutocomplete
+										value={requestPaths.length ? requestPaths.join(", ") : data.path}
+										options={(selectedInbound?.paths ?? []).map((path) => ({ label: path, value: path }))}
+										placeholder={selectedInbound?.paths?.join(", ") || requestPathPlaceholder}
+										disabled={!validSettings}
+										onChange={changeRawPaths}
+									/>
+								) : (
+									<UiInput
+										dir="ltr"
+										value={data.path}
+										placeholder={requestPathPlaceholder}
+										onChange={(event) => onChange("path", event.target.value)}
+									/>
+								)}
 							</FormField>
 						) : null}
+						{transport === "grpc" && (
+							<FormField label={t("serviceName")}>
+								<UiInput dir="ltr" readOnly value={selectedInbound?.path ?? ""} />
+							</FormField>
+						)}
+						{staleOverrides.length > 0 && (
+							<div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2">
+								<p className="text-sm text-orange-500">
+									{t("hostsDialog.legacyTransport")} <bdi>{staleOverrides.join(", ")}</bdi>
+								</p>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									onClick={() => {
+										for (const key of staleOverrides) onChange(key, EMPTY_HOST_DATA[key]);
+									}}
+								>
+									{t("hostsDialog.resetTransport")}
+								</Button>
+							</div>
+						)}
+						{showsRequestPath && (pathOverride || (requestHosts.length > 0 && hostOverride)) && (
+							<p className="md:col-span-2 text-sm text-orange-500">{t("hostsDialog.rewriteHint")}</p>
+						)}
 					</div>
 
-					{(showsSNI && hasMultipleRotationValues(data.sni)) || (showsRequestHost && hasMultipleRotationValues(data.host)) ? (
+					{(showsSNI && hasMultipleRotationValues(rotationValue(data, "sni"))) ||
+					(showsRequestHost && hasMultipleRotationValues(rotationValue(data, "host"))) ? (
 						<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-							{showsSNI && hasMultipleRotationValues(data.sni) ? (
+							{showsSNI && hasMultipleRotationValues(rotationValue(data, "sni")) ? (
 								<RotationControls
 									mode={data.sni_selection_mode}
 									ttl={data.sni_ttl_seconds}
@@ -1283,7 +982,7 @@ const HostForm: FC<HostFormProps> = ({
 									onTTLChange={(value) => onChange("sni_ttl_seconds", value)}
 								/>
 							) : null}
-							{showsRequestHost && hasMultipleRotationValues(data.host) ? (
+							{showsRequestHost && hasMultipleRotationValues(rotationValue(data, "host")) ? (
 								<RotationControls
 									mode={data.host_selection_mode}
 									ttl={data.host_ttl_seconds}
@@ -1296,7 +995,7 @@ const HostForm: FC<HostFormProps> = ({
 				</HostFormSection>
 			) : null}
 
-			{!isVirtualTunnelInbound && hasAdvancedSettings ? (
+			{hasAdvancedSettings ? (
 				<HostAdvancedSection
 					title={t("hostsPage.section.advanced")}
 					description={t("hostsPage.section.advancedDescription")}
@@ -1318,26 +1017,31 @@ const HostForm: FC<HostFormProps> = ({
 						</FormField>
 					) : null}
 
-					{encryptionPlaceholder ? (
+					{lockedEncryption && (
 						<FormField
 							label={t("hostsDialog.hostEncryption")}
 							description={t("hostsDialog.hostEncryptionHint")}
-							error={hostEncryptionValid(data.host_encryption) ? undefined : t("hostsDialog.hostEncryptionInvalid")}
 						>
-							<Textarea
+							<UiInput
 								dir="ltr"
-								rows={3}
-								spellCheck={false}
-								className="font-mono text-xs break-all"
-								value={data.host_encryption}
-								placeholder={encryptionPlaceholder}
-								onChange={(event) => onChange("host_encryption", event.target.value)}
+								readOnly
+								value={selectedInbound?.encryption || t("hostsDialog.clientInherit")}
 							/>
+							{data.host_encryption && (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => onChange("host_encryption", "")}
+								>
+									{t("hostsDialog.clearLegacyEncryption")}
+								</Button>
+							)}
 						</FormField>
-					) : null}
+					)}
 
 					<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-						{usesTLS ? (
+						{data.allowinsecure ? (
 							<HostToggle
 								label={t("hostsDialog.allowinsecure")}
 								description={t("hostsPage.allowInsecureHint")}
@@ -1350,8 +1054,8 @@ const HostForm: FC<HostFormProps> = ({
 							<HostToggle
 								label={t("hostsDialog.muxEnable")}
 								description={t("hostsPage.muxHint")}
-								checked={data.mux_enable}
-								onChange={(checked) => onChange("mux_enable", checked)}
+								checked={muxVisible}
+								onChange={onMuxChange}
 							/>
 						) : null}
 						{showsRequestHost ? (
@@ -1375,8 +1079,24 @@ const HostForm: FC<HostFormProps> = ({
 			) : null}
 
 			{supportsStreamSecurity ? (
-				<HostAdvancedSection title={t("hostsDialog.clientSettings")} description={t("hostsDialog.clientSettingsHint")}>
-					<HostClientSettingsEditor value={data.client_settings} onChange={(value) => onChange("client_settings", value)} usesTLS={usesTLS} protocol={selectedInbound?.protocol} network={selectedInbound?.network} />
+				<HostAdvancedSection
+					title={t("hostsDialog.clientSettings")}
+					description={t("hostsDialog.clientSettingsHint")}
+				>
+					<HostClientSettingsEditor
+						value={data.client_settings}
+						onChange={(value) => onChange("client_settings", value)}
+						usesTLS={usesTLS}
+						protocol={selectedInbound?.protocol}
+						network={selectedInbound?.network}
+						inbound={selectedInbound}
+						alpn={effectiveALPN}
+						fingerprint={inheritedHostValue(data.fingerprint, selectedInbound?.fp)}
+						requestPath={data.path}
+						muxEnabled={muxVisible}
+						legacyVmess={data.host_encryption}
+						onVmessChange={() => onChange("host_encryption", "")}
+					/>
 				</HostAdvancedSection>
 			) : null}
 		</div>
@@ -1433,7 +1153,7 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 				: undefined,
 		[inboundOptions, host],
 	);
-	const isWireGuardInbound = selectedInbound?.protocol === "wireguard";
+	const requiresDNS = supportsHostDNS(selectedInbound?.protocol);
 	const remarkError = profileHostNameError(
 		selectedInbound?.protocol,
 		host?.data.remark ?? "",
@@ -1441,6 +1161,7 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 	const finalMaskError = host
 		? finalMaskValidationError(
 				fitHostToInbound(host.data, selectedInbound).finalmask,
+				finalMaskCapabilitiesForHost(host.data, selectedInbound),
 			)
 		: null;
 	const finalMaskValid = host ? finalMaskError === null : false;
@@ -1453,7 +1174,7 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 					!hostClientSettingsError(host.data.client_settings) &&
 					(host.data.address.trim() ||
 						rotationTextToOptions(host.data.address_options).length > 0) &&
-					(!isWireGuardInbound ||
+					(!requiresDNS ||
 						(host.data.dns_primary.trim() && host.data.dns_secondary.trim())),
 			)
 		: false;
@@ -1491,44 +1212,23 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 			}
 			setJsonText(value);
 			try {
-				const parsed: unknown = JSON.parse(value);
-				if (!isFinalMaskObject(parsed)) {
-					throw new Error("Invalid JSON payload");
+				const next = parseHostEditorJSON(value, host.data, t("hostsPage.error.finalMaskObject"));
+				if (next.inboundTag && next.inboundTag !== host.inboundTag) {
+					next.data = switchHostInbound(next.data, inboundOptions.find((item) => item.value === next.inboundTag), selectedInbound);
 				}
-				const payload = parsed;
-				if (
-					Object.hasOwn(payload, "finalmask") &&
-					payload.finalmask !== null &&
-					!isFinalMaskObject(payload.finalmask)
-				) {
-					throw new Error(t("hostsPage.error.finalMaskObject"));
-				}
-				const nextInboundTag =
-					typeof payload.inboundTag === "string"
-						? payload.inboundTag
-						: host.inboundTag;
-
 				updatingFromJsonRef.current = true;
-				if (nextInboundTag !== host.inboundTag) {
-					onChangeInbound(host.uid, nextInboundTag);
+				if (next.inboundTag !== undefined && next.inboundTag !== host.inboundTag) {
+					onChangeInbound(host.uid, next.inboundTag);
 				}
-
 				(Object.keys(host.data) as Array<keyof HostData>).forEach((key) => {
-					if (Object.hasOwn(payload, key)) {
-						onChange(
-							host.uid,
-							key,
-							coerceHostValue(key, payload[key], host.data),
-						);
-					}
+					if (next.data[key] !== host.data[key]) onChange(host.uid, key, next.data[key]);
 				});
-
 				setJsonError(null);
 			} catch (error) {
 				setJsonError(error instanceof Error ? error.message : "Invalid JSON");
 			}
 		},
-		[host, onChange, onChangeInbound, t],
+		[host, onChange, onChangeInbound, inboundOptions, selectedInbound, t],
 	);
 
 	if (!host) {
@@ -1540,7 +1240,7 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 			open={isOpen}
 			onClose={onClose}
 			page={!isCloneMode && host.data.id ? hostEntityPage(host.data, host.inboundTag) : undefined}
-			title={<AppleEmojiText>{isCloneMode ? t("hostsPage.clone.title") : host.data.remark || t("hostsPage.untitledHost")}</AppleEmojiText>}
+			title={<bdi><AppleEmojiText>{isCloneMode ? t("hostsPage.clone.title") : host.data.remark || t("hostsPage.untitledHost")}</AppleEmojiText></bdi>}
 			subtitle={isCloneMode ? t("hostsPage.clone.description") : undefined}
 			form={
 				<div className="flex flex-col gap-5">
@@ -1647,20 +1347,22 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 			inboundOptions.find((option) => option.value === formState.inboundTag),
 		[inboundOptions, formState.inboundTag],
 	);
-	const isWireGuardInbound = selectedInbound?.protocol === "wireguard";
+	const requiresDNS = supportsHostDNS(selectedInbound?.protocol);
 	const remarkError = profileHostNameError(
 		selectedInbound?.protocol,
 		formState.remark,
 	);
 	const finalMaskError = finalMaskValidationError(
 		fitHostToInbound(formState, selectedInbound).finalmask,
+		finalMaskCapabilitiesForHost(formState, selectedInbound),
 	);
 	const finalMaskValid = finalMaskError === null;
 
 	useEffect(() => {
 		if (isOpen) {
 			updatingFromJsonRef.current = false;
-			setFormState(emptyCreateHostValues(inboundOptions[0]?.value ?? "", hostDefaults));
+			const values = emptyCreateHostValues(inboundOptions[0]?.value ?? "", hostDefaults);
+			setFormState({ ...switchHostInbound(values, inboundOptions[0]), inboundTag: values.inboundTag });
 			setJsonError(null);
 			setTimeout(() => initialRef.current?.focus(), 150);
 		}
@@ -1691,45 +1393,18 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 		(value: string) => {
 			setJsonText(value);
 			try {
-				const parsed: unknown = JSON.parse(value);
-				if (!isFinalMaskObject(parsed)) {
-					throw new Error("Invalid JSON payload");
-				}
-				const payload = parsed;
-				if (
-					Object.hasOwn(payload, "finalmask") &&
-					payload.finalmask !== null &&
-					!isFinalMaskObject(payload.finalmask)
-				) {
-					throw new Error(t("hostsPage.error.finalMaskObject"));
+				const next = parseHostEditorJSON(value, formState, t("hostsPage.error.finalMaskObject"));
+				if (next.inboundTag && next.inboundTag !== formState.inboundTag) {
+					next.data = switchHostInbound(next.data, inboundOptions.find((item) => item.value === next.inboundTag), selectedInbound);
 				}
 				updatingFromJsonRef.current = true;
-				setFormState((current) => {
-					let next = {
-						...current,
-						inboundTag:
-							typeof payload.inboundTag === "string"
-								? payload.inboundTag
-								: current.inboundTag,
-					};
-					for (const key of Object.keys(EMPTY_HOST_DATA) as Array<
-						keyof HostData
-					>) {
-						if (Object.hasOwn(payload, key)) {
-							next = {
-								...next,
-								[key]: coerceHostValue(key, payload[key], current),
-							};
-						}
-					}
-					return next;
-				});
+				setFormState({ ...next.data, inboundTag: next.inboundTag ?? formState.inboundTag });
 				setJsonError(null);
 			} catch (error) {
 				setJsonError(error instanceof Error ? error.message : "Invalid JSON");
 			}
 		},
-		[t],
+		[formState, inboundOptions, selectedInbound, t],
 	);
 
 	const handleSubmit = () => {
@@ -1744,7 +1419,7 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 			Boolean(remarkError) ||
 			(!formState.address.trim() &&
 				rotationTextToOptions(formState.address_options).length === 0) ||
-			(isWireGuardInbound &&
+			(requiresDNS &&
 				(!formState.dns_primary.trim() || !formState.dns_secondary.trim()))
 		) {
 			return;
@@ -1796,8 +1471,8 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 							!formState.inboundTag ||
 							!formState.remark.trim() ||
 							Boolean(remarkError) ||
-							!rotationTextToOptions(formState.address).length ||
-							(isWireGuardInbound && (!formState.dns_primary.trim() || !formState.dns_secondary.trim()))
+							!rotationValue(formState, "address") ||
+							(requiresDNS && (!formState.dns_primary.trim() || !formState.dns_secondary.trim()))
 						}
 						className={cn(buttonVariants({ size: "sm" }), "ms-auto")}
 					>
@@ -1867,7 +1542,7 @@ export const HostsManager: FC = () => {
 					: errors[0] });
 			return true;
 		},
-		[t, toast],
+		[t],
 	);
 
 	useEffect(() => {
@@ -1913,11 +1588,13 @@ export const HostsManager: FC = () => {
 				if (["mtproto", "web"].includes(inbound.protocol.toLowerCase())) {
 					return;
 				}
+				const network = normalizeHostNetwork(inbound.method || inbound.network);
 				options.push({
-					label: `${inbound.tag} (${inbound.protocol.toUpperCase()} - ${inbound.network})`,
+					...inbound,
+					label: `${inbound.tag} (${inbound.protocol.toUpperCase()} - ${network})`,
 					value: inbound.tag,
 					protocol: inbound.protocol,
-					network: inbound.network,
+					network,
 					headerType: inbound.header_type,
 					alpn: inbound.alpn,
 					tls: inbound.tls,
@@ -1959,10 +1636,10 @@ export const HostsManager: FC = () => {
 		return tagged.filter((host) => {
 			const values = [
 				host.data.remark,
-				host.data.address,
-				host.data.host,
+				rotationValue(host.data, "address"),
+				rotationValue(host.data, "host"),
 				host.data.path,
-				host.data.sni,
+				rotationValue(host.data, "sni"),
 				host.inboundTag,
 				host.data.port != null ? String(host.data.port) : "",
 			];
@@ -2037,8 +1714,8 @@ export const HostsManager: FC = () => {
 			await fetchHosts();
 			toast.success(t("hostsPage.saved"));
 			setSelectedHostUid(null);
-		} catch (_error) {
-			toast.error(t("hostsPage.error.save"));
+		} catch (error) {
+			generateErrorMessage(error, toast);
 		} finally {
 			setSavingHostUid(null);
 		}
@@ -2060,7 +1737,7 @@ export const HostsManager: FC = () => {
 		);
 	};
 
-	const openCloneModal = useCallback((uid: string) => {
+	const openCloneModal = (uid: string) => {
 		const source = hostItemsRef.current.find((item) => item.uid === uid);
 		if (!source) return;
 		const baseData = { ...cloneHostData(source.data), id: null };
@@ -2072,8 +1749,9 @@ export const HostsManager: FC = () => {
 			original: cloneHostData(baseData),
 		};
 		setSelectedHostUid(null);
+		resetHost(uid);
 		setCloneHost(cloneState);
-	}, []);
+	};
 
 	const updateCloneHost = <Key extends keyof HostData>(
 		uid: string,
@@ -2165,9 +1843,9 @@ export const HostsManager: FC = () => {
 			await fetchHosts();
 			toast.success(t("hostsPage.clone.created"));
 			setCloneHost(null);
-		} catch (_error) {
+		} catch (error) {
 			applyHostItems(previousHosts);
-			toast.error(t("hostsPage.clone.error"));
+			generateErrorMessage(error, toast);
 		} finally {
 			setSavingHostUid(null);
 		}
@@ -2332,7 +2010,6 @@ export const HostsManager: FC = () => {
 			};
 
 			const nextHosts = sortHosts([...hostItemsRef.current, newHost]);
-			applyHostItems(nextHosts);
 
 			const payload = buildInboundPayload(
 				nextHosts,
@@ -2344,8 +2021,8 @@ export const HostsManager: FC = () => {
 			await fetchHosts();
 			toast.success(t("hostsPage.created"));
 			setCreateOpen(false);
-		} catch (_error) {
-			toast.error(t("hostsPage.error.create"));
+		} catch (error) {
+			generateErrorMessage(error, toast);
 		} finally {
 			setSavingHostUid(null);
 		}
@@ -2358,14 +2035,12 @@ export const HostsManager: FC = () => {
 		const total = allHosts.length;
 		const disabled = allHosts.filter((host) => host.data.is_disabled).length;
 		const inboundCount = new Set(allHosts.map((host) => host.inboundTag)).size;
-		const withSni = allHosts.filter((host) => Boolean(host.data.sni?.trim())).length;
+		const withSni = allHosts.filter((host) => Boolean(rotationValue(host.data, "sni"))).length;
 		const tones = ["bg-panel-info", "bg-panel-accent", "bg-panel-text-muted/60"];
-		const segments = proxyHostSecurity.map((option, index) => ({
-			key: option.value,
-			label: option.title,
-			value: allHosts.filter(
-				(host) => (host.data.security || "inbound_default") === option.value,
-			).length,
+		const segments = proxyHostSecurity.map(({ value, title }, index) => ({
+			key: value,
+			label: value === "inbound_default" ? t("common.default") : title,
+			value: allHosts.filter((host) => hostSecurityChoice(host.data.security) === value).length,
 			tone: tones[index],
 		}));
 		const isFiltered = displayedHosts.length !== total;
@@ -2456,7 +2131,7 @@ export const HostsManager: FC = () => {
 							<Tooltip>
 <TooltipTrigger asChild>
 								<p className="font-semibold truncate">
-									<AppleEmojiText>{hostName}</AppleEmojiText>
+									<bdi><AppleEmojiText>{hostName}</AppleEmojiText></bdi>
 								</p>
 							</TooltipTrigger>
 <TooltipContent>{<AppleEmojiText>{hostName}</AppleEmojiText>}</TooltipContent>
@@ -2508,7 +2183,7 @@ export const HostsManager: FC = () => {
 				mobilePriority: 1,
 				mobileMetaLabel: t("hostsDialog.address"),
 				cell: (host) =>
-					renderRotationValues(host.data.address, t("hostsPage.noAddress")),
+					renderRotationValues(rotationValue(host.data, "address"), t("hostsPage.noAddress")),
 			},
 			{
 				id: "port",
@@ -2546,7 +2221,7 @@ export const HostsManager: FC = () => {
 					return (
 						<div className="flex flex-col gap-0.5 min-w-0!">
 							<p className="font-semibold truncate">
-								{host.inboundTag}
+								<bdi>{host.inboundTag}</bdi>
 							</p>
 							{(!inbound || inbound.validationError) && (
 								<Tooltip>
@@ -2589,7 +2264,7 @@ export const HostsManager: FC = () => {
 				maxWidth: "220px",
 				mobilePriority: 4,
 				mobileMetaLabel: t("hostsDialog.sni"),
-				cell: (host) => renderRotationValues(host.data.sni, "-"),
+				cell: (host) => renderRotationValues(rotationValue(host.data, "sni"), "-"),
 			},
 			{
 				id: "request_host",
@@ -2602,11 +2277,11 @@ export const HostsManager: FC = () => {
 				maxWidth: "220px",
 				mobilePriority: 5,
 				mobileMetaLabel: t("hostsDialog.host"),
-				cell: (host) => renderRotationValues(host.data.host, "-"),
+				cell: (host) => renderRotationValues(rotationValue(host.data, "host"), "-"),
 			},
 			{
 				id: "security",
-				sortValue: (host) => host.data.security ?? "",
+				sortValue: (host) => hostSecurityChoice(host.data.security),
 				header: t("hostsDialog.security"),
 				priority: "low",
 				hideBelow: "xl",
@@ -2616,7 +2291,7 @@ export const HostsManager: FC = () => {
 				mobileMetaLabel: t("hostsDialog.security"),
 				cell: (host) => (
 					<Badge className="bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-500/20 dark:text-blue-200">
-						{host.data.security || "inbound_default"}
+						{host.data.security === "tls" ? "TLS" : host.data.security === "force_none" ? "None" : t("common.default")}
 					</Badge>
 				),
 			},
@@ -2802,7 +2477,7 @@ export const HostsManager: FC = () => {
 					host={selectedHost}
 					inboundOptions={inboundOptions}
 					open={Boolean(selectedHost)}
-					onClose={() => setSelectedHostUid(null)}
+					onClose={() => { resetHost(selectedHost.uid); setSelectedHostUid(null); }}
 					onChange={updateHost}
 					onChangeInbound={updateHostInbound}
 					onSave={saveHost}
