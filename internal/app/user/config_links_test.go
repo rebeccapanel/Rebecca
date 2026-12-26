@@ -1825,3 +1825,37 @@ func TestHostOverridesHostEncryption(t *testing.T) {
 		t.Fatalf("VLESS encryption must not leak into non-VLESS inbounds: %#v", trojan)
 	}
 }
+
+func TestBuildConfigLinksRealityShortIDPerResponse(t *testing.T) {
+	serviceID := int64(1)
+	item := ConfigLinkUser{ID: 10, Username: "dave", Status: "active", ServiceID: &serviceID, CredentialKey: "05bfddf81eb418fa1edbce7cd286eee1"}
+	inbound := ResolvedInbound{"tag": "r", "protocol": "vless", "network": "tcp", "port": 443, "tls": "reality", "pbk": "key", "sid": "abcd", "sids": []string{"abcd", "1234"}}
+	hosts := []Host{}
+	for i, address := range []string{"a.example.com", "b.example.com", "fixed.example.com"} {
+		hosts = append(hosts, Host{ID: int64(i + 1), InboundTag: "r", Address: address, ServiceIDs: []int64{1}, Security: "inbound_default"})
+	}
+	hosts[2].ClientSettings = hostClientObject(t, `{"realitySettings":{"shortId":"1234"}}`)
+	seen := map[string]bool{}
+	for range 64 {
+		result, err := BuildConfigLinks(item, map[string]ResolvedInbound{"r": inbound}, []string{"r"}, hosts, nil, false)
+		if err != nil || len(result.Links) != 3 {
+			t.Fatalf("links %v, error %v", result.Links, err)
+		}
+		ids := map[string]string{}
+		for _, link := range result.Links {
+			u, err := url.Parse(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids[u.Hostname()] = u.Query().Get("sid")
+		}
+		id := ids["a.example.com"]
+		if (id != "abcd" && id != "1234") || ids["b.example.com"] != id || ids["fixed.example.com"] != "1234" || inbound["sid"] != "abcd" {
+			t.Fatalf("unexpected short IDs %v, inbound %v", ids, inbound)
+		}
+		seen[id] = true
+	}
+	if len(seen) != 2 {
+		t.Fatalf("short IDs did not vary: %v", seen)
+	}
+}

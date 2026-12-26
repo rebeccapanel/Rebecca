@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	randv2 "math/rand/v2"
 	"net"
 	"net/url"
 	"slices"
@@ -151,6 +152,8 @@ func BuildConfigLinks(
 		}
 	}
 
+	// Pick once per inbound for this response. Host overrides apply later.
+	realityInbounds := make(map[string]ResolvedInbound)
 	// Walk the personalized host order once. Only hosts with a usable binding
 	// can supply a composite route, even when several hosts share a tag.
 	for _, selected := range selectedHosts {
@@ -181,6 +184,15 @@ func BuildConfigLinks(
 		binding, ok := bindings[host.InboundTag]
 		if !ok {
 			continue
+		}
+		if inbound["tls"] == "reality" {
+			if selected, ok := realityInbounds[host.InboundTag]; ok {
+				inbound = selected
+			} else if ids := shortIDsForHost(inbound); len(ids) > 1 {
+				inbound = copyInbound(inbound)
+				inbound["sid"] = ids[randv2.IntN(len(ids))]
+				realityInbounds[host.InboundTag] = inbound
+			}
 		}
 		source := hostLinkSource{
 			target: item.target, host: host, inbound: inbound, settings: binding.settings, wildcardSalt: wildcardSalt,
