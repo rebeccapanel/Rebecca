@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"net/url"
@@ -87,6 +88,38 @@ func ValidateHostClientSettings(settings map[string]any) error {
 	return hostSettingsValidator{}.validate(settings)
 }
 
+// Adapt only previously accepted XHTTP values that current Core rejects.
+// Do this before generating both share links and subscription metadata. Never
+// change the stored host or relax the schema for new writes.
+func storedHostClientSettings(settings map[string]any) map[string]any {
+	xhttp, ok := settings["xhttpSettings"].(map[string]any)
+	if !ok {
+		return settings
+	}
+	low, high, valid := hostClientRange(xhttp["scMaxEachPostBytes"])
+	fixRange := valid && low == 0 && high > 0
+	xmux := mapValue(xhttp["xmux"])
+	_, connections, validConnections := hostClientRange(xmux["maxConnections"])
+	_, concurrency, validConcurrency := hostClientRange(xmux["maxConcurrency"])
+	fixLimits := validConnections && validConcurrency && connections > 0 && concurrency > 0
+	if !fixRange && !fixLimits {
+		return settings
+	}
+	result := maps.Clone(settings)
+	xhttp = maps.Clone(xhttp)
+	result["xhttpSettings"] = xhttp
+	if fixRange {
+		xhttp["scMaxEachPostBytes"] = fmt.Sprintf("1-%d", high)
+	}
+	if fixLimits {
+		// Preserve the connection cap and let Core choose stream concurrency.
+		xmux = maps.Clone(xmux)
+		delete(xmux, "maxConcurrency")
+		xhttp["xmux"] = xmux
+	}
+	return result
+}
+
 // Existing profiles can contain legacy TLS selections accepted when they were
 // saved. Keep their representation when exporting. New writes and nested
 // download endpoints always use the current schema.
@@ -144,7 +177,7 @@ func (v hostSettingsValidator) group(group, path string, value any, download boo
 		}
 	case "sockopt":
 		idle, interval := jsonvalue.Int(object["tcpKeepAliveIdle"]), jsonvalue.Int(object["tcpKeepAliveInterval"])
-		if idle < 0 && interval > 0 || idle > 0 && interval < 0 {
+		if (!v.stored || download) && (idle < 0 && interval > 0 || idle > 0 && interval < 0) {
 			return fmt.Errorf("%s.tcpKeepAliveIdle and tcpKeepAliveInterval cannot have opposite signs", path)
 		}
 	case "mux":

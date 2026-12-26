@@ -507,7 +507,7 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 	}
 
 	effective := copyInbound(inbound)
-	effective["client_settings"] = cloneJSONMap(host.ClientSettings)
+	effective["client_settings"] = storedHostClientSettings(cloneJSONMap(host.ClientSettings))
 	clientTLS := mapValue(host.ClientSettings["tlsSettings"])
 	for key, aliases := range map[string][]string{
 		"echConfigList": {"ech", "echConfigList"},

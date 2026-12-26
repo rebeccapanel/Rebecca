@@ -207,6 +207,9 @@ export const fitHostToInbound = (data: HostData, inbound?: InboundOption): HostD
 	};
 };
 
+const hasHostTLS = (data: HostData) =>
+	!hostClientSettingsError(data.client_settings) && Boolean(parseHostClientSettings(data.client_settings).tlsSettings);
+
 // These fields used to be editable. Keep existing rows intact until the
 // operator explicitly clears them, including rows opened for cloning.
 export const legacyOverrideFields = (data: HostData, inbound?: InboundOption) => {
@@ -218,13 +221,51 @@ export const legacyOverrideFields = (data: HostData, inbound?: InboundOption) =>
 		if (data.host_options) keys.push("host_options");
 	}
 	if (inbound?.tls === "reality") {
-		if (data.security === "tls") keys.push("security");
+		if (data.security === "tls" || data.security === "force_none") keys.push("security");
+		if (data.allowinsecure) keys.push("allowinsecure");
+		if (hasHostTLS(data)) keys.push("client_settings");
 		if (data.alpn) keys.push("alpn");
 		if (data.pinned_peer_cert_sha256) keys.push("pinned_peer_cert_sha256");
 		if (data.verify_peer_cert_by_name) keys.push("verify_peer_cert_by_name");
 		if (["unsafe", "hellogolang"].includes(data.fingerprint.toLowerCase())) keys.push("fingerprint");
 	}
 	return keys;
+};
+
+// A reset must leave unrelated transport and socket overrides intact.
+export const withoutHostTLS = (value: string) => {
+	if (hostClientSettingsError(value)) return value;
+	const settings = parseHostClientSettings(value);
+	delete settings.tlsSettings;
+	return JSON.stringify(settings, null, 2);
+};
+
+const plaintextDefaults = {
+	alpn: "",
+	fingerprint: "",
+	pinned_peer_cert_sha256: "",
+	verify_peer_cert_by_name: "",
+	allowinsecure: false,
+	use_sni_as_host: false,
+};
+
+// Keep TLS edits in the draft while switching security. Only the outgoing
+// plaintext payload drops them. Leave unchanged legacy defaults alone.
+export const hostSecurityForSave = (
+	data: HostData,
+	inbound?: InboundOption,
+	original?: HostData,
+): HostData => {
+	if (!inbound || effectiveHostSecurity(data.security, inbound.tls, inbound.protocol) !== "none")
+		return data;
+	const fields = getHostFormFields(inbound.network, inbound.tls, inbound.headerType, inbound.protocol);
+	if (!fields.supportsStreamSecurity) return data;
+	if (data.id && data.security !== "force_none" && original?.security !== "tls") {
+		const keys = Object.keys(plaintextDefaults) as Array<keyof typeof plaintextDefaults>;
+		if (!original || (keys.every((key) => data[key] === original[key]) && hasHostTLS(data) === hasHostTLS(original)))
+			return data;
+	}
+	return { ...data, ...plaintextDefaults, client_settings: withoutHostTLS(data.client_settings) };
 };
 
 // A legacy Vision host with only mux_enable had no effective multiplexing.
@@ -441,8 +482,9 @@ export const formatHostForApi = (
 	rawData: HostData,
 	inbound?: InboundOption,
 	fitToInbound = true,
+	original?: HostData,
 ): HostsSchema[string][number] => {
-	const data = fitToInbound ? fitHostToInbound(rawData, inbound) : rawData;
+	const data = fitToInbound ? fitHostToInbound(hostSecurityForSave(rawData, inbound, original), inbound) : rawData;
 	return {
 		id: data.id ?? null,
 		tags: data.tags ?? [],
@@ -551,6 +593,7 @@ const groupHostsByInbound = (
 						host.data,
 						inboundOptions.find((option) => option.value === host.inboundTag),
 						host.uid === fitHostUid,
+						host.original,
 					),
 		);
 	});

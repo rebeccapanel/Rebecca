@@ -238,3 +238,58 @@ func TestHostSettingsCompatibilityOnRead(t *testing.T) {
 		t.Fatal("unexpected key accepted")
 	}
 }
+
+func TestStoredHostSettingsDoNotBreakSiblingSubscriptions(t *testing.T) {
+	const link = "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:443?security=tls&type=ws"
+	for _, current := range []bool{false, true} {
+		renderer := xraySubscriptionRenderer{current: current}
+		links := ConfigLinksResponse{Links: []string{link + "#A", link + "#B"}, Metadata: []ConfigLinkMetadata{{}, {}}}
+		want, err := renderer.render(links, false)
+		if err != nil || want == "" {
+			t.Fatalf("baseline: %v", err)
+		}
+		settings := hostClientObject(t, `{"tcpSettings":{"header":{"request":{"version":"HTTP/1.1"}}},"xhttpSettings":{"scMaxEachPostBytes":"0-1024","xmux":{"maxConnections":2,"maxConcurrency":3}}}`)
+		links.Metadata[1].ClientSettings = settings
+		got, err := renderer.render(links, false)
+		if err != nil || got != want {
+			t.Fatalf("unused settings changed subscription (current=%v): %v", current, err)
+		}
+		links.Metadata[1].ClientSettings = hostClientObject(t, `{"sockopt":{"tcpKeepAliveIdle":-1,"tcpKeepAliveInterval":10}}`)
+		got, err = renderer.render(links, false)
+		if err != nil || !strings.Contains(got, "tcpKeepAliveIdle") {
+			t.Fatalf("legacy keepalive (current=%v): %v", current, err)
+		}
+	}
+}
+
+func TestStoredHostSettingsAdaptOnlyLegacyValues(t *testing.T) {
+	for _, raw := range []string{
+		`{"xhttpSettings":{"scMaxEachPostBytes":"0-1024"}}`,
+		`{"xhttpSettings":{"xmux":{"maxConnections":2,"maxConcurrency":3}}}`,
+		`{"sockopt":{"tcpKeepAliveIdle":-1,"tcpKeepAliveInterval":10}}`,
+	} {
+		settings := hostClientObject(t, raw)
+		if ValidateHostClientSettings(settings) == nil {
+			t.Errorf("accepted new write %s", raw)
+		}
+		got := storedHostClientSettings(settings)
+		if err := (hostSettingsValidator{stored: true}).validate(got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(settings, hostClientObject(t, raw)) {
+			t.Fatal("mutated stored settings")
+		}
+		if !reflect.DeepEqual(got, storedHostClientSettings(got)) {
+			t.Fatal("repeated adaptation changed output")
+		}
+	}
+	settings := hostClientObject(t, `{"xhttpSettings":{"scMaxEachPostBytes":"0-1024","xmux":{"maxConnections":2,"maxConcurrency":3,"maxReuse":1}}}`)
+	got := storedHostClientSettings(settings)
+	if err := (hostSettingsValidator{stored: true}).validate(got); err == nil {
+		t.Fatal("unsupported key accepted")
+	}
+	transport := mapValue(got["xhttpSettings"])
+	if transport["scMaxEachPostBytes"] != "1-1024" || mapValue(transport["xmux"])["maxConnections"] == nil || mapValue(transport["xmux"])["maxConcurrency"] != nil {
+		t.Fatalf("incorrect legacy projection: %v", got)
+	}
+}

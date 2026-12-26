@@ -2,10 +2,35 @@ package user
 
 import (
 	"maps"
+	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
+
+// A host can retain overrides from a previous inbound. Validate only the
+// security and transport groups this outbound actually consumes. Unknown
+// keys must still reach the allowlist check.
+func outboundHostSettings(outbound, settings map[string]any) map[string]any {
+	stream := mapValue(outbound["streamSettings"])
+	network := normalizeNetwork(jsonvalue.FirstNonEmpty(stream["method"], stream["network"]))
+	group, _ := hostClientTransport(stream, network)
+	security := jsonvalue.String(stream["security"]) + "Settings"
+	var filtered map[string]any
+	for key := range settings {
+		if key == group || key == security || !strings.HasSuffix(key, "Settings") || hostClientSettingFields["client_settings"][key] == "" {
+			continue
+		}
+		if filtered == nil {
+			filtered = maps.Clone(settings)
+		}
+		delete(filtered, key)
+	}
+	if filtered != nil {
+		settings = filtered
+	}
+	return storedHostClientSettings(settings)
+}
 
 func applyHostClientSettings(outbound map[string]any, settings map[string]any) {
 	applyHostClientSettingsForDialect(outbound, settings, true)

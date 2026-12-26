@@ -2420,10 +2420,11 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 		mux["enabled"] = true
 		outbound["mux"] = mux
 	}
-	if err := (hostSettingsValidator{stored: true}).validate(metadata.ClientSettings); err != nil {
+	settings := outboundHostSettings(outbound, metadata.ClientSettings)
+	if err := (hostSettingsValidator{stored: true}).validate(settings); err != nil {
 		return err
 	}
-	applyHostClientSettingsForDialect(outbound, metadata.ClientSettings, current)
+	applyHostClientSettingsForDialect(outbound, settings, current)
 	return nil
 }
 

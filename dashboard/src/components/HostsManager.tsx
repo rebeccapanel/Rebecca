@@ -81,6 +81,8 @@ import {
 	switchHostInbound,
 	enableVisionMux,
 	legacyOverrideFields,
+	hostSecurityForSave,
+	withoutHostTLS,
 } from "utils/hostEditorData";
 import { effectiveHostSecurity, getHostFormFields, hostSecurityChoice, normalizeHostNetwork, supportsHostDNS, supportsHostPort } from "utils/hostFormFields";
 import { hostEncryptionValid } from "utils/hostEncryption";
@@ -344,9 +346,11 @@ const CertificateFingerprintField: FC<{
 
 const validateHostState = (
 	inboundTag: string,
-	data: HostData | CreateHostValues,
+	draft: HostData | CreateHostValues,
 	inbound?: InboundOption,
+	original?: HostData,
 ): string[] => {
+	const data = hostSecurityForSave(draft, inbound, original);
 	const errors: string[] = [];
 	if (!inboundTag.trim()) {
 		errors.push("Inbound is required.");
@@ -810,22 +814,7 @@ const HostForm: FC<HostFormProps> = ({
 										disabled: value === "force_none" && visionNeedsTLS,
 									}))}
 									onChange={(value) => {
-										if (hostSecurityChoice(data.security) === value) return;
-										onChange("security", value);
-										if (effectiveHostSecurity(value, selectedInbound?.tls, inboundProtocol) !== "tls") {
-											if (validSettings && clientSettings.tlsSettings) {
-												onChange(
-													"client_settings",
-													JSON.stringify(setClientOption(clientSettings, "tlsSettings", undefined), null, 2),
-												);
-											}
-											onChange("alpn", "");
-											onChange("fingerprint", "");
-											onChange("pinned_peer_cert_sha256", "");
-											onChange("verify_peer_cert_by_name", "");
-											onChange("allowinsecure", false);
-											onChange("use_sni_as_host", false);
-										}
+										if (hostSecurityChoice(data.security) !== value) onChange("security", value);
 									}}
 								/>
 							)}
@@ -952,14 +941,17 @@ const HostForm: FC<HostFormProps> = ({
 						{staleOverrides.length > 0 && (
 							<div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2">
 								<p className="text-sm text-orange-500">
-									{t("hostsDialog.legacyTransport")} <bdi>{staleOverrides.join(", ")}</bdi>
+									{t("hostsDialog.legacyTransport")} <bdi>{staleOverrides.map((key) => key === "client_settings" ? "tlsSettings" : key).join(", ")}</bdi>
 								</p>
 								<Button
 									type="button"
 									size="sm"
 									variant="outline"
 									onClick={() => {
-										for (const key of staleOverrides) onChange(key, EMPTY_HOST_DATA[key]);
+										for (const key of staleOverrides) {
+											if (key === "client_settings") onChange(key, withoutHostTLS(data.client_settings));
+											else onChange(key, EMPTY_HOST_DATA[key]);
+										}
 									}}
 								>
 									{t("hostsDialog.resetTransport")}
@@ -1187,7 +1179,7 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 		}
 		return {
 			inboundTag: host.inboundTag,
-			...formatHostForApi(host.data, selectedInbound),
+			...formatHostForApi(host.data, selectedInbound, true, host.original),
 		};
 	}, [host, selectedInbound]);
 	useEffect(() => {
@@ -1697,6 +1689,7 @@ export const HostsManager: FC = () => {
 					host.inboundTag,
 					host.data,
 					inboundOptions.find((option) => option.value === host.inboundTag),
+					host.original,
 				),
 			)
 		) {
@@ -1799,6 +1792,7 @@ export const HostsManager: FC = () => {
 					inboundOptions.find(
 						(option) => option.value === cloneHost.inboundTag,
 					),
+					cloneHost.original,
 				),
 			)
 		) {

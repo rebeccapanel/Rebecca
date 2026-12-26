@@ -10,6 +10,7 @@ import {
 	switchHostInbound,
 	enableVisionMux,
 	legacyOverrideFields,
+	withoutHostTLS,
 } from "./hostEditorData";
 
 const inbound = {
@@ -72,6 +73,44 @@ describe("host edit and clone", () => {
 			{ ...wire, remark: "new remark" },
 			sibling,
 		]);
+	});
+	it("keeps TLS in the draft until plaintext is saved and preserves sibling settings", () => {
+		const tls = { ...inbound, tls: "tls" };
+		const row = {
+			...wire,
+			security: "tls",
+			alpn: "h2",
+			fingerprint: "chrome",
+			pinned_peer_cert_sha256: "ab".repeat(32),
+			verify_peer_cert_by_name: "one.example",
+			use_sni_as_host: true,
+			allowinsecure: true,
+			client_settings: { tlsSettings: { minVersion: "1.2" }, sockopt: { tcpFastOpen: false } },
+		};
+		const [host] = mapHostsToState({ A: [row] });
+		const save = () => buildInboundPayload([host], ["A"], [tls], host.uid).A?.[0];
+		host.data.security = "force_none";
+		expect(save()).toMatchObject({
+			security: "force_none", alpn: "", fingerprint: "", pinned_peer_cert_sha256: "",
+			verify_peer_cert_by_name: "", use_sni_as_host: false, allowinsecure: false,
+		});
+		expect(save()?.client_settings).toEqual({ sockopt: { tcpFastOpen: false } });
+		host.data.security = "inbound_default";
+		expect(save()).toEqual({ ...row, security: "inbound_default" });
+		host.data.security = "tls";
+		expect(save()).toEqual(row);
+		host.data.security = "inbound_default";
+		const plain = { ...tls, tls: "none" };
+		expect(buildInboundPayload([host], ["A"], [plain], host.uid).A?.[0].client_settings)
+			.toEqual({ sockopt: { tcpFastOpen: false } });
+	});
+	it("offers a selective reset after an inbound changes from plaintext to REALITY", () => {
+		const settings = { ...wire.client_settings, tlsSettings: { minVersion: "1.2" } };
+		const old = { ...EMPTY_HOST_DATA, security: "force_none", allowinsecure: true, client_settings: JSON.stringify(settings) };
+		expect(legacyOverrideFields(old, inbound)).toEqual(["security", "allowinsecure", "client_settings"]);
+		expect(JSON.parse(withoutHostTLS(old.client_settings))).toEqual(wire.client_settings);
+		expect(legacyOverrideFields({ ...EMPTY_HOST_DATA, security: "none" }, inbound)).toEqual([]);
+		expect(legacyOverrideFields(old, { ...inbound, tls: "tls" })).toEqual([]);
 	});
 	it("does not crash the full editor on malformed client JSON", () => {
 		expect(
