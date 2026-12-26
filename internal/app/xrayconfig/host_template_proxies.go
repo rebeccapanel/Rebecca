@@ -161,23 +161,52 @@ var (
 		}),
 		"loopback": templateObject(templateFields{"inboundTag": nameField}, "inboundTag"),
 		"socks":    remoteProxy, "http": remoteProxy,
-		"trojan": templateObject(templateFields{"servers": templateList(templateObject(templateFields{
+		"trojan": nestedOrFlat(templateObject(templateFields{"servers": templateList(templateObject(templateFields{
 			"address": hostAddress, "port": portField, "password": nameField, "email": textField, "level": uintField,
-		}, "address", "port", "password"))}, "servers"),
-		"shadowsocks": templateObject(templateFields{"servers": templateList(templateObject(templateFields{
+		}, "address", "port", "password"))}, "servers"), flatTrojanSettings),
+		"shadowsocks": nestedOrFlat(templateObject(templateFields{"servers": templateList(templateObject(templateFields{
 			"address": hostAddress, "port": portField, "password": nameField, "method": nameField, "level": uintField,
-		}, "address", "port", "method", "password"))}, "servers"),
-		"vless": templateObject(templateFields{"vnext": templateList(templateObject(templateFields{
+		}, "address", "port", "method", "password"))}, "servers"), flatShadowsocksSettings),
+		"vless": nestedOrFlat(templateObject(templateFields{"vnext": templateList(templateObject(templateFields{
 			"address": hostAddress, "port": portField, "users": templateList(templateObject(templateFields{
 				"id": nameField, "encryption": nameField, "flow": textField, "email": textField, "level": uintField,
 			}, "id", "encryption")),
-		}, "address", "port", "users"))}, "vnext"),
-		"vmess": templateObject(templateFields{"vnext": templateList(templateObject(templateFields{
+		}, "address", "port", "users"))}, "vnext"), flatVlessSettings),
+		"vmess": nestedOrFlat(templateObject(templateFields{"vnext": templateList(templateObject(templateFields{
 			"address": hostAddress, "port": portField, "users": templateList(templateObject(templateFields{
 				"id": nameField, "security": nameField, "alterId": uintField, "email": textField, "level": uintField,
 			}, "id")),
-		}, "address", "port", "users"))}, "vnext"),
+		}, "address", "port", "users"))}, "vnext"), flatVmessSettings),
 	}
+)
+
+func nestedOrFlat(nested, flat templateCheck) templateCheck {
+	return func(path string, v any) error {
+		if _, ok := mapValue(v)["address"]; ok {
+			return flat(path, v)
+		}
+		return nested(path, v)
+	}
+}
+
+var (
+	multiplexField = templateObject(templateFields{
+		"maxInnerConns":     muxConcurrencyField,
+		"xudpMaxInnerConns": muxConcurrencyField,
+		"xudpProxyUDP443":   templateEnum("reject", "allow", "skip"),
+	})
+	flatVlessSettings = templateObject(templateFields{
+		"address": hostAddress, "port": portField, "id": nameField, "encryption": nameField, "flow": textField, "email": textField, "level": uintField, "multiplex": multiplexField,
+	}, "address", "port", "id", "encryption")
+	flatVmessSettings = templateObject(templateFields{
+		"address": hostAddress, "port": portField, "id": nameField, "security": nameField, "email": textField, "level": uintField, "multiplex": multiplexField,
+	}, "address", "port", "id")
+	flatTrojanSettings = templateObject(templateFields{
+		"address": hostAddress, "port": portField, "password": nameField, "email": textField, "level": uintField,
+	}, "address", "port", "password")
+	flatShadowsocksSettings = templateObject(templateFields{
+		"address": hostAddress, "port": portField, "password": nameField, "method": nameField, "email": textField, "level": uintField,
+	}, "address", "port", "method", "password")
 )
 
 var muxConcurrencyField = templateValue("an integer between -1 and 32767", func(v any) bool {

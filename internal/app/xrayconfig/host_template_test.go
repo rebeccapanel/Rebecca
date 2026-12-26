@@ -101,3 +101,21 @@ func TestHostXrayJSONTemplateErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestXrayHostTemplateAcceptsFlatOutbounds(t *testing.T) {
+	for name, settings := range map[string]string{
+		"vless":       `{"address":"a.example","port":443,"id":"11111111-1111-4111-8111-111111111111","encryption":"none","multiplex":{"maxInnerConns":8}}`,
+		"vmess":       `{"address":"a.example","port":443,"id":"11111111-1111-4111-8111-111111111111","security":"auto"}`,
+		"trojan":      `{"address":"a.example","port":443,"password":"secret"}`,
+		"shadowsocks": `{"address":"a.example","port":443,"method":"aes-256-gcm","password":"secret"}`,
+	} {
+		raw := `{"outbounds":[{"tag":"extra","protocol":"` + name + `","settings":` + settings + `}]}`
+		if _, err := ParseHostXrayJSONTemplate([]byte(raw)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		broken := strings.Replace(raw, `"port":443,`, "", 1)
+		if _, err := ParseHostXrayJSONTemplate([]byte(broken)); err == nil {
+			t.Fatalf("%s: a flat outbound without a port was accepted", name)
+		}
+	}
+}
