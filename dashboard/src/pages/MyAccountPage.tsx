@@ -96,7 +96,7 @@ const normalizeApiKeys = (value: unknown): AdminApiKey[] => {
 	return [];
 };
 
-const buildUsageAreaOptions = (colorMode: string, categories: string[]): ApexOptions => {
+const buildUsageAreaOptions = (colorMode: string, categories: string[], serviceChart = false): ApexOptions => {
 	const isDark = colorMode === "dark";
 	const axisColor = isDark ? "#d8dee9" : "#1a202c";
 	return {
@@ -107,15 +107,26 @@ const buildUsageAreaOptions = (colorMode: string, categories: string[]): ApexOpt
 			type: "gradient",
 			gradient: { shadeIntensity: 1, opacityFrom: 0.35, opacityTo: 0.04, stops: [0, 85, 100] },
 		},
+		...(serviceChart ? {
+			responsive: [{
+				breakpoint: 768,
+				options: { xaxis: { tickAmount: 2, labels: { formatter: (label: string) => String(label).replace(/^\d{4}-/, "") } } },
+			}],
+		} : {}),
 		grid: { borderColor: isDark ? "#2D3748" : "#E2E8F0", strokeDashArray: 3 },
 		xaxis: {
 			categories,
-			labels: { style: { colors: categories.map(() => axisColor) } },
+			...(serviceChart && categories.length > 6 ? { tickAmount: 5 } : {}),
+			labels: {
+				...(serviceChart ? { rotate: 0, hideOverlappingLabels: true } : {}),
+				style: { colors: categories.map(() => axisColor) },
+			},
 			axisBorder: { show: false },
 			axisTicks: { show: false },
 			tooltip: { enabled: false },
 		},
 		yaxis: {
+			...(serviceChart ? { tickAmount: 4 } : {}),
 			labels: {
 				formatter: (value: number) => formatBytes(Number(value) || 0, 1),
 				style: { colors: [axisColor] },
@@ -222,8 +233,8 @@ const ServiceCard: FC<{
 				<div className="border-t border-panel-border! pt-3">
 					<ReactApexChart
 						type="area"
-						height={130}
-						options={buildUsageAreaOptions(colorMode, categories)}
+						height={260}
+						options={buildUsageAreaOptions(colorMode, categories, true)}
 						series={[{ name: labels.dailyChartTitle, data: points.map((point) => point.used_traffic) }]}
 					/>
 				</div>
@@ -590,7 +601,7 @@ export const MyAccountPage: FC = () => {
 					{showServices ? (
 						<SettingsCard title={t("myaccount.serviceBalances")} description={t("myaccount.serviceBalancesHint")}>
 							{serviceLimits.length ? (
-								<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+								<div className={cn("grid grid-cols-1 gap-4", serviceLimits.length > 1 && "xl:grid-cols-2")}>
 									{serviceLimits.map((service) => (
 										<ServiceCard key={service.service_id} service={service} colorMode={colorMode} t={t} expiryText={expiryText} />
 									))}
