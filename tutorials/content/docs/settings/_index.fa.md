@@ -201,7 +201,6 @@ Rebecca تمپلیت‌های پیش‌فرض را داخل باینری پنل 
 | **Clash subscription template** («تمپلیت کلش») | خروجی اشتراک Clash/Mihomo | `clash/default.yml` |
 | **Clash settings template** («تمپلیت تنظیمات کلش») | خروجی تنظیمات Clash | `clash/settings.yml` |
 | **V2Ray subscription template** («تمپلیت V2Ray») | خروجی اشتراک V2Ray | `v2ray/default.json` |
-| **V2Ray settings template** («تمپلیت تنظیمات V2Ray») | خروجی تنظیمات V2Ray | `v2ray/settings.json` |
 | **Happ subscription template** («تمپلیت Happ») | خروجی اشتراک Happ | `v2ray/default.json` |
 | **Incy subscription template** («تمپلیت Incy») | خروجی اشتراک Incy | `v2ray/default.json` |
 | **Sing-box subscription template** («تمپلیت sing-box») | خروجی اشتراک Sing-box | `singbox/default.json` |

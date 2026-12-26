@@ -1974,7 +1974,6 @@ const en = {
   "settings.subscriptions.clashTemplate": "Clash subscription template",
   "settings.subscriptions.clashSettingsTemplate": "Clash settings template",
   "settings.subscriptions.v2rayTemplate": "V2Ray subscription template",
-  "settings.subscriptions.v2raySettingsTemplate": "V2Ray settings template",
   "settings.subscriptions.happTemplate": "Happ subscription template",
   "settings.subscriptions.incyTemplate": "Incy subscription template",
   "settings.subscriptions.singboxTemplate": "Sing-box subscription template",

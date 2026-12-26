@@ -29,7 +29,6 @@ const (
 	defaultSubscriptionPageTemplate      = "subscription/index.html"
 	defaultHomePageTemplate              = "home/index.html"
 	defaultV2RaySubscriptionTemplate     = "v2ray/default.json"
-	defaultV2RaySettingsTemplate         = "v2ray/settings.json"
 	defaultHappSubscriptionTemplate      = "v2ray/default.json"
 	defaultIncySubscriptionTemplate      = "v2ray/default.json"
 	defaultSingBoxSubscriptionTemplate   = "singbox/default.json"
@@ -52,7 +51,6 @@ var templateKeys = map[string]bool{
 	"subscription_page_template":    true,
 	"home_page_template":            true,
 	"v2ray_subscription_template":   true,
-	"v2ray_settings_template":       true,
 	"happ_subscription_template":    true,
 	"incy_subscription_template":    true,
 	"singbox_subscription_template": true,
@@ -266,7 +264,7 @@ func (r Repository) UpdateSubscriptionSettings(ctx context.Context, raw map[stri
 			} else {
 				add(key, strings.TrimSpace(rawStringDefault(value, "")))
 			}
-		case "clash_subscription_template", "clash_settings_template", "subscription_page_template", "home_page_template", "v2ray_subscription_template", "v2ray_settings_template", "happ_subscription_template", "incy_subscription_template", "singbox_subscription_template", "singbox_settings_template", "mux_template":
+		case "clash_subscription_template", "clash_settings_template", "subscription_page_template", "home_page_template", "v2ray_subscription_template", "happ_subscription_template", "incy_subscription_template", "singbox_subscription_template", "singbox_settings_template", "mux_template":
 			if string(value) == "null" {
 				continue
 			}
@@ -488,7 +486,6 @@ clash_settings_template,
 subscription_page_template,
 home_page_template,
 v2ray_subscription_template,
-v2ray_settings_template,
 happ_subscription_template,
 incy_subscription_template,
 singbox_subscription_template,
@@ -519,7 +516,6 @@ FROM subscription_settings ORDER BY id DESC LIMIT 1`)
 		&result.SubscriptionPageTemplate,
 		&result.HomePageTemplate,
 		&result.V2RaySubscriptionTemplate,
-		&result.V2RaySettingsTemplate,
 		&result.HappSubscriptionTemplate,
 		&result.IncySubscriptionTemplate,
 		&result.SingBoxSubscriptionTemplate,
@@ -589,7 +585,6 @@ clash_settings_template,
 subscription_page_template,
 home_page_template,
 v2ray_subscription_template,
-v2ray_settings_template,
 happ_subscription_template,
 incy_subscription_template,
 singbox_subscription_template,
@@ -604,7 +599,7 @@ subscription_placeholder_remark,
 subscription_web_push_enabled,
 created_at,
 updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"",
 		defaultSubscriptionProfileTitle,
 		defaultSubscriptionSupportURL,
@@ -615,7 +610,6 @@ updated_at
 		defaultSubscriptionPageTemplate,
 		defaultHomePageTemplate,
 		defaultV2RaySubscriptionTemplate,
-		defaultV2RaySettingsTemplate,
 		defaultHappSubscriptionTemplate,
 		defaultIncySubscriptionTemplate,
 		defaultSingBoxSubscriptionTemplate,
@@ -858,14 +852,13 @@ func (r Repository) templateSelectionTx(ctx context.Context, tx *sql.Tx, templat
 	}
 	var columns subscriptionTemplateColumns
 	var customDir sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT clash_subscription_template, clash_settings_template, subscription_page_template, home_page_template, v2ray_subscription_template, v2ray_settings_template, happ_subscription_template, incy_subscription_template, singbox_subscription_template, singbox_settings_template, mux_template, custom_templates_directory FROM subscription_settings ORDER BY id DESC LIMIT 1`).
+	if err := tx.QueryRowContext(ctx, `SELECT clash_subscription_template, clash_settings_template, subscription_page_template, home_page_template, v2ray_subscription_template, happ_subscription_template, incy_subscription_template, singbox_subscription_template, singbox_settings_template, mux_template, custom_templates_directory FROM subscription_settings ORDER BY id DESC LIMIT 1`).
 		Scan(
 			&columns.ClashSubscription,
 			&columns.ClashSettings,
 			&columns.SubscriptionPage,
 			&columns.HomePage,
 			&columns.V2RaySubscription,
-			&columns.V2RaySettings,
 			&columns.HappSubscription,
 			&columns.IncySubscription,
 			&columns.SingBoxSubscription,
@@ -916,7 +909,6 @@ type subscriptionTemplateColumns struct {
 	SubscriptionPage    string
 	HomePage            string
 	V2RaySubscription   string
-	V2RaySettings       string
 	HappSubscription    string
 	IncySubscription    string
 	SingBoxSubscription string
@@ -936,8 +928,6 @@ func (c subscriptionTemplateColumns) value(templateKey string) string {
 		return c.HomePage
 	case "v2ray_subscription_template":
 		return c.V2RaySubscription
-	case "v2ray_settings_template":
-		return c.V2RaySettings
 	case "happ_subscription_template":
 		return c.HappSubscription
 	case "incy_subscription_template":

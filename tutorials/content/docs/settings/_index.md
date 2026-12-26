@@ -201,7 +201,6 @@ Rebecca ships its default templates inside the panel binary instead of installin
 | **Clash subscription template** | Clash/Mihomo subscription output | `clash/default.yml` |
 | **Clash settings template** | Clash settings output | `clash/settings.yml` |
 | **V2Ray subscription template** | V2Ray subscription output | `v2ray/default.json` |
-| **V2Ray settings template** | V2Ray settings output | `v2ray/settings.json` |
 | **Happ subscription template** | Happ subscription output | `v2ray/default.json` |
 | **Incy subscription template** | Incy subscription output | `v2ray/default.json` |
 | **Sing-box subscription template** | Sing-box subscription output | `singbox/default.json` |

@@ -14,7 +14,6 @@ var templateDefaultNames = map[string]string{
 	"subscription_page_template":    defaultSubscriptionPageTemplate,
 	"home_page_template":            defaultHomePageTemplate,
 	"v2ray_subscription_template":   defaultV2RaySubscriptionTemplate,
-	"v2ray_settings_template":       defaultV2RaySettingsTemplate,
 	"happ_subscription_template":    defaultHappSubscriptionTemplate,
 	"incy_subscription_template":    defaultIncySubscriptionTemplate,
 	"singbox_subscription_template": defaultSingBoxSubscriptionTemplate,
