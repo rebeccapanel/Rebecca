@@ -694,6 +694,51 @@ func readHosts(ctx context.Context, db inboundQuerier) ([]Host, error) {
 	return result, nil
 }
 
+// Fetch large templates only after service selection, host preferences and link
+// filtering. A host with multiple ports can produce several links in any order.
+func (r Repository) attachHostXrayTemplates(ctx context.Context, links ConfigLinksResponse) error {
+	ids := make([]int64, 0, len(links.Metadata))
+	positions := make(map[int64][]int)
+	for i, meta := range links.Metadata {
+		if i >= len(links.Links) || meta.hostID <= 0 || meta.XrayJSONTemplate != "" {
+			continue
+		}
+		if scheme, supported := supportedSubscriptionScheme(links.Links[i], nil); !supported && scheme != "masque" {
+			continue
+		}
+		if _, seen := positions[meta.hostID]; !seen {
+			ids = append(ids, meta.hostID)
+		}
+		positions[meta.hostID] = append(positions[meta.hostID], i)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	query := fmt.Sprintf(
+		`SELECT id, xray_json_template FROM hosts WHERE id IN (%s) AND xray_json_template IS NOT NULL`,
+		placeholders(len(ids)),
+	)
+	rows, err := r.db.QueryContext(ctx, query, int64Args(ids)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		if raw == "" {
+			return fmt.Errorf("host %d has an empty xray_json_template", id)
+		}
+		for _, i := range positions[id] {
+			links.Metadata[i].XrayJSONTemplate = raw
+		}
+	}
+	return rows.Err()
+}
+
 func parseHostOptionJSON(value sql.NullString) []string {
 	if !value.Valid || strings.TrimSpace(value.String) == "" {
 		return nil

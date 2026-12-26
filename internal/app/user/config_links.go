@@ -174,6 +174,7 @@ func BuildConfigLinks(
 				result.Links = append(result.Links, link)
 				metadata := configLinkMetadata(effective)
 				metadata.hostID = host.ID
+				metadata.XrayJSONTemplate = host.XrayJSONTemplate
 				result.Metadata = append(result.Metadata, metadata)
 			}
 			continue
@@ -194,6 +195,7 @@ func BuildConfigLinks(
 			result.Links = append(result.Links, route.link)
 			// Standalone links keep the primary port advertised by their URI.
 			route.metadata.hysteriaPort = 0
+			route.metadata.XrayJSONTemplate = host.XrayJSONTemplate
 			result.Metadata = append(result.Metadata, route.metadata)
 		}
 		if _, needed := members[host.ID]; needed {

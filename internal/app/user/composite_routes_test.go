@@ -124,7 +124,7 @@ func TestCompositeRoutesEmptyProfileStillHidesMembers(t *testing.T) {
 			t.Fatalf("xray=%v: empty group exposed a profile or hidden member", xray)
 		}
 		if xray {
-			body, err := (xraySubscriptionRenderer{}).render(got, "", false)
+			body, err := (xraySubscriptionRenderer{}).render(got, false)
 			if err != nil || body != "[]" {
 				t.Fatalf("expected an empty Xray array, got %q, err=%v", body, err)
 			}

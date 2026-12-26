@@ -134,6 +134,9 @@ func TestCompositeHostDependenciesSnapshotRestore(t *testing.T) {
 			snapshot.Hosts[0].Remark = "restored"
 			// The original list contained host 14 instead of newly added host 13.
 			snapshot.Hosts[1].ID, snapshot.ServiceHosts[1].HostID = 14, 14
+			retainedTemplate := `{"dns":{"servers":["1.1.1.1"]}}`
+			recreatedTemplate := `{"dns":{"servers":["9.9.9.9"]}}`
+			snapshot.Hosts[0].XrayJSONTemplate, snapshot.Hosts[1].XrayJSONTemplate = &retainedTemplate, &recreatedTemplate
 			if tt.invalidate != nil {
 				tt.invalidate(&snapshot)
 			}
@@ -144,6 +147,7 @@ func TestCompositeHostDependenciesSnapshotRestore(t *testing.T) {
 					t.Fatalf("expected invalid Auto Edge dependency, got %v", err)
 				}
 				assertCompositeHostDependencies(t, server, "first")
+				sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM hosts WHERE id=11 AND xray_json_template IS NULL`, 1)
 				sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM admin_host_preferences WHERE host_id=13`, 1)
 				sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM hosts WHERE id=14`, 0)
 				sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM recent_actions WHERE id = 42 AND rollback_status = 'available'`, 1)
@@ -154,6 +158,8 @@ func TestCompositeHostDependenciesSnapshotRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertCompositeHostDependencies(t, server, "restored")
+			sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM hosts WHERE id=11 AND xray_json_template=?`, 1, retainedTemplate)
+			sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM hosts WHERE id=14 AND xray_json_template=?`, 1, recreatedTemplate)
 			sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM hosts WHERE id=13`, 0)
 			sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM admin_host_preferences WHERE host_id=13`, 0)
 			sqliteAssertCount(t, server.db, `SELECT COUNT(*) FROM service_hosts JOIN hosts ON hosts.id=host_id WHERE service_id=7 AND host_id=14`, 1)

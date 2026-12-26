@@ -24,11 +24,15 @@ const (
 	recentActionSnapshotLifetime = 30 * 24 * time.Hour
 	recentActionHistoryLifetime  = 90 * 24 * time.Hour
 	recentActionSnapshotMaxSize  = 1 << 20
-	recentActionPreviewMaxSize   = 128 << 10
-	recentActionHistoryMaxRows   = 1000
-	recentActionListChunkSize    = 100
-	recentActionLegacyBatchGap   = 10 * time.Minute
+	// Host batches contain both versions of each template, escaped as JSON strings.
+	recentActionSnapshotMaxDecodedSize = 16 << 20
+	recentActionPreviewMaxSize         = 128 << 10
+	recentActionHistoryMaxRows         = 1000
+	recentActionListChunkSize          = 100
+	recentActionLegacyBatchGap         = 10 * time.Minute
 )
+
+var errRecentActionSnapshotTooLarge = errors.New("recent action snapshot exceeds the 16 MiB uncompressed safety limit")
 
 type recentActionSnapshot struct {
 	Before            xrayconfig.MutationSnapshot `json:"before"`
@@ -201,15 +205,12 @@ func (s *Server) recordRecentActionTx(ctx context.Context, tx *sql.Tx, mutation 
 		ConfigPreviews: recentActionConfigPreviews(configPatches, mutation.Before.TargetStates, mutation.After.TargetStates),
 	}
 	payload, err := encodeRecentActionSnapshot(snapshot)
-	if err != nil {
-		return err
-	}
-	if len(payload) > recentActionSnapshotMaxSize && len(snapshot.ConfigPreviews) > 0 {
+	if len(snapshot.ConfigPreviews) > 0 && (errors.Is(err, errRecentActionSnapshotTooLarge) || len(payload) > recentActionSnapshotMaxSize) {
 		snapshot.ConfigPreviews = nil
 		payload, err = encodeRecentActionSnapshot(snapshot)
-		if err != nil {
-			return err
-		}
+	}
+	if err != nil {
+		return err
 	}
 	if len(payload) > recentActionSnapshotMaxSize {
 		return fmt.Errorf("recent action snapshot exceeds the 1 MiB safety limit")
@@ -317,6 +318,9 @@ func encodeRecentActionSnapshot(snapshot recentActionSnapshot) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(raw) > recentActionSnapshotMaxDecodedSize {
+		return nil, errRecentActionSnapshotTooLarge
+	}
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
 	if _, err := writer.Write(raw); err != nil {
@@ -334,9 +338,12 @@ func decodeRecentActionSnapshot(raw []byte) (recentActionSnapshot, error) {
 		return recentActionSnapshot{}, err
 	}
 	defer reader.Close()
-	decoded, err := io.ReadAll(io.LimitReader(reader, 8<<20))
+	decoded, err := io.ReadAll(io.LimitReader(reader, recentActionSnapshotMaxDecodedSize+1))
 	if err != nil {
 		return recentActionSnapshot{}, err
+	}
+	if len(decoded) > recentActionSnapshotMaxDecodedSize {
+		return recentActionSnapshot{}, errRecentActionSnapshotTooLarge
 	}
 	var snapshot recentActionSnapshot
 	if err := json.Unmarshal(decoded, &snapshot); err != nil {
@@ -1210,6 +1217,10 @@ func redactRecentActionSnapshot(value any) any {
 
 func isRecentActionSecretKey(key string) bool {
 	key = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(key), "_", ""), "-", ""))
+	// Host snapshots store the whole client template as a string, including any credentials.
+	if key == "xrayjsontemplate" {
+		return true
+	}
 	for _, marker := range []string{"password", "private", "secret", "token", "certificate", "seed", "apikey", "uuid"} {
 		if strings.Contains(key, marker) {
 			return true

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -754,6 +755,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			subscription_path TEXT,
 			subscription_ports TEXT,
 			client_routing_rules TEXT,
+			xray_json_format TEXT NOT NULL DEFAULT 'flat',
 			subscription_placeholder_enabled INTEGER DEFAULT 0,
 			subscription_placeholder_remark TEXT DEFAULT 'disabled'
 		)`,
@@ -860,7 +862,7 @@ func newSubscriptionClientTestService(t *testing.T) (Service, string) {
 			fragment_setting TEXT NULL,
 			noise_setting TEXT NULL,
 			finalmask TEXT NULL,
-			client_settings TEXT NULL,
+			xray_json_template TEXT, client_settings TEXT NULL,
 			random_user_agent INTEGER NOT NULL DEFAULT 0,
 			use_sni_as_host INTEGER NOT NULL DEFAULT 0
 		)`,
@@ -1063,6 +1065,172 @@ func decodeSubscriptionTestBody(body string) string {
 		return string(decoded)
 	}
 	return body
+}
+
+func TestStoredXrayJSONTemplatesOnlyReadSelectedHosts(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	db := service.repo.db
+	// SQLite evaluates the failing JSON expression only for rows whose template
+	// is actually read. This catches broad queries even if Go discards the value.
+	if _, err := db.Exec(`
+		INSERT INTO hosts (id, inbound_tag, remark, address) VALUES
+			(7, 'vless-main', 'other-service', 'other.example.com'),
+			(8, 'vless-main', 'disabled', 'disabled.example.com');
+		UPDATE hosts SET is_disabled = 1 WHERE id = 8;
+		INSERT INTO service_hosts (service_id, host_id, sort) VALUES (2, 7, 0), (1, 8, 6);
+		ALTER TABLE hosts RENAME COLUMN xray_json_template TO stored_template;
+		ALTER TABLE hosts RENAME TO stored_hosts;
+		CREATE VIEW hosts AS SELECT *, CASE WHEN id IN (1, 6) THEN stored_template
+			ELSE json('invalid') END AS xray_json_template FROM stored_hosts;
+		UPDATE stored_hosts SET stored_template = '{"dns":{"servers":["9.9.9.9"]}}' WHERE id = 1;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	render := func(format string) (SubscriptionHTTPResponse, error) {
+		return service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: format, ReadOnly: true})
+	}
+	response, err := render("xray-json")
+	if err != nil || !strings.Contains(string(response.Body), "9.9.9.9") {
+		t.Fatalf("selected Xray template missing: %v, %s", err, response.Body)
+	}
+	if _, err := db.Exec(`UPDATE stored_hosts SET stored_template = '' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := render("xray-json"); err == nil || !strings.Contains(err.Error(), "xray_json_template") {
+		t.Fatalf("expected a corrupt template error, got %v", err)
+	}
+
+	// No other format should even reference the template column.
+	if _, err := db.Exec(`DROP VIEW hosts; ALTER TABLE stored_hosts RENAME TO hosts`); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"v2ray", "v2ray-json", "v2ray-json-flat", "v2ray-json-legacy", "happ", "incy"} {
+		if _, err := render(format); err != nil {
+			t.Errorf("%s unexpectedly required the template column: %v", format, err)
+		}
+	}
+}
+
+func TestStoredXrayJSONTemplatesPreserveLinkOrderAndPorts(t *testing.T) {
+	service, _ := newSubscriptionClientTestService(t)
+	const first = `{"log":{"loglevel":"debug"}}`
+	const second = `{"log":{"loglevel":"error"}}`
+	if _, err := service.repo.db.Exec(`UPDATE hosts SET xray_json_template = CASE id WHEN 1 THEN ? WHEN 6 THEN ? END`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	links := ConfigLinksResponse{
+		Links:    []string{"ss://server:8080", "vless://server:443", "ss://server:8081"},
+		Metadata: []ConfigLinkMetadata{{hostID: 6}, {hostID: 1}, {hostID: 6}},
+	}
+	if err := service.repo.attachHostXrayTemplates(t.Context(), links); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{second, first, second} {
+		if got := links.Metadata[i].XrayJSONTemplate; got != want {
+			t.Fatalf("link %d template = %s, want %s", i, got, want)
+		}
+	}
+}
+
+func TestStoredXrayJSONTemplatesByHostAndFormat(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	db := service.repo.db
+	if _, err := db.Exec(`UPDATE hosts SET xray_json_template='{"dns":{"servers":["9.9.9.9"]}}' WHERE id=1;
+		INSERT INTO hosts (id,inbound_tag,remark,address,security,alpn,fingerprint,is_disabled,mux_enable,random_user_agent,use_sni_as_host,xray_json_template) VALUES
+			(7,'vless-main','custom','custom.example.com','inbound_default','none','none',0,0,0,0,'{"inbounds":[{"protocol":"socks","port":10877}]}'),
+			(8,'vless-main','global','global.example.com','inbound_default','none','none',0,0,0,0,NULL);
+		INSERT INTO service_hosts (service_id,host_id,sort) VALUES (1,7,7),(1,8,8)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"xray-json", "v2ray-json", "v2ray-json-flat", "v2ray-json-legacy", "happ", "incy"} {
+		t.Run(format, func(t *testing.T) {
+			response, err := service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: format, ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var configs []map[string]any
+			if err := json.Unmarshal(response.Body, &configs); err != nil {
+				t.Fatal(err)
+			}
+			byName := map[string]map[string]any{}
+			for _, c := range configs {
+				byName[c["remarks"].(string)] = c
+			}
+			for _, name := range []string{"xray-edge", "custom", "global"} {
+				c := byName[name]
+				out := listOfMaps(c["outbounds"])
+				if len(out) == 0 || out[0]["tag"] != "proxy" {
+					t.Fatalf("missing proxy for %s: %v", name, c)
+				}
+				servers, _ := mapValue(c["dns"])["servers"].([]any)
+				customDNS := len(servers) == 1 && servers[0] == "9.9.9.9"
+				if format == "xray-json" && name == "xray-edge" {
+					if c["inbounds"] != nil || !customDNS {
+						t.Fatalf("wrong DNS template: %v", c)
+					}
+				} else if format == "xray-json" && name == "custom" {
+					inbound := listOfMaps(c["inbounds"])
+					if c["dns"] != nil || len(inbound) != 1 || inbound[0]["port"] != float64(10877) {
+						t.Fatalf("wrong inbound template: %v", c)
+					}
+				} else if len(listOfMaps(c["inbounds"])) != 2 || customDNS {
+					t.Fatalf("unexpected template on %s: %v", name, c)
+				}
+			}
+		})
+	}
+}
+
+func TestStoredXrayJSONTemplatesFollowOutboundFormat(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	db := service.repo.db
+	const template = `{
+		"dns":{"servers":["9.9.9.9"]},
+		"outbounds":[{"protocol":"socks","tag":"secondary","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}]
+	}`
+	if _, err := db.Exec(`UPDATE hosts SET xray_json_template = ? WHERE id = 1`, template); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"flat", "legacy"} {
+		t.Run(format, func(t *testing.T) {
+			if _, err := db.Exec(`UPDATE subscription_settings SET xray_json_format = ?`, format); err != nil {
+				t.Fatal(err)
+			}
+			response, err := service.RenderSubscription(t.Context(), SubscriptionRenderRequest{Identifier: key, ClientType: "xray-json", ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if binary := os.Getenv("REBECCA_XRAY_CURRENT_TEST_BINARY"); binary != "" {
+				assertOfficialXraySubscription(t, binary, string(response.Body))
+			}
+			var configs []map[string]any
+			if err := json.Unmarshal(response.Body, &configs); err != nil {
+				t.Fatal(err)
+			}
+			for _, config := range configs {
+				if config["remarks"] != "xray-edge" {
+					continue
+				}
+				servers, _ := mapValue(config["dns"])["servers"].([]any)
+				out := listOfMaps(config["outbounds"])
+				if len(servers) != 1 || servers[0] != "9.9.9.9" || len(out) != 2 || out[0]["tag"] != "proxy" || out[1]["tag"] != "secondary" {
+					t.Fatalf("unexpected host template: %v", config)
+				}
+				for i, nested := range []string{"vnext", "servers"} {
+					settings := mapValue(out[i]["settings"])
+					if format == "legacy" {
+						if settings["address"] != nil || len(listOfMaps(settings[nested])) != 1 {
+							t.Fatalf("expected nested %s settings: %v", nested, settings)
+						}
+					} else if settings[nested] != nil || settings["address"] == nil {
+						t.Fatalf("expected flat settings: %v", settings)
+					}
+				}
+				return
+			}
+			t.Fatal("missing xray-edge config")
+		})
+	}
 }
 
 func TestV2rayJSONSubscriptionFormatFollowsSettingAndClientType(t *testing.T) {

@@ -42,80 +42,85 @@ var (
 	}
 )
 
-const maxHostFinalMaskBytes = 64 << 10
+const (
+	maxHostFinalMaskBytes        = 64 << 10
+	maxHostXrayJSONTemplateBytes = 256 << 10
+)
 
 type hostPayload struct {
-	Tags                 *[]string      `json:"tags"`
-	ID                   *int64         `json:"id"`
-	Remark               string         `json:"remark"`
-	Address              string         `json:"address"`
-	AddressOptions       []string       `json:"address_options"`
-	AddressMode          string         `json:"address_selection_mode"`
-	AddressTTL           *int64         `json:"address_ttl_seconds"`
-	Port                 *int64         `json:"port"`
-	SNI                  *string        `json:"sni"`
-	SNIOptions           []string       `json:"sni_options"`
-	SNIMode              string         `json:"sni_selection_mode"`
-	SNITTL               *int64         `json:"sni_ttl_seconds"`
-	Host                 *string        `json:"host"`
-	HostOptions          []string       `json:"host_options"`
-	HostMode             string         `json:"host_selection_mode"`
-	HostTTL              *int64         `json:"host_ttl_seconds"`
-	Path                 *string        `json:"path"`
-	Security             string         `json:"security"`
-	ALPN                 string         `json:"alpn"`
-	Fingerprint          string         `json:"fingerprint"`
-	VerifyPeerCertByName string         `json:"verify_peer_cert_by_name"`
-	PinnedPeerCertSHA256 string         `json:"pinned_peer_cert_sha256"`
-	HostEncryption       string         `json:"host_encryption"`
-	AllowInsecure        *bool          `json:"allowinsecure"`
-	IsDisabled           *bool          `json:"is_disabled"`
-	MuxEnable            *bool          `json:"mux_enable"`
-	FragmentSetting      *string        `json:"fragment_setting"`
-	NoiseSetting         *string        `json:"noise_setting"`
-	FinalMask            map[string]any `json:"finalmask"`
-	ClientSettings       map[string]any `json:"client_settings"`
-	RandomUserAgent      *bool          `json:"random_user_agent"`
-	UseSNIAsHost         *bool          `json:"use_sni_as_host"`
-	DNSPrimary           string         `json:"dns_primary"`
-	DNSSecondary         string         `json:"dns_secondary"`
+	Tags                 *[]string       `json:"tags"`
+	ID                   *int64          `json:"id"`
+	Remark               string          `json:"remark"`
+	Address              string          `json:"address"`
+	AddressOptions       []string        `json:"address_options"`
+	AddressMode          string          `json:"address_selection_mode"`
+	AddressTTL           *int64          `json:"address_ttl_seconds"`
+	Port                 *int64          `json:"port"`
+	SNI                  *string         `json:"sni"`
+	SNIOptions           []string        `json:"sni_options"`
+	SNIMode              string          `json:"sni_selection_mode"`
+	SNITTL               *int64          `json:"sni_ttl_seconds"`
+	Host                 *string         `json:"host"`
+	HostOptions          []string        `json:"host_options"`
+	HostMode             string          `json:"host_selection_mode"`
+	HostTTL              *int64          `json:"host_ttl_seconds"`
+	Path                 *string         `json:"path"`
+	Security             string          `json:"security"`
+	ALPN                 string          `json:"alpn"`
+	Fingerprint          string          `json:"fingerprint"`
+	VerifyPeerCertByName string          `json:"verify_peer_cert_by_name"`
+	PinnedPeerCertSHA256 string          `json:"pinned_peer_cert_sha256"`
+	HostEncryption       string          `json:"host_encryption"`
+	AllowInsecure        *bool           `json:"allowinsecure"`
+	IsDisabled           *bool           `json:"is_disabled"`
+	MuxEnable            *bool           `json:"mux_enable"`
+	FragmentSetting      *string         `json:"fragment_setting"`
+	NoiseSetting         *string         `json:"noise_setting"`
+	FinalMask            map[string]any  `json:"finalmask"`
+	ClientSettings       map[string]any  `json:"client_settings"`
+	XrayJSONTemplate     json.RawMessage `json:"xray_json_template"`
+	RandomUserAgent      *bool           `json:"random_user_agent"`
+	UseSNIAsHost         *bool           `json:"use_sni_as_host"`
+	DNSPrimary           string          `json:"dns_primary"`
+	DNSSecondary         string          `json:"dns_secondary"`
 }
 
 type hostResponse struct {
-	Tags                 []string       `json:"tags"`
-	ID                   int64          `json:"id"`
-	Remark               string         `json:"remark"`
-	Address              string         `json:"address"`
-	AddressOptions       []string       `json:"address_options"`
-	AddressMode          string         `json:"address_selection_mode"`
-	AddressTTL           *int64         `json:"address_ttl_seconds"`
-	Port                 *int64         `json:"port"`
-	SNI                  *string        `json:"sni"`
-	SNIOptions           []string       `json:"sni_options"`
-	SNIMode              string         `json:"sni_selection_mode"`
-	SNITTL               *int64         `json:"sni_ttl_seconds"`
-	Host                 *string        `json:"host"`
-	HostOptions          []string       `json:"host_options"`
-	HostMode             string         `json:"host_selection_mode"`
-	HostTTL              *int64         `json:"host_ttl_seconds"`
-	Path                 *string        `json:"path"`
-	Security             string         `json:"security"`
-	ALPN                 string         `json:"alpn"`
-	Fingerprint          string         `json:"fingerprint"`
-	VerifyPeerCertByName string         `json:"verify_peer_cert_by_name"`
-	PinnedPeerCertSHA256 string         `json:"pinned_peer_cert_sha256"`
-	HostEncryption       string         `json:"host_encryption"`
-	AllowInsecure        *bool          `json:"allowinsecure"`
-	IsDisabled           bool           `json:"is_disabled"`
-	MuxEnable            *bool          `json:"mux_enable"`
-	FragmentSetting      *string        `json:"fragment_setting"`
-	NoiseSetting         *string        `json:"noise_setting"`
-	FinalMask            map[string]any `json:"finalmask"`
-	ClientSettings       map[string]any `json:"client_settings"`
-	RandomUserAgent      *bool          `json:"random_user_agent"`
-	UseSNIAsHost         *bool          `json:"use_sni_as_host"`
-	DNSPrimary           string         `json:"dns_primary"`
-	DNSSecondary         string         `json:"dns_secondary"`
+	Tags                 []string        `json:"tags"`
+	ID                   int64           `json:"id"`
+	Remark               string          `json:"remark"`
+	Address              string          `json:"address"`
+	AddressOptions       []string        `json:"address_options"`
+	AddressMode          string          `json:"address_selection_mode"`
+	AddressTTL           *int64          `json:"address_ttl_seconds"`
+	Port                 *int64          `json:"port"`
+	SNI                  *string         `json:"sni"`
+	SNIOptions           []string        `json:"sni_options"`
+	SNIMode              string          `json:"sni_selection_mode"`
+	SNITTL               *int64          `json:"sni_ttl_seconds"`
+	Host                 *string         `json:"host"`
+	HostOptions          []string        `json:"host_options"`
+	HostMode             string          `json:"host_selection_mode"`
+	HostTTL              *int64          `json:"host_ttl_seconds"`
+	Path                 *string         `json:"path"`
+	Security             string          `json:"security"`
+	ALPN                 string          `json:"alpn"`
+	Fingerprint          string          `json:"fingerprint"`
+	VerifyPeerCertByName string          `json:"verify_peer_cert_by_name"`
+	PinnedPeerCertSHA256 string          `json:"pinned_peer_cert_sha256"`
+	HostEncryption       string          `json:"host_encryption"`
+	AllowInsecure        *bool           `json:"allowinsecure"`
+	IsDisabled           bool            `json:"is_disabled"`
+	MuxEnable            *bool           `json:"mux_enable"`
+	FragmentSetting      *string         `json:"fragment_setting"`
+	NoiseSetting         *string         `json:"noise_setting"`
+	FinalMask            map[string]any  `json:"finalmask"`
+	ClientSettings       map[string]any  `json:"client_settings"`
+	XrayJSONTemplate     json.RawMessage `json:"xray_json_template"`
+	RandomUserAgent      *bool           `json:"random_user_agent"`
+	UseSNIAsHost         *bool           `json:"use_sni_as_host"`
+	DNSPrimary           string          `json:"dns_primary"`
+	DNSSecondary         string          `json:"dns_secondary"`
 }
 
 type hostCertificateFingerprintRequest struct {
@@ -801,7 +806,7 @@ func hostSelectSQL() string {
 		COALESCE(verify_peer_cert_by_name, ''), COALESCE(pinned_peer_cert_sha256, ''), COALESCE(host_encryption, ''),
 		CASE WHEN allowinsecure IS NULL THEN NULL WHEN allowinsecure THEN 1 ELSE 0 END,
 		COALESCE(is_disabled, 0), COALESCE(mux_enable, 0), fragment_setting, noise_setting, finalmask,
-		COALESCE(random_user_agent, 0), COALESCE(use_sni_as_host, 0), client_settings
+		COALESCE(random_user_agent, 0), COALESCE(use_sni_as_host, 0), client_settings, xray_json_template
 		FROM hosts`
 }
 
@@ -815,7 +820,7 @@ func hostSelectSQLWithInbound() string {
 		COALESCE(verify_peer_cert_by_name, ''), COALESCE(pinned_peer_cert_sha256, ''), COALESCE(host_encryption, ''),
 		CASE WHEN allowinsecure IS NULL THEN NULL WHEN allowinsecure THEN 1 ELSE 0 END,
 		COALESCE(is_disabled, 0), COALESCE(mux_enable, 0), fragment_setting, noise_setting, finalmask,
-		COALESCE(random_user_agent, 0), COALESCE(use_sni_as_host, 0), client_settings
+		COALESCE(random_user_agent, 0), COALESCE(use_sni_as_host, 0), client_settings, xray_json_template
 		FROM hosts`
 }
 
@@ -844,7 +849,7 @@ func scanHostResponseWithInbound(scanner hostScanner, inboundTag *string) (hostR
 	var path, sni, hostValue, fragment, noise, finalMask sql.NullString
 	var addressOptions, sniOptions, hostOptions sql.NullString
 	var allowInsecure sql.NullInt64
-	var clientSettings sql.NullString
+	var clientSettings, xrayTemplate sql.NullString
 	var disabled, muxEnable, randomUA, useSNI int64
 	if err := scanner.Scan(
 		inboundTag,
@@ -881,8 +886,12 @@ func scanHostResponseWithInbound(scanner hostScanner, inboundTag *string) (hostR
 		&randomUA,
 		&useSNI,
 		&clientSettings,
+		&xrayTemplate,
 	); err != nil {
 		return hostResponse{}, err
+	}
+	if xrayTemplate.Valid {
+		item.XrayJSONTemplate = json.RawMessage(xrayTemplate.String)
 	}
 	if clientSettings.Valid {
 		_ = json.Unmarshal([]byte(clientSettings.String), &item.ClientSettings)
@@ -896,7 +905,7 @@ func scanHostResponse(scanner hostScanner) (hostResponse, error) {
 	var path, sni, hostValue, fragment, noise, finalMask sql.NullString
 	var addressOptions, sniOptions, hostOptions sql.NullString
 	var allowInsecure sql.NullInt64
-	var clientSettings sql.NullString
+	var clientSettings, xrayTemplate sql.NullString
 	var disabled, muxEnable, randomUA, useSNI int64
 	if err := scanner.Scan(
 		&item.ID,
@@ -932,8 +941,12 @@ func scanHostResponse(scanner hostScanner) (hostResponse, error) {
 		&randomUA,
 		&useSNI,
 		&clientSettings,
+		&xrayTemplate,
 	); err != nil {
 		return hostResponse{}, err
+	}
+	if xrayTemplate.Valid {
+		item.XrayJSONTemplate = json.RawMessage(xrayTemplate.String)
 	}
 	if clientSettings.Valid {
 		_ = json.Unmarshal([]byte(clientSettings.String), &item.ClientSettings)
@@ -990,6 +1003,16 @@ func normalizeScannedHostResponse(
 }
 
 func validateHostPayload(host hostPayload) error {
+	// MySQL can add whitespace when returning a JSON column. The byte limit
+	// applies to the submitted template, not the database's representation.
+	if len(host.XrayJSONTemplate) > maxHostXrayJSONTemplateBytes {
+		return statusError{status: http.StatusBadRequest, detail: "xray_json_template exceeds 256 KiB"}
+	}
+	if host.XrayJSONTemplate != nil && string(host.XrayJSONTemplate) != "null" {
+		if _, err := xrayconfig.ParseHostXrayJSONTemplate(host.XrayJSONTemplate); err != nil {
+			return statusError{status: http.StatusBadRequest, detail: err.Error()}
+		}
+	}
 	if strings.TrimSpace(host.Remark) == "" {
 		return statusError{status: http.StatusBadRequest, detail: "Host remark is required"}
 	}
@@ -2496,6 +2519,13 @@ func validateFormatString(value string) error {
 	return nil
 }
 
+func hostXrayTemplateValue(raw json.RawMessage) any {
+	if raw == nil || string(raw) == "null" {
+		return nil
+	}
+	return string(raw)
+}
+
 func insertHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload hostPayload) (int64, error) {
 	res, err := tx.ExecContext(
 		ctx,
@@ -2505,8 +2535,8 @@ func insertHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload ho
 			host, host_options, host_selection_mode, host_ttl_seconds, security, alpn, fingerprint,
 			verify_peer_cert_by_name, pinned_peer_cert_sha256, host_encryption,
 			inbound_tag, allowinsecure, is_disabled, mux_enable, fragment_setting, noise_setting, finalmask,
-			random_user_agent, use_sni_as_host, client_settings
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			random_user_agent, use_sni_as_host, client_settings, xray_json_template
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		payload.Remark,
 		payload.Address,
 		payload.DNSPrimary,
@@ -2540,6 +2570,7 @@ func insertHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload ho
 		boolToInt(boolPtrValue(payload.RandomUserAgent)),
 		boolToInt(boolPtrValue(payload.UseSNIAsHost)),
 		hostFinalMaskValue(payload.ClientSettings),
+		hostXrayTemplateValue(payload.XrayJSONTemplate),
 	)
 	if err != nil {
 		return 0, err
@@ -2556,7 +2587,8 @@ func updateHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload ho
 			host = ?, host_options = ?, host_selection_mode = ?, host_ttl_seconds = ?,
 			security = ?, alpn = ?, fingerprint = ?, verify_peer_cert_by_name = ?, pinned_peer_cert_sha256 = ?, host_encryption = ?, inbound_tag = ?, allowinsecure = ?,
 			is_disabled = ?, mux_enable = ?, fragment_setting = ?, noise_setting = ?, finalmask = ?,
-			random_user_agent = ?, use_sni_as_host = ?, client_settings = ?
+			random_user_agent = ?, use_sni_as_host = ?, client_settings = ?,
+			xray_json_template = CASE WHEN ? THEN xray_json_template ELSE ? END
 		WHERE id = ?`,
 		payload.Remark,
 		payload.Address,
@@ -2591,6 +2623,7 @@ func updateHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload ho
 		boolToInt(boolPtrValue(payload.RandomUserAgent)),
 		boolToInt(boolPtrValue(payload.UseSNIAsHost)),
 		hostFinalMaskValue(payload.ClientSettings),
+		payload.XrayJSONTemplate == nil, hostXrayTemplateValue(payload.XrayJSONTemplate),
 		*payload.ID,
 	)
 	return err

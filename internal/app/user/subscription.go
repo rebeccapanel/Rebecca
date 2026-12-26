@@ -19,6 +19,7 @@ import (
 	"github.com/flosch/pongo2/v6"
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	outboundsubapp "github.com/rebeccapanel/rebecca/internal/app/outboundsub"
+	settingsapp "github.com/rebeccapanel/rebecca/internal/app/settings"
 	"github.com/rebeccapanel/rebecca/internal/app/usage"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
@@ -2346,8 +2347,13 @@ func renderXrayJSONSubscription(links []string, reverse bool) (string, error) {
 }
 
 func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent, muxTemplateContent string, current bool) (string, error) {
-	renderer := xraySubscriptionRenderer{current: current, muxTemplate: muxTemplateContent}
-	return renderer.render(ConfigLinksResponse{Links: links, Metadata: metadata}, templateContent, reverse)
+	renderer := xraySubscriptionRenderer{
+		current: current, hostTemplates: current, muxTemplate: muxTemplateContent,
+		readTemplate: func() (settingsapp.TemplateContent, error) {
+			return settingsapp.TemplateContent{Content: templateContent}, nil
+		},
+	}
+	return renderer.render(ConfigLinksResponse{Links: links, Metadata: metadata}, reverse)
 }
 
 func flattenXrayJSONSubscription(body string) (string, error) {

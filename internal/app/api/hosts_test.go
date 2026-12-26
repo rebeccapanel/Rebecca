@@ -360,7 +360,7 @@ func TestHostFinalMaskRoundTripAndValidation(t *testing.T) {
 		host_selection_mode TEXT, host_ttl_seconds INTEGER, security TEXT, alpn TEXT, fingerprint TEXT,
 		verify_peer_cert_by_name TEXT, pinned_peer_cert_sha256 TEXT, host_encryption TEXT, inbound_tag TEXT,
 		allowinsecure INTEGER, is_disabled INTEGER, mux_enable INTEGER, fragment_setting TEXT, noise_setting TEXT,
-		finalmask TEXT, random_user_agent INTEGER, use_sni_as_host INTEGER, client_settings TEXT
+		finalmask TEXT, random_user_agent INTEGER, use_sni_as_host INTEGER, xray_json_template TEXT, client_settings TEXT
 	)`); err != nil {
 		t.Fatal(err)
 	}
@@ -602,4 +602,47 @@ func TestValidateHostEncryption(t *testing.T) {
 	if err := validateHostPayload(payload); err == nil {
 		t.Fatal("expected host payload with invalid VLESS encryption to be rejected")
 	}
+}
+
+func TestHostXrayJSONTemplateLifecycle(t *testing.T) {
+	server, db := testAdminServer(t)
+	insertMasterAPIAdmin(t, db, 1, "pouria", "pass123", adminapp.RoleFullAccess, adminapp.StatusActive)
+	insertRawMasterXrayConfig(t, db, inboundConfig(inboundEntry("cdn", "vless", 443)))
+	token := adminBearerToken(t, server, "pouria", "pass123")
+	request := func(method, body string) hostResponse {
+		t.Helper()
+		rec := adminJSONRequest(t, server, method, "/api/hosts", token, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", method, rec.Code, rec.Body.String())
+		}
+		var groups map[string][]hostResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &groups); err != nil || len(groups["cdn"]) != 1 {
+			t.Fatalf("hosts=%s err=%v", rec.Body.String(), err)
+		}
+		return groups["cdn"][0]
+	}
+	const host = `"remark":"test","address":"example.org"`
+	const field = `,"xray_json_template":`
+	const first = `{"dns":{"servers":["1.1.1.1"]}}`
+	const second = `{"log":{"loglevel":"error"}}`
+	created := request(http.MethodPut, `{"cdn":[{`+host+field+first+`}]}`)
+	if string(created.XrayJSONTemplate) != first {
+		t.Fatal(string(created.XrayJSONTemplate))
+	}
+	prefix := `{"cdn":[{"id":` + itoa(created.ID) + `,` + host
+	for _, tc := range []struct{ input, want string }{{"", first}, {field + second, second}} {
+		got := request(http.MethodPut, prefix+tc.input+`}]}`)
+		if string(got.XrayJSONTemplate) != tc.want {
+			t.Fatalf("template=%s want=%s", got.XrayJSONTemplate, tc.want)
+		}
+	}
+	rec := adminJSONRequest(t, server, http.MethodPut, "/api/hosts", token, prefix+field+first+`},{`+host+field+`{"inbounds":[{"protocol":"socks","port":65536}]}}]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "xray_json_template.inbounds[0].port") {
+		t.Fatalf("invalid template: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := request(http.MethodGet, ""); string(got.XrayJSONTemplate) != second {
+		t.Fatalf("failed rollback: %s", got.XrayJSONTemplate)
+	}
+	request(http.MethodPut, prefix+field+`null}]}`)
+	assertMasterAPICount(t, db, `SELECT COUNT(*) FROM hosts WHERE xray_json_template IS NULL`, 1)
 }

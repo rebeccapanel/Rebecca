@@ -18,6 +18,61 @@ func (read compositeTemplateReader) ReadTemplateContent(_ context.Context, key s
 	return read(key, adminID)
 }
 
+func TestStoredXrayJSONTemplatesKeepCompositeRouting(t *testing.T) {
+	service, req := newCompositeSubscriptionTestService(t)
+	db := service.repo.db
+	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
+		if key == "mux_template" {
+			return settingsapp.TemplateContent{}, nil
+		}
+		return settingsapp.TemplateContent{Content: `{"dns":{"servers":["1.1.1.1"]}}`}, nil
+	})
+	// Hidden members contribute outbounds only. Even a corrupt standalone
+	// template must not be read while rendering the group.
+	if _, err := db.Exec(`UPDATE hosts SET xray_json_template = '' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for _, visible := range []bool{false, true} {
+		want := 1
+		if visible {
+			want = 3
+			if _, err := db.Exec(`
+				UPDATE hosts SET xray_json_template = '{"dns":{"servers":["9.9.9.9"]}}' WHERE id = 1;
+				UPDATE service_composite_hosts SET show_members_in_xray = 1 WHERE id = 10;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body := compositeSubscriptionBody(t, service, req, "xray-json")
+		var configs []struct {
+			Remarks string
+			DNS     struct{ Servers []string }
+			Routing struct{ Balancers []json.RawMessage }
+		}
+		if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != want {
+			t.Fatalf("expected %d profiles, got %d: %v", want, len(configs), err)
+		}
+		if configs[0].Remarks != "Edge pool" || len(configs[0].Routing.Balancers) != 1 {
+			t.Fatal("lost the group or its load balancer")
+		}
+		if visible && configs[2].Remarks != "personal" {
+			t.Fatal("expected the personalized host after the other member")
+		}
+		for i, config := range configs {
+			dns := "1.1.1.1"
+			if config.Remarks == "personal" {
+				dns = "9.9.9.9"
+			}
+			if len(config.DNS.Servers) != 1 || config.DNS.Servers[0] != dns || (i > 0 && len(config.Routing.Balancers) != 0) {
+				t.Fatalf("unexpected template for %s: %+v", config.Remarks, config)
+			}
+		}
+		if binary := os.Getenv("REBECCA_XRAY_CURRENT_TEST_BINARY"); binary != "" {
+			assertOfficialXraySubscription(t, binary, body)
+		}
+	}
+}
+
 func TestCompositeSubscriptionUsesAdminTemplateAndMemberSettings(t *testing.T) {
 	service, req := newCompositeSubscriptionTestService(t)
 	if _, err := service.repo.db.Exec(`
