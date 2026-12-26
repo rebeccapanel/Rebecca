@@ -58,7 +58,6 @@ type SubscriptionSettings struct {
 	SubscriptionPageTemplate       string              `json:"subscription_page_template"`
 	HomePageTemplate               string              `json:"home_page_template"`
 	V2RaySubscriptionTemplate      string              `json:"v2ray_subscription_template"`
-	V2RaySettingsTemplate          string              `json:"v2ray_settings_template"`
 	HappSubscriptionTemplate       string              `json:"happ_subscription_template"`
 	IncySubscriptionTemplate       string              `json:"incy_subscription_template"`
 	SingBoxSubscriptionTemplate    string              `json:"singbox_subscription_template"`
@@ -88,7 +87,6 @@ type SubscriptionSettingsUpdate struct {
 	SubscriptionPageTemplate       *string              `json:"subscription_page_template,omitempty"`
 	HomePageTemplate               *string              `json:"home_page_template,omitempty"`
 	V2RaySubscriptionTemplate      *string              `json:"v2ray_subscription_template,omitempty"`
-	V2RaySettingsTemplate          *string              `json:"v2ray_settings_template,omitempty"`
 	HappSubscriptionTemplate       *string              `json:"happ_subscription_template,omitempty"`
 	IncySubscriptionTemplate       *string              `json:"incy_subscription_template,omitempty"`
 	SingBoxSubscriptionTemplate    *string              `json:"singbox_subscription_template,omitempty"`

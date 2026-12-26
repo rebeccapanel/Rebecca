@@ -1741,3 +1741,33 @@ func assertNoIndex(t *testing.T, ctx context.Context, db *sql.DB, dialect string
 		t.Fatalf("did not expect index %s on %s", index, table)
 	}
 }
+
+func TestDropV2RaySettingsTemplate(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLiteTestDB(t)
+	if err := RunMigrationsTo(ctx, db, "sqlite", 86); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO subscription_settings (template_defaults) VALUES ('{"v2ray_settings_template":false,"mux_template":true}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO admins (username, hashed_password, role, status, subscription_settings) VALUES ('custom', 'x', 'standard', 'active', '{"v2ray_settings_template":"old.json","template_defaults":{"v2ray_settings_template":false,"mux_template":true},"mux_template":"custom.json"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunMigrations(ctx, db, "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := HasColumn(ctx, db, "sqlite", "subscription_settings", "v2ray_settings_template"); err != nil || exists {
+		t.Fatalf("obsolete column exists=%v, error=%v", exists, err)
+	}
+	var defaults, overrides string
+	if err := db.QueryRowContext(ctx, `SELECT template_defaults FROM subscription_settings`).Scan(&defaults); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT subscription_settings FROM admins WHERE username='custom'`).Scan(&overrides); err != nil {
+		t.Fatal(err)
+	}
+	if defaults != `{"mux_template":true}` || overrides != `{"template_defaults":{"mux_template":true},"mux_template":"custom.json"}` {
+		t.Fatalf("unexpected defaults %s or overrides %s", defaults, overrides)
+	}
+}
