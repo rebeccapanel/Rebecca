@@ -17,7 +17,7 @@ func TestValidateHostClientSettings(t *testing.T) {
 	}{
 		{"empty", `{}`, true},
 		{"ECH DNS", `{"tlsSettings":{"echConfigList":"cloudflare-ech.com+udp://1.1.1.1"}}`, true},
-		{"ECH local HTTPS", `{"tlsSettings":{"echConfigList":"cloudflare-ech.com+https+local://dns.example.com/dns-query"}}`, true},
+		{"ECH local HTTPS", `{"tlsSettings":{"echConfigList":"cloudflare-ech.com+https+local://dns.example.com/dns-query"}}`, false},
 		{"ECH disabled", `{"tlsSettings":{"echConfigList":""}}`, true},
 		{"TLS tuning", `{"tlsSettings":{"minVersion":"1.2","maxVersion":"1.3","curvePreferences":["X25519"],"enableSessionResumption":false,"echSockopt":{"domainStrategy":"UseIPv4"}}}`, true},
 		{"transport tuning", `{"wsSettings":{"heartbeatPeriod":30,"headers":{"User-Agent":"client"}},"sockopt":{"tcpFastOpen":true,"tcpMptcp":false},"mux":{"concurrency":8}}`, true},

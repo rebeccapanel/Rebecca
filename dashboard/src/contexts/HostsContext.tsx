@@ -75,7 +75,13 @@ export const useHosts = create<HostsStore>((set) => ({
 	},
 	setHosts: (body) => {
 		set({ isPostLoading: true });
-		return fetch("/hosts", { method: "PUT", body }).finally(() => {
+		// Inbound tags are arbitrary keys. ofetch cannot infer JSON for a
+		// null-prototype map or an object with a tag named "constructor".
+		return fetch("/hosts", {
+			method: "PUT",
+			body: JSON.stringify(body),
+			headers: { "Content-Type": "application/json" },
+		}).finally(() => {
 			set({ isPostLoading: false });
 		});
 	},

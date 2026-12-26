@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
+	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
 	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
 
@@ -27,7 +28,7 @@ func (s *Server) handleInboundsRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		grouped, err := s.configRepo.GroupedInbounds(r.Context())
+		grouped, err := s.configRepo.GroupedInboundsWithMasks(r.Context(), userapp.SanitizeInboundFinalMask)
 		if err != nil {
 			writeInboundError(w, err)
 			return

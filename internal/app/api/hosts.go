@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -37,8 +38,8 @@ var (
 	hostFinalMaskVar    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	autoServiceHostTag  = regexp.MustCompile(`^setservice-\d+$`)
 	hostFinalMaskTypes  = map[string]map[string]bool{
-		"tcp": {"header-custom": true, "fragment": true, "sudoku": true},
-		"udp": {"header-custom": true, "mkcp-legacy": true, "noise": true, "salamander": true, "sudoku": true, "xdns": true, "xicmp": true, "realm": true},
+		"tcp": {"header-custom": true, "fragment": true, "sudoku": true, "xmc": true},
+		"udp": {"header-custom": true, "mkcp-legacy": true, "noise": true, "salamander": true, "sudoku": true, "xdns": true, "xicmp": true, "realm": true, "udphop": true},
 	}
 )
 
@@ -83,6 +84,39 @@ type hostPayload struct {
 	UseSNIAsHost         *bool           `json:"use_sni_as_host"`
 	DNSPrimary           string          `json:"dns_primary"`
 	DNSSecondary         string          `json:"dns_secondary"`
+}
+
+// Treat explicit null and {} as a reset, and omission as a partial update.
+func (h *hostPayload) UnmarshalJSON(data []byte) error {
+	type payload hostPayload
+	var fields struct {
+		*payload
+		ClientSettings json.RawMessage `json:"client_settings"`
+	}
+	fields.payload = (*payload)(h)
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields.ClientSettings != nil {
+		if err := json.Unmarshal(fields.ClientSettings, &h.ClientSettings); err != nil {
+			return err
+		}
+		if h.ClientSettings == nil {
+			h.ClientSettings = map[string]any{}
+		}
+	}
+	return nil
+}
+
+func (h hostPayload) clientHost() userapp.Host {
+	return userapp.Host{
+		Address: h.Address, AddressOptions: h.AddressOptions, Port: h.Port, Path: h.Path,
+		SNI: h.SNI, SNIOptions: h.SNIOptions, Host: h.Host, HostOptions: h.HostOptions,
+		Security: h.Security, ALPN: normalizeHostALPN(h.ALPN), Fingerprint: normalizeHostFingerprint(h.Fingerprint),
+		AllowInsecure: h.AllowInsecure, VerifyPeerCertByName: h.VerifyPeerCertByName, PinnedPeerCertSHA256: h.PinnedPeerCertSHA256,
+		HostEncryption: h.HostEncryption, MuxEnable: boolPtrValue(h.MuxEnable), ClientSettings: h.ClientSettings, FinalMask: h.FinalMask,
+		UseSNIAsHost: boolPtrValue(h.UseSNIAsHost), RandomUserAgent: boolPtrValue(h.RandomUserAgent),
+	}
 }
 
 type hostResponse struct {
@@ -359,11 +393,11 @@ func (s *Server) listHostsGrouped(r *http.Request) (map[string][]hostResponse, e
 	if err := xrayconfig.LockConfigReadTx(r.Context(), tx, s.dialect); err != nil {
 		return nil, err
 	}
-	protocols, err := s.hostInboundProtocolsTx(r.Context(), tx)
+	inbounds, err := s.hostInboundsTx(r.Context(), tx)
 	if err != nil {
 		return nil, err
 	}
-	tags := sortedMapKeys(protocols)
+	tags := sortedMapKeys(inbounds)
 	for _, tag := range tags {
 		if err := ensureHostInboundRecordTx(r.Context(), tx, tag); err != nil {
 			return nil, err
@@ -417,12 +451,12 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 	}
 	defer tx.Rollback()
 	// A pending inbound edit may have removed the tag or changed its protocol.
-	inboundProtocols, err := s.hostInboundProtocolsTx(r.Context(), tx)
+	hostInbounds, err := s.hostInboundsTx(r.Context(), tx)
 	if err != nil {
 		return nil, err
 	}
 	for _, tag := range inboundTags {
-		if _, ok := inboundProtocols[tag]; !ok {
+		if _, ok := hostInbounds[tag]; !ok {
 			return nil, statusError{status: http.StatusBadRequest, detail: fmt.Sprintf("Inbound %s doesn't exist", tag)}
 		}
 	}
@@ -440,7 +474,7 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 		if err := ensureHostInboundRecordTx(r.Context(), tx, inboundTag); err != nil {
 			return nil, err
 		}
-		if err := s.replaceHostsForInboundTx(r, tx, inboundTag, inboundProtocols[inboundTag], payload[inboundTag], allKeptIDs, affectedServices, beforeServiceTags); err != nil {
+		if err := s.replaceHostsForInboundTx(r, tx, inboundTag, hostInbounds[inboundTag], payload[inboundTag], allKeptIDs, affectedServices, beforeServiceTags); err != nil {
 			return nil, err
 		}
 	}
@@ -538,7 +572,12 @@ func (s *Server) updateHostStatus(r *http.Request, hostID int64, disabled bool) 
 	return queryHostByID(r, s.db, hostID)
 }
 
-func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTag string, inboundProtocol string, payload []hostPayload, keptIDs map[int64]bool, affectedServices map[int64]bool, beforeServiceTags map[int64]map[string]bool) error {
+func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTag string, rawInbound map[string]any, payload []hostPayload, keptIDs map[int64]bool, affectedServices map[int64]bool, beforeServiceTags map[int64]map[string]bool) error {
+	inbound, err := userapp.ResolveHostInbound(rawInbound)
+	if err != nil {
+		return err
+	}
+	inboundProtocol, _ := inbound["protocol"].(string)
 	existing, err := existingHostIDsForInboundTx(r.Context(), tx, inboundTag)
 	if err != nil {
 		return err
@@ -549,13 +588,34 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 	}
 
 	for _, host := range payload {
+		if host.ID != nil && host.ClientSettings == nil && inboundProtocol != "openvpn" {
+			// A partial edit from an older client omits the entire group. Load it
+			// before validating, including when moving to a different inbound.
+			var stored sql.NullString
+			err := tx.QueryRowContext(r.Context(), "SELECT client_settings FROM hosts WHERE id = ?", *host.ID).Scan(&stored)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			host.ClientSettings = decodeHostFinalMask(stored)
+		}
 		host = normalizeHostPayload(host)
 		host = sanitizeHostPayloadForInboundProtocol(host, inboundProtocol)
 		if err := validateHostPayload(host); err != nil {
 			return err
 		}
-		if err := userapp.ValidateHostClientSettings(host.ClientSettings); err != nil {
-			return statusError{status: http.StatusBadRequest, detail: err.Error()}
+		if err := userapp.ValidateHostForInbound(inbound, host.clientHost()); err != nil {
+			// Bulk saves also post unrelated, unchanged hosts. A legacy field
+			// should not prevent editing a sibling, but a move must be revalidated.
+			if host.ID == nil || !remaining[*host.ID] {
+				return statusError{status: http.StatusBadRequest, detail: err.Error()}
+			}
+			previous, readErr := queryHostByID(r, tx, *host.ID)
+			if readErr != nil {
+				return readErr
+			}
+			if !unchangedHostClientFields(previous, host) {
+				return statusError{status: http.StatusBadRequest, detail: err.Error()}
+			}
 		}
 		if host.ID != nil && *host.ID > 0 {
 			if exists, err := hostExistsTx(r.Context(), tx, *host.ID); err != nil {
@@ -614,8 +674,22 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 	return nil
 }
 
+func unchangedHostClientFields(previous hostResponse, proposed hostPayload) bool {
+	// Compare the editable client fields using exactly the API representation
+	// returned to the dashboard. IDs, state, tags and remarks have separate checks.
+	raw, err := json.Marshal(previous)
+	if err != nil {
+		return false
+	}
+	var stored hostPayload
+	if json.Unmarshal(raw, &stored) != nil {
+		return false
+	}
+	return reflect.DeepEqual(normalizeHostPayload(stored).clientHost(), proposed.clientHost())
+}
+
 func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string) hostPayload {
-	if protocol == "wireguard" {
+	if protocol == xrayconfig.WGProtocol || protocol == xrayconfig.AWGProtocol {
 		if payload.DNSPrimary = strings.TrimSpace(payload.DNSPrimary); payload.DNSPrimary == "" {
 			payload.DNSPrimary = "1.1.1.1"
 		}
@@ -626,10 +700,12 @@ func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string)
 		payload.DNSPrimary = ""
 		payload.DNSSecondary = ""
 	}
+	if !xrayconfig.SupportsHostPort(protocol) {
+		payload.Port = nil
+	}
 	if protocol != "openvpn" {
 		return payload
 	}
-	payload.Port = nil
 	payload.Path = nil
 	payload.SNI = nil
 	payload.SNIOptions = nil
@@ -656,28 +732,29 @@ func sanitizeHostPayloadForInboundProtocol(payload hostPayload, protocol string)
 	return payload
 }
 
-func (s *Server) hostInboundProtocolsTx(ctx context.Context, tx *sql.Tx) (map[string]string, error) {
+func (s *Server) hostInboundsTx(ctx context.Context, tx *sql.Tx) (map[string]map[string]any, error) {
 	tags, err := queryRegisteredInboundTags(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	protocols, err := s.configRepo.ManageableInboundProtocolsTx(ctx, tx)
+	inbounds, err := s.configRepo.ManageableInboundsTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 	// Keep registered tags without a stored config, as before. A configured
 	// protocol that does not support hosts always takes precedence.
 	for _, tag := range tags {
-		if _, ok := protocols[tag]; !ok {
-			protocols[tag] = ""
+		if _, ok := inbounds[tag]; !ok {
+			inbounds[tag] = nil
 		}
 	}
-	for tag, protocol := range protocols {
-		if protocol != "" && !xrayconfig.InboundSupportsHosts(protocol) {
-			delete(protocols, tag)
+	for tag, inbound := range inbounds {
+		protocol, _ := inbound["protocol"].(string)
+		if protocol != "" && !xrayconfig.InboundSupportsHosts(strings.ToLower(protocol)) {
+			delete(inbounds, tag)
 		}
 	}
-	return protocols, nil
+	return inbounds, nil
 }
 
 func queryRegisteredInboundTags(ctx context.Context, db queryer) ([]string, error) {
@@ -1025,6 +1102,17 @@ func validateHostPayload(host hostPayload) error {
 	if pin := strings.TrimSpace(host.PinnedPeerCertSHA256); pin != "" && !xrayconfig.ValidCertificatePins(pin) {
 		return statusError{status: http.StatusBadRequest, detail: "Certificate pins must be comma-separated SHA-256 fingerprints"}
 	}
+	if normalizeHostALPN(host.ALPN) == "" {
+		return statusError{status: http.StatusBadRequest, detail: "Invalid ALPN list. Use up to 32 bytes and keep fromMitm separate."}
+	}
+	if normalizeHostFingerprint(host.Fingerprint) == "" {
+		return statusError{status: http.StatusBadRequest, detail: "Invalid Xray fingerprint"}
+	}
+	switch strings.TrimSpace(host.Security) {
+	case "", "none", "inbound_default", "tls", userapp.HostSecurityForceNone:
+	default:
+		return statusError{status: http.StatusBadRequest, detail: "Host security must inherit the inbound, use TLS or explicitly disable TLS"}
+	}
 	if !validHostEncryption(host.HostEncryption) {
 		return statusError{status: http.StatusBadRequest, detail: "Encryption must be a single value without spaces (for example mlkem768x25519plus.native.0rtt.<key>, chacha20-poly1305 or aes-128-gcm)"}
 	}
@@ -1138,10 +1226,10 @@ func validateHostFinalMask(finalMask map[string]any) error {
 	socketMasks := 0
 	for i, layer := range udpLayers {
 		typeName := strings.ToLower(fmt.Sprint(layer["type"]))
-		if typeName == "realm" || typeName == "xicmp" {
+		if typeName == "realm" || typeName == "xicmp" || typeName == "udphop" {
 			socketMasks++
 			if i != 0 {
-				return statusError{status: http.StatusBadRequest, detail: "FinalMask realm or xicmp must be the first UDP layer"}
+				return statusError{status: http.StatusBadRequest, detail: "FinalMask realm, xicmp or udphop must be the first UDP layer"}
 			}
 		}
 		if typeName == "sudoku" {
@@ -1155,7 +1243,7 @@ func validateHostFinalMask(finalMask map[string]any) error {
 		return statusError{status: http.StatusBadRequest, detail: "FinalMask supports only one UDP sudoku layer"}
 	}
 	if socketMasks > 1 {
-		return statusError{status: http.StatusBadRequest, detail: "FinalMask realm and xicmp are mutually exclusive"}
+		return statusError{status: http.StatusBadRequest, detail: "FinalMask realm, xicmp and udphop are mutually exclusive"}
 	}
 	if len(udpLayers) > 0 {
 		firstType := strings.ToLower(fmt.Sprint(udpLayers[0]["type"]))
@@ -1180,6 +1268,17 @@ func listOfHostFinalMaskLayers(value any) []map[string]any {
 
 func validateHostFinalMaskSettings(network, typeName string, settings map[string]any) error {
 	switch network + "/" + typeName {
+	case "tcp/xmc":
+		if err := validateFinalMaskKeys(settings, "xmc settings", "hostname"); err != nil {
+			return err
+		}
+		if raw, exists := settings["hostname"]; exists {
+			if _, ok := raw.(string); !ok {
+				return fmt.Errorf("xmc hostname must be a string")
+			}
+		}
+	case "udp/udphop":
+		return validateFinalMaskUDPHopLayer(settings)
 	case "tcp/header-custom":
 		return validateFinalMaskHeaderCustom(settings, true)
 	case "tcp/fragment":
@@ -1347,10 +1446,10 @@ func validateFinalMaskRange(value any, minimum, maximum int64, name string) (int
 
 func validateFinalMaskHeaderCustom(settings map[string]any, tcp bool) error {
 	if tcp {
-		if err := validateFinalMaskKeys(settings, "header-custom settings", "clients", "servers", "errors"); err != nil {
+		if err := validateFinalMaskKeys(settings, "header-custom settings", "clients", "servers"); err != nil {
 			return err
 		}
-		for _, key := range []string{"clients", "servers", "errors"} {
+		for _, key := range []string{"clients", "servers"} {
 			raw, exists := settings[key]
 			if !exists {
 				continue
@@ -1901,8 +2000,21 @@ func finalMaskStringList(value any, name string) ([]string, error) {
 }
 
 func validateFinalMaskXDNS(settings map[string]any) error {
-	if err := validateFinalMaskKeys(settings, "xdns settings", "domains", "resolvers"); err != nil {
+	if err := validateFinalMaskKeys(settings, "xdns settings", "domains", "resolvers", "extraPoll"); err != nil {
 		return err
+	}
+	if raw, exists := settings["extraPoll"]; exists {
+		if n, ok := finalMaskInt64(raw); !ok || n < 0 || n > 3 {
+			return fmt.Errorf("xdns extraPoll must be an integer from 0 to 3")
+		}
+	}
+	for _, key := range []string{"domains", "resolvers"} {
+		items, _ := finalMaskList(settings[key])
+		for _, item := range items {
+			if _, ok := item.(map[string]any); ok {
+				return validateFinalMaskXDNSObjects(settings)
+			}
+		}
 	}
 	domains := []string(nil)
 	resolvers := []string(nil)
@@ -1993,21 +2105,22 @@ func validateFinalMaskXICMP(settings map[string]any) error {
 }
 
 func validateFinalMaskRealm(settings map[string]any) error {
-	if err := validateFinalMaskKeys(settings, "realm settings", "url", "stunServers", "tlsConfig"); err != nil {
+	if err := validateFinalMaskKeys(settings, "realm settings", "url", "stunServers", "tlsConfig", "ipMode", "portMapping"); err != nil {
 		return err
 	}
-	rawURL, ok := settings["url"].(string)
-	if !ok || strings.TrimSpace(rawURL) != rawURL {
-		return fmt.Errorf("realm requires a valid realm[+http]://token@host/id URL")
+	if err := validateFinalMaskRealmOptions(settings); err != nil {
+		return err
 	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil || (parsed.Scheme != "realm" && parsed.Scheme != "realm+http") || parsed.User == nil || parsed.Hostname() == "" {
-		return fmt.Errorf("realm requires a valid realm[+http]://token@host/id URL")
+	_, hasURL := settings["url"]
+	_, hasSTUN := settings["stunServers"]
+	if len(settings) > 0 && !hasURL && !hasSTUN {
+		// Inherited layers supply the rendezvous URL and STUN servers.
+		return validateRealmTLSSettings(settings)
 	}
-	token, tokenErr := url.PathUnescape(parsed.User.String())
-	id, idErr := url.PathUnescape(strings.TrimPrefix(parsed.EscapedPath(), "/"))
-	if tokenErr != nil || idErr != nil || token == "" || id == "" || (parsed.Port() != "" && !validFinalMaskPort(parsed.Port())) {
-		return fmt.Errorf("realm requires a valid realm[+http]://token@host/id URL")
+	if len(settings) == 0 || hasURL {
+		if err := validateFinalMaskRealmURL(settings); err != nil {
+			return err
+		}
 	}
 	rawSTUN, exists := settings["stunServers"]
 	if !exists {
@@ -2023,6 +2136,27 @@ func validateFinalMaskRealm(settings map[string]any) error {
 			return fmt.Errorf("invalid realm STUN server %q", server)
 		}
 	}
+	return validateRealmTLSSettings(settings)
+}
+
+func validateFinalMaskRealmURL(settings map[string]any) error {
+	rawURL, ok := settings["url"].(string)
+	if !ok || strings.TrimSpace(rawURL) != rawURL {
+		return fmt.Errorf("realm requires a valid realm[+http]://token@host/id URL")
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "realm" && parsed.Scheme != "realm+http") || parsed.User == nil || parsed.Hostname() == "" {
+		return fmt.Errorf("realm requires a valid realm[+http]://token@host/id URL")
+	}
+	token, tokenErr := url.PathUnescape(parsed.User.String())
+	id, idErr := url.PathUnescape(strings.TrimPrefix(parsed.EscapedPath(), "/"))
+	if tokenErr != nil || idErr != nil || token == "" || id == "" || (parsed.Port() != "" && !validFinalMaskPort(parsed.Port())) {
+		return fmt.Errorf("realm requires a valid realm[+http]://token@host/id URL")
+	}
+	return nil
+}
+
+func validateRealmTLSSettings(settings map[string]any) error {
 	if raw, exists := settings["tlsConfig"]; exists {
 		tlsConfig, ok := raw.(map[string]any)
 		if !ok {
@@ -2187,16 +2321,7 @@ func validateFinalMaskTLSCertificate(certificate map[string]any, index int) erro
 }
 
 func validFinalMaskTLSFingerprint(value string) bool {
-	switch strings.ToLower(value) {
-	case "", "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized", "randomizednoalpn", "unsafe",
-		"hellofirefox_120", "hellofirefox_148", "hellochrome_120", "hellochrome_131", "hellochrome_133", "helloios_13", "helloios_14", "helloedge_106", "hellosafari_26_3", "hello360_11_0", "helloqq_11_1",
-		"hellogolang", "hellorandomized", "hellorandomizedalpn", "hellorandomizednoalpn", "hellofirefox_auto", "hellofirefox_55", "hellofirefox_56", "hellofirefox_63", "hellofirefox_65", "hellofirefox_99", "hellofirefox_102", "hellofirefox_105",
-		"hellochrome_auto", "hellochrome_58", "hellochrome_62", "hellochrome_70", "hellochrome_72", "hellochrome_83", "hellochrome_87", "hellochrome_96", "hellochrome_100", "hellochrome_102", "hellochrome_106_shuffle",
-		"helloios_auto", "helloios_11_1", "helloios_12_1", "helloandroid_11_okhttp", "helloedge_85", "helloedge_auto", "hellosafari_16_0", "hellosafari_auto", "hello360_auto", "hello360_7_5", "helloqq_auto",
-		"hellochrome_100_psk", "hellochrome_112_psk_shuf", "hellochrome_114_padding_psk_shuf", "hellochrome_115_pq", "hellochrome_115_pq_psk", "hellochrome_120_pq":
-		return true
-	}
-	return false
+	return xrayconfig.ValidClientFingerprint(value)
 }
 
 func validFinalMaskPort(value string) bool {
@@ -2205,7 +2330,7 @@ func validFinalMaskPort(value string) bool {
 }
 
 func validateHostFinalMaskQUIC(quic map[string]any) error {
-	if err := validateFinalMaskKeys(quic, "QUIC", "congestion", "bbrProfile", "debug", "brutalUp", "brutalDown", "udpHop", "initStreamReceiveWindow", "maxStreamReceiveWindow", "initConnectionReceiveWindow", "maxConnectionReceiveWindow", "maxIdleTimeout", "keepAlivePeriod", "disablePathMTUDiscovery", "maxIncomingStreams"); err != nil {
+	if err := validateFinalMaskKeys(quic, "QUIC", "congestion", "bbrProfile", "debug", "brutalUp", "brutalDown", "udpHop", "initStreamReceiveWindow", "maxStreamReceiveWindow", "initConnectionReceiveWindow", "maxConnectionReceiveWindow", "maxIdleTimeout", "keepAlivePeriod", "disablePathMTUDiscovery", "maxIncomingStreams", "disableGSO", "disableChromeParrot", "brutalDisableLossCompensation"); err != nil {
 		return err
 	}
 	if raw, exists := quic["congestion"]; exists {
@@ -2282,9 +2407,11 @@ func validateHostFinalMaskQUIC(quic map[string]any) error {
 			}
 		}
 	}
-	if raw, exists := quic["disablePathMTUDiscovery"]; exists {
-		if _, ok := raw.(bool); !ok {
-			return fmt.Errorf("disablePathMTUDiscovery must be a boolean")
+	for _, key := range []string{"disablePathMTUDiscovery", "disableGSO", "disableChromeParrot", "brutalDisableLossCompensation"} {
+		if raw, exists := quic[key]; exists {
+			if _, ok := raw.(bool); !ok {
+				return fmt.Errorf("%s must be a boolean", key)
+			}
 		}
 	}
 	return nil
@@ -2311,13 +2438,13 @@ func parseFinalMaskBandwidth(value string) (uint64, error) {
 	switch unit {
 	case "", "b", "bps":
 	case "k", "kb", "kbps":
-		multiplier = 1 << 10
+		multiplier = 1_000
 	case "m", "mb", "mbps":
-		multiplier = 1 << 20
+		multiplier = 1_000_000
 	case "g", "gb", "gbps":
-		multiplier = 1 << 30
+		multiplier = 1_000_000_000
 	case "t", "tb", "tbps":
-		multiplier = 1 << 40
+		multiplier = 1_000_000_000_000
 	default:
 		return 0, fmt.Errorf("invalid bandwidth unit")
 	}
@@ -2361,7 +2488,7 @@ func validateFinalMaskUDPHop(hop map[string]any) error {
 	}
 	if raw, exists := hop["interval"]; exists {
 		from, to, err := parseFinalMaskRange(raw)
-		if err != nil || (from != 0 && from < 5) || (to != 0 && to < 5) {
+		if err != nil || (to != 0 && from < 5) {
 			return fmt.Errorf("udpHop interval must be zero or at least 5 seconds")
 		}
 	}
@@ -2731,7 +2858,7 @@ func sortedMapKeys[T any](value map[string]T) []string {
 
 func normalizeHostSecurity(value string) string {
 	switch strings.TrimSpace(value) {
-	case "none", "tls":
+	case "none", "tls", userapp.HostSecurityForceNone:
 		return strings.TrimSpace(value)
 	default:
 		return "inbound_default"
@@ -2739,14 +2866,23 @@ func normalizeHostSecurity(value string) string {
 }
 
 func normalizeHostALPN(value string) string {
-	switch strings.TrimSpace(value) {
-	case "", "none":
-		return "none"
-	case "h3", "h2", "http/1.1", "h3,h2,http/1.1", "h3,h2", "h2,http/1.1":
-		return strings.TrimSpace(value)
-	default:
+	value = strings.TrimSpace(value)
+	if value == "" || value == "none" {
 		return "none"
 	}
+	protocols := strings.Split(value, ",")
+	for i, proto := range protocols {
+		proto = strings.TrimSpace(proto)
+		if len(proto) == 0 || len(proto) > 255 || strings.ContainsAny(proto, " \r\n\t\x00") || (len(protocols) > 1 && strings.EqualFold(proto, "fromMitm")) {
+			return ""
+		}
+		protocols[i] = proto
+	}
+	normalized := strings.Join(protocols, ",")
+	if len(normalized) > 32 {
+		return ""
+	}
+	return normalized
 }
 
 // normalizeHostEncryption returns the host-level client encryption override.
@@ -2776,14 +2912,14 @@ func validHostEncryption(value string) bool {
 }
 
 func normalizeHostFingerprint(value string) string {
-	switch strings.TrimSpace(value) {
-	case "", "none":
-		return "none"
-	case "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized":
-		return strings.TrimSpace(value)
-	default:
+	value = strings.TrimSpace(value)
+	if value == "" || value == "none" {
 		return "none"
 	}
+	if !xrayconfig.ValidClientFingerprint(value) {
+		return ""
+	}
+	return value
 }
 
 func hostEnumResponseValue(value string) string {

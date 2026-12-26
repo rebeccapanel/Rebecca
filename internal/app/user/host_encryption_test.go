@@ -32,7 +32,7 @@ func TestHostEncryptionOverridesVMessSecurity(t *testing.T) {
 	}
 }
 
-func TestHostEncryptionOverridesShadowsocksMethod(t *testing.T) {
+func TestHostEncryptionCannotOverrideShadowsocksMethod(t *testing.T) {
 	inboundSettings := map[string]any{"method": "aes-128-gcm", "network": "tcp,udp"}
 	inbound := ResolvedInbound{"protocol": "shadowsocks", "port": 8388, "network": "tcp", "settings": inboundSettings}
 	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", HostEncryption: "chacha20-ietf-poly1305"})
@@ -48,8 +48,8 @@ func TestHostEncryptionOverridesShadowsocksMethod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode %q: %v", link, err)
 	}
-	if string(raw) != "chacha20-ietf-poly1305:secret" {
-		t.Fatalf("expected overridden method in link, got %q", raw)
+	if string(raw) != "aes-128-gcm:secret" {
+		t.Fatalf("expected inbound method in link, got %q", raw)
 	}
 }
 
