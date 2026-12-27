@@ -276,6 +276,70 @@ func TestSubscriptionClientOutputsCoverExplicitFormatsAndAutoDetect(t *testing.T
 	}
 }
 
+func TestRenderSubscriptionServesConfigForBrowserUAFetchClients(t *testing.T) {
+	service, key := newSubscriptionClientTestService(t)
+	ctx := context.Background()
+	const npvAndroidUA = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Mobile Safari/537.36"
+
+	htmlResponse, err := service.RenderSubscription(ctx, SubscriptionRenderRequest{
+		Identifier: key,
+		UserAgent:  npvAndroidUA,
+		Accept:     "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		URL:        "https://panel.example/sub/" + key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if htmlResponse.MediaType != "text/html; charset=utf-8" {
+		t.Fatalf("browser media type = %q, want text/html; charset=utf-8", htmlResponse.MediaType)
+	}
+	if !strings.Contains(strings.ToLower(string(htmlResponse.Body)), "<html") {
+		t.Fatalf("expected HTML subscription page body, got %q", string(htmlResponse.Body))
+	}
+	var accessCount int
+	if err := service.repo.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_subscription_access WHERE user_id = 1`).Scan(&accessCount); err != nil {
+		t.Fatal(err)
+	}
+	if accessCount != 0 {
+		t.Fatalf("HTML page render unexpectedly recorded user_subscription_access (%d rows)", accessCount)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		accept string
+	}{
+		{name: "wildcard accept", accept: "*/*"},
+		{name: "empty accept", accept: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response, err := service.RenderSubscription(ctx, SubscriptionRenderRequest{
+				Identifier: key,
+				UserAgent:  npvAndroidUA,
+				Accept:     tc.accept,
+				URL:        "https://panel.example/sub/" + key,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.MediaType != "text/plain" {
+				t.Fatalf("media type = %q, want text/plain", response.MediaType)
+			}
+			decoded := decodeSubscriptionTestBody(string(response.Body))
+			if !strings.Contains(decoded, "vless://") || !strings.Contains(decoded, "edge.example.com") {
+				t.Fatalf("expected v2ray subscription links, got %q", decoded)
+			}
+		})
+	}
+
+	var recordedUA string
+	if err := service.repo.db.QueryRowContext(ctx, `SELECT user_agent FROM user_subscription_access WHERE user_id = 1`).Scan(&recordedUA); err != nil {
+		t.Fatalf("expected user_subscription_access to be recorded for config fetch: %v", err)
+	}
+	if recordedUA != npvAndroidUA {
+		t.Fatalf("recorded user_agent = %q, want %q", recordedUA, npvAndroidUA)
+	}
+}
+
 func TestInactiveSubscriptionPlaceholderHidesRealAccess(t *testing.T) {
 	service, key := newSubscriptionClientTestService(t)
 	ctx := context.Background()
