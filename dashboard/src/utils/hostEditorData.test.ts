@@ -181,3 +181,16 @@ describe("changing inbound and applying defaults", () => {
 		expect(buildInboundPayload(hosts, ["A"], [inbound]).A).toEqual([wire]);
 	});
 });
+
+it("copies the Xray template on clone without overwriting existing hosts", () => {
+	const template = { dns: { servers: ["1.1.1.1"] } };
+	const [source] = mapHostsToState({ A: [{ ...wire, xray_json_template: template }] });
+	const data = { ...cloneHostData(source.data), id: null };
+	const copy = { ...source, uid: "copy", data, original: cloneHostData(data), stored: undefined };
+	const rows = buildInboundPayload([source, copy], ["A"], [inbound], copy.uid).A!;
+	expect(rows[1].xray_json_template).toEqual(template);
+	expect(rows[1].xray_json_template).not.toBe(template);
+	expect(rows[0]).not.toHaveProperty("xray_json_template");
+	expect(formatHostForApi(source.data, inbound)).not.toHaveProperty("xray_json_template");
+	expect(formatHostForApi(EMPTY_HOST_DATA, inbound)).not.toHaveProperty("xray_json_template");
+});
