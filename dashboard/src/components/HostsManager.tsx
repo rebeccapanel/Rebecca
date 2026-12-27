@@ -1479,6 +1479,9 @@ export const HostsManager: FC = () => {
 	const { t } = useTranslation();
 	
 	const hosts = useHosts((state) => state.hosts);
+	const ready = useHosts((state) => state.ready);
+	const [snapshot, setSnapshot] = useState<typeof hosts | null>(null);
+	const canReplace = ready && snapshot === hosts;
 	const fetchHostsStore = useHosts((state) => state.fetchHosts);
 	const invalidateLabels = useInvalidateLabels();
 	const fetchHosts = useCallback(async () => {
@@ -1551,9 +1554,10 @@ export const HostsManager: FC = () => {
 		try {
 			const mapped = mapHostsToState(hosts);
 			applyHostItems(mapped);
+			setSnapshot(hosts);
 		} catch (error) {
 			console.error("Failed to map hosts to state:", error, hosts);
-			applyHostItems([]);
+			setSnapshot(null);
 		}
 	}, [hosts, applyHostItems]);
 
@@ -1703,7 +1707,7 @@ export const HostsManager: FC = () => {
 				inboundOptions,
 				uid,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.saved"));
 			setSelectedHostUid(null);
@@ -1833,7 +1837,7 @@ export const HostsManager: FC = () => {
 				inboundOptions,
 				newHost.uid,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.clone.created"));
 			setCloneHost(null);
@@ -1890,7 +1894,7 @@ export const HostsManager: FC = () => {
 				[host.inboundTag, host.initialInboundTag],
 				inboundOptions,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.deleted"));
 			if (selectedHostUid === uid) {
@@ -1933,7 +1937,7 @@ export const HostsManager: FC = () => {
 				affectedTags,
 				inboundOptions,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			setSelectedHostUids([]);
 			toast.success(isActive
@@ -1967,7 +1971,7 @@ export const HostsManager: FC = () => {
 				affectedTags,
 				inboundOptions,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			setSelectedHostUids([]);
 			toast.success(t("hostsPage.bulkDeleted"));
@@ -2011,7 +2015,7 @@ export const HostsManager: FC = () => {
 				inboundOptions,
 				newHost.uid,
 			);
-			await setHosts(payload);
+			await setHosts(payload, snapshot);
 			await fetchHosts();
 			toast.success(t("hostsPage.created"));
 			setCreateOpen(false);
@@ -2325,6 +2329,7 @@ export const HostsManager: FC = () => {
 
 	return (
 		<div className="flex flex-col items-stretch gap-4">
+			{!canReplace && !isLoading && <p role="alert">{t("hostsPage.refreshRequired")}</p>}
 			<ConfirmDialog
 				open={Boolean(hostPendingDelete)}
 				onClose={() => {
@@ -2372,7 +2377,7 @@ export const HostsManager: FC = () => {
 								loading={isRefreshing}
 								onClick={fetchHosts}
 							/>
-							<Button onClick={() => setCreateOpen(true)} disabled={!inboundOptions.length} size="sm" className="h-[36px] px-3 rounded-[4px]">{<AddIcon />}
+							<Button onClick={() => setCreateOpen(true)} disabled={!canReplace || isPostLoading || !inboundOptions.length} size="sm" className="h-[36px] px-3 rounded-[4px]">{<AddIcon />}
 								{t("hostsPage.addHost")}
 							</Button>
 						</div>

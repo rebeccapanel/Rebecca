@@ -44,41 +44,50 @@ export type HostsSchema = Record<
 
 type HostsStore = {
 	loading: boolean;
+	ready: boolean;
 	isPostLoading: boolean;
 	hosts: HostsSchema;
 	fetchHosts: () => Promise<void>;
-	setHosts: (hosts: Partial<HostsSchema>) => Promise<void>;
+	setHosts: (hosts: Partial<HostsSchema>, snapshot: HostsSchema | null) => Promise<void>;
 	setHostStatus: (hostId: number, isDisabled: boolean) => Promise<void>;
 };
 let hostsFetchSequence = 0;
 
-export const useHosts = create<HostsStore>((set) => ({
+export const useHosts = create<HostsStore>((set, get) => ({
 	loading: false,
+	ready: false,
 	isPostLoading: false,
 	hosts: {},
 	async fetchHosts() {
 		const requestId = ++hostsFetchSequence;
-		set({ loading: true });
+		set({ loading: true, ready: false });
 		try {
 			const hosts = await fetch<HostsSchema>("/hosts");
 			if (requestId !== hostsFetchSequence) return;
-			// Ensure hosts is always an object, even if API returns null/undefined
-			set({ hosts: hosts || {} });
+			if (!hosts || typeof hosts !== "object" || Array.isArray(hosts) ||
+				!Object.values(hosts).every(Array.isArray)) {
+				throw new Error("Invalid hosts response");
+			}
+			set({ hosts, ready: true });
 		} catch (error) {
 			if (requestId !== hostsFetchSequence) return;
 			console.error("Failed to fetch hosts:", error);
-			set({ hosts: {} });
+			// Keep the last snapshot visible, but never replace an inbound from it.
 		} finally {
 			if (requestId === hostsFetchSequence) {
 				set({ loading: false });
 			}
 		}
 	},
-	setHosts: (body) => {
+	setHosts: async (body, snapshot) => {
+		const state = get();
+		if (!state.ready || state.loading || state.isPostLoading || snapshot !== state.hosts) {
+			throw new Error("Refresh hosts before saving changes.");
+		}
 		set({ isPostLoading: true });
 		// Inbound tags are arbitrary keys. ofetch cannot infer JSON for a
 		// null-prototype map or an object with a tag named "constructor".
-		return fetch("/hosts", {
+		return fetch<void>("/hosts", {
 			method: "PUT",
 			body: JSON.stringify(body),
 			headers: { "Content-Type": "application/json" },
@@ -101,6 +110,7 @@ export const clearHostsCache = () => {
 	hostsFetchSequence += 1;
 	useHosts.setState({
 		loading: false,
+		ready: false,
 		isPostLoading: false,
 		hosts: {},
 	});

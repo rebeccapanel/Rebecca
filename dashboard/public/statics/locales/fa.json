@@ -992,6 +992,7 @@
 	"hostsDialog.useSniAsHost": "استفاده از sni به عنوان هاست",
 	"hostsDialog.username": "نام کاربری کاربر",
 	"hostsDialog.userId": "شناسه عددی کاربر",
+	"hostsPage.refreshRequired": "قبل از ذخیره تغییرات، فهرست هاست‌ها را به‌روزرسانی کنید.",
 	"hostsPage.active": "فعال",
 	"hostsPage.activeToggle": "فعال بودن هاست",
 	"hostsPage.addHost": "افزودن هاست",

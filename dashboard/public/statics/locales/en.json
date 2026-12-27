@@ -993,6 +993,7 @@
 	"hostsDialog.useSniAsHost": "Use sni as host",
 	"hostsDialog.username": "The username of the user",
 	"hostsDialog.userId": "The numeric ID of the user",
+	"hostsPage.refreshRequired": "Refresh the host list before saving changes.",
 	"hostsPage.active": "Active",
 	"hostsPage.activeToggle": "Active host",
 	"hostsPage.addHost": "Add host",

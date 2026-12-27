@@ -519,6 +519,7 @@
 	"hostsDialog.useSniAsHost": "Use sni as host",
 	"hostsDialog.username": "Имя пользователя",
 	"hostsDialog.userId": "Числовой ID пользователя",
+	"hostsPage.refreshRequired": "Перед сохранением изменений обновите список хостов.",
 	"hostsPage.active": "Active",
 	"hostsPage.activeToggle": "Active host",
 	"hostsPage.addHost": "Add host",
