@@ -37,7 +37,6 @@ func newTemplateTestDB(t *testing.T) *sql.DB {
 		incy_subscription_template TEXT NULL,
 		singbox_subscription_template TEXT NULL,
 		singbox_settings_template TEXT NULL,
-		mux_template TEXT NULL,
 		client_routing_rules TEXT NULL,
 		template_defaults TEXT NULL,
 		subscription_announce TEXT NULL,
@@ -77,7 +76,6 @@ func newTemplateTestDB(t *testing.T) *sql.DB {
 		incy_subscription_template,
 		singbox_subscription_template,
 		singbox_settings_template,
-		mux_template,
 		subscription_placeholder_enabled,
 		subscription_placeholder_remark,
 		subscription_path,
@@ -91,7 +89,6 @@ func newTemplateTestDB(t *testing.T) *sql.DB {
 		'v2ray/default.json',
 		'v2ray/default.json', 'v2ray/default.json',
 		'singbox/default.json', 'singbox/settings.json',
-		'mux/default.json',
 		0, 'disabled', 'sub', '[]', '[]', '` + defaultClientRoutingRules + `'
 	)`); err != nil {
 		t.Fatal(err)

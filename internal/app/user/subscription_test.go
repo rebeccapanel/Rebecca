@@ -194,7 +194,7 @@ func TestShadowsocksMuxKeepsStandardShareLink(t *testing.T) {
 	if err != nil || shadowsocksHasNativeStreamSettings(parsed) {
 		t.Fatalf("Shadowsocks mux link is not a plain SIP002 link: parsed=%#v err=%v", parsed, err)
 	}
-	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "", true)
 	if err != nil || !strings.Contains(body, `"mux"`) || !strings.Contains(body, `"enabled": true`) {
 		t.Fatalf("xray-json lost standalone Shadowsocks mux: body=%s err=%v", body, err)
 	}
@@ -610,7 +610,6 @@ func TestV2RayJSONMetadataAppliesFinalMaskAndMuxWithoutChangingRawLinks(t *testi
 		metadata,
 		false,
 		"",
-		`{"v2ray":{"enabled":false,"concurrency":23,"xudpProxyUDP443":"allow"},"sing-box":{"enabled":true}}`,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -629,8 +628,8 @@ func TestV2RayJSONMetadataAppliesFinalMaskAndMuxWithoutChangingRawLinks(t *testi
 		t.Fatalf("legacy single fragment ranges were not normalized: %#v", fragment)
 	}
 	mux := ssOutbound["mux"].(map[string]any)
-	if mux["enabled"] != true || mux["concurrency"] != float64(23) || mux["xudpProxyUDP443"] != "allow" {
-		t.Fatalf("v2ray mux template was not applied at outbound level: %#v", mux)
+	if mux["enabled"] != true || mux["concurrency"] != float64(8) || mux["xudpConcurrency"] != float64(8) || mux["xudpProxyUDP443"] != "reject" {
+		t.Fatalf("default mux configuration was not applied at outbound level: %#v", mux)
 	}
 	hyOutbound := configs[1]["outbounds"].([]any)[0].(map[string]any)
 	hyMask := hyOutbound["streamSettings"].(map[string]any)["finalmask"].(map[string]any)
@@ -654,7 +653,7 @@ func TestXrayJSONPreservesTLSCipherSuites(t *testing.T) {
 		vmessShareLink("vmess", "example.com", "", inbound, map[string]any{"id": "11111111-1111-4111-8111-111111111111"}),
 	}
 	for _, current := range []bool{false, true} {
-		body, err := renderXrayJSONSubscriptionWithMetadata(links, nil, false, "", "", current)
+		body, err := renderXrayJSONSubscriptionWithMetadata(links, nil, false, "", current)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -715,7 +714,7 @@ func TestV2RayJSONMetadataSkipsMuxForVLESSVision(t *testing.T) {
 		"port": 443, "network": "tcp", "tls": "reality",
 	}, map[string]any{"id": "11111111-1111-4111-8111-111111111111", "flow": "xtls-rprx-vision"})
 	body, err := renderV2RayJSONSubscriptionWithMetadata(
-		[]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "", "",
+		[]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -739,7 +738,7 @@ func TestV2RayJSONMetadataPreservesMKCPMasksDerivedFromShareLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := "vless://11111111-1111-4111-8111-111111111111@example.com:443?encryption=none&type=kcp&seed=secret&headerType=dns&host=dns.example.com&fm=" + url.QueryEscape(string(raw)) + "#kcp"
-	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: finalMask}}, false, "", "")
+	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: finalMask}}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +778,7 @@ func TestV2RayJSONMetadataPreservesLegacyMKCPTransport(t *testing.T) {
 		"fragment_setting": "10-20,30-40,tlshello",
 		"noise_setting":    "rand:10-20,30-40",
 	})
-	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{metadata}, false, "", "")
+	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{metadata}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,7 +813,6 @@ func TestV2RayJSONMetadataUsesStableFinalMaskCompatibilityGate(t *testing.T) {
 				[]string{item.link},
 				[]ConfigLinkMetadata{{FinalMask: item.mask}},
 				false,
-				"",
 				"",
 			)
 			if err == nil || body != "" || !strings.Contains(err.Error(), "stable v26.3.27") {
@@ -862,7 +860,7 @@ func TestXrayJSONPreservesCompleteCurrentFinalMaskAndMux(t *testing.T) {
 	link := "ss://YWVzLTI1Ni1nY206c2VjcmV0@ss.example.com:8388#ss"
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: fixture.mask, MuxEnabled: fixture.mux}}, false, "", "", true)
+			body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: fixture.mask, MuxEnabled: fixture.mux}}, false, "", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2134,7 +2132,7 @@ func TestXrayJSONCurrentKCPDialectAndLayerAnchors(t *testing.T) {
 		"URI": {render: func() (string, error) { return renderXrayJSONSubscription([]string{headerLink}, false) }},
 		"metadata": {render: func() (string, error) {
 			link := "vless://11111111-1111-4111-8111-111111111111@example.com:443?type=kcp&security=none&encryption=none&seed=seed-value"
-			return renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: headerOnly}}, false, "", "", true)
+			return renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: headerOnly}}, false, "", true)
 		}, transportValue: "seed-value"},
 	} {
 		body, err := item.render()
@@ -2642,7 +2640,7 @@ func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
  }`
 	const link = "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:443?type=tcp&security=none&encryption=none#edge"
 	meta := []ConfigLinkMetadata{{XrayJSONTemplate: raw, MuxEnabled: true}}
-	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "broken", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "broken", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2658,7 +2656,7 @@ func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
 		assertOfficialXraySubscription(t, binary, body)
 	}
 	meta[0].XrayJSONTemplate = "broken"
-	if _, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "", "", true); err == nil {
+	if _, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "", true); err == nil {
 		t.Fatal("corrupt host template silently ignored")
 	}
 	// A v2ray-json client may use current FinalMask syntax without opting into host templates.

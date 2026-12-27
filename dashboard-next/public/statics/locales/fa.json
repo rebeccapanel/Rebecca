@@ -1972,7 +1972,6 @@
 	"settings.subscriptions.incyTemplate": "تمپلیت Incy",
 	"settings.subscriptions.singboxTemplate": "تمپلیت sing-box",
 	"settings.subscriptions.singboxSettingsTemplate": "تمپلیت تنظیمات sing-box",
-	"settings.subscriptions.muxTemplate": "تمپلیت MUX",
 	"settings.subscriptions.subscriptionPath": "مسیر سابسکریپشن",
 	"settings.subscriptions.subscriptionPathHint": "مسیر از سمت بک‌اند تعیین می‌شود و برای اطلاع نمایش داده شده است.",
 	"settings.subscriptions.updateInterval": "بازه به‌روزرسانی پروفایل (ساعت)",

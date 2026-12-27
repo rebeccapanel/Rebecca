@@ -22,9 +22,6 @@ func TestStoredXrayJSONTemplatesKeepCompositeRouting(t *testing.T) {
 	service, req := newCompositeSubscriptionTestService(t)
 	db := service.repo.db
 	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
-		if key == "mux_template" {
-			return settingsapp.TemplateContent{}, nil
-		}
 		return settingsapp.TemplateContent{Content: `{"dns":{"servers":["1.1.1.1"]}}`}, nil
 	})
 	// Hidden members contribute outbounds only. Even a corrupt standalone
@@ -81,7 +78,7 @@ func TestCompositeSubscriptionUsesAdminTemplateAndMemberSettings(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	// The input template and mux settings should be loaded once per request.
+	// The input template should be loaded once per request.
 	calls := map[string]int{}
 	service.templates = compositeTemplateReader(func(key string, adminID *int64) (settingsapp.TemplateContent, error) {
 		if adminID == nil || *adminID != 1 {
@@ -97,15 +94,13 @@ func TestCompositeSubscriptionUsesAdminTemplateAndMemberSettings(t *testing.T) {
 					{"domain":["example.org"],"outboundTag":"proxy"}
 				]}
 			}`}, nil
-		case "mux_template":
-			return settingsapp.TemplateContent{Content: `{"v2ray":{"concurrency":4}}`}, nil
 		default:
 			t.Fatalf("unexpected template %q", key)
 			return settingsapp.TemplateContent{}, nil
 		}
 	})
 	body := compositeSubscriptionBody(t, service, req, "auto-happ")
-	if calls["happ_subscription_template"] != 1 || calls["mux_template"] != 1 {
+	if calls["happ_subscription_template"] != 1 {
 		t.Fatalf("template reads: %v", calls)
 	}
 	var configs []map[string]any
@@ -131,7 +126,7 @@ func TestCompositeSubscriptionUsesAdminTemplateAndMemberSettings(t *testing.T) {
 			}
 			mux := mapValue(outbound["mux"])
 			ws := mapValue(mapValue(outbound["streamSettings"])["wsSettings"])
-			if mux["enabled"] != true || mux["concurrency"] != float64(4) || ws["heartbeatPeriod"] != float64(30) {
+			if mux["enabled"] != true || mux["concurrency"] != float64(8) || ws["heartbeatPeriod"] != float64(30) {
 				t.Fatal("group member or standalone link lost its client settings")
 			}
 		}
@@ -148,7 +143,6 @@ func TestCompositeSubscriptionRejectsIncompatibleTemplate(t *testing.T) {
 		name, template, want string
 	}{
 		{"unreadable", "", "incy_subscription_template"},
-		{"unreadable mux", "{}", "mux_template"},
 		{"malformed", "{", "custom-incy.json"},
 		{"null", "null", "custom-incy.json"},
 		{"prefix collision", `{"outbounds":[{"protocol":"freedom","tag":"rb-10-m-direct"}]}`, "custom-incy.json"},
@@ -156,9 +150,6 @@ func TestCompositeSubscriptionRejectsIncompatibleTemplate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
 				if key != "incy_subscription_template" {
-					if tc.name == "unreadable mux" {
-						return settingsapp.TemplateContent{}, errors.New("unavailable")
-					}
 					return settingsapp.TemplateContent{}, nil
 				}
 				if tc.template == "" {
@@ -174,7 +165,7 @@ func TestCompositeSubscriptionRejectsIncompatibleTemplate(t *testing.T) {
 	}
 }
 
-func TestCompositeSubscriptionUnreadableMuxWithVision(t *testing.T) {
+func TestCompositeSubscriptionMuxWithVision(t *testing.T) {
 	for _, flow := range []string{"xtls-rprx-vision", "xtls-rprx-vision-udp443"} {
 		t.Run(flow, func(t *testing.T) {
 			testCompositeVisionMux(t, flow)
@@ -206,23 +197,17 @@ func testCompositeVisionMux(t *testing.T, flow string) {
 		json_set(data, '$.inbounds[0].settings.flow', ?) WHERE id = 1`, flow); err != nil {
 		t.Fatal(err)
 	}
-	muxReads := 0
 	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
-		if key == "mux_template" {
-			muxReads++
-			return settingsapp.TemplateContent{}, errors.New("unavailable")
-		}
 		return settingsapp.TemplateContent{Content: "{}"}, nil
 	})
 	for _, tc := range []struct{ format, binaryEnv string }{
 		{"v2ray-json", "REBECCA_XRAY_STABLE_TEST_BINARY"},
 		{"xray-json", "REBECCA_XRAY_CURRENT_TEST_BINARY"},
 	} {
-		muxReads = 0
 		body := compositeSubscriptionBody(t, service, req, tc.format)
 		var configs []map[string]any
-		if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 2 || muxReads != 1 {
-			t.Fatalf("%s: got %d profiles and %d mux reads: %v", tc.format, len(configs), muxReads, err)
+		if err := json.Unmarshal([]byte(body), &configs); err != nil || len(configs) != 2 {
+			t.Fatalf("%s: got %d profiles: %v", tc.format, len(configs), err)
 		}
 		standalone := listOfMaps(configs[0]["outbounds"])
 		if len(standalone) != 1 || standalone[0]["protocol"] != "vmess" || mapValue(standalone[0]["mux"])["enabled"] != true {
@@ -242,17 +227,6 @@ func testCompositeVisionMux(t *testing.T, flow string) {
 			assertOfficialXraySubscription(t, binary, body)
 		}
 	}
-
-	if _, err := service.repo.db.Exec(`INSERT INTO service_composite_host_members (composite_id, host_id, sort, mode, options)
-		VALUES (10, 6, 3, 'inherit', '{}')`); err != nil {
-		t.Fatal(err)
-	}
-	muxReads = 0
-	req.ClientType = "xray-json"
-	response, err := service.RenderSubscription(t.Context(), req)
-	if err == nil || !strings.Contains(err.Error(), "Edge pool") || !strings.Contains(err.Error(), "mux_template") || len(response.Body) != 0 || muxReads != 1 {
-		t.Fatalf("a VMess member requiring mux should fail the whole profile, got %v and %d mux reads", err, muxReads)
-	}
 }
 
 func TestCompositeSubscriptionSingleRouteDialect(t *testing.T) {
@@ -261,9 +235,6 @@ func TestCompositeSubscriptionSingleRouteDialect(t *testing.T) {
 		t.Fatal(err)
 	}
 	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
-		if key == "mux_template" {
-			return settingsapp.TemplateContent{}, nil
-		}
 		return settingsapp.TemplateContent{TemplateName: "local.json", Content: `{
 			"outbounds":[{"tag":"direct","protocol":"freedom"}],
 			"routing":{"rules":[{"network":"tcp,udp","localOS":["linux"],"outboundTag":"direct"}]}
@@ -297,9 +268,6 @@ func TestCompositeSubscriptionSingleRouteTemplate(t *testing.T) {
 	}
 	var template string
 	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
-		if key == "mux_template" {
-			return settingsapp.TemplateContent{}, nil
-		}
 		return settingsapp.TemplateContent{TemplateName: "custom.json", Content: template}, nil
 	})
 	const direct = `{"outbounds":[{"tag":"direct","protocol":"freedom"}],

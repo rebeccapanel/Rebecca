@@ -296,9 +296,6 @@ func applySubscriptionDefaults(settings *SubscriptionSettings) {
 	if settings.SingBoxSettingsTemplate == "" {
 		settings.SingBoxSettingsTemplate = defaultSingBoxSettingsTemplate
 	}
-	if settings.MuxTemplate == "" {
-		settings.MuxTemplate = defaultMuxTemplate
-	}
 	if settings.SubscriptionPath == "" {
 		settings.SubscriptionPath = defaultSubscriptionPath
 	}

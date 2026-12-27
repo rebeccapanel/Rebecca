@@ -205,7 +205,6 @@ Rebecca ships its default templates inside the panel binary instead of installin
 | **Incy subscription template** | Incy subscription output | `v2ray/default.json` |
 | **Sing-box subscription template** | Sing-box subscription output | `singbox/default.json` |
 | **Sing-box settings template** | Sing-box settings output | `singbox/settings.json` |
-| **Mux template** | Mux configuration output | `mux/default.json` |
 
 - Switch **on** (the default for every template): the file field is disabled, the panel serves the template from the binary, and nothing is read from disk. Every panel update brings the newest default template, including changes to the subscription page, with no manual step.
 - Switch **off**: the file field becomes editable and the panel reads the named file from the **Custom templates directory**. If that file is missing, it falls back to the built-in template.

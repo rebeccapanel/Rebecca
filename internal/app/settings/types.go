@@ -62,7 +62,6 @@ type SubscriptionSettings struct {
 	IncySubscriptionTemplate       string              `json:"incy_subscription_template"`
 	SingBoxSubscriptionTemplate    string              `json:"singbox_subscription_template"`
 	SingBoxSettingsTemplate        string              `json:"singbox_settings_template"`
-	MuxTemplate                    string              `json:"mux_template"`
 	TemplateDefaults               map[string]bool     `json:"template_defaults"`
 	SubscriptionAnnounce           string              `json:"subscription_announce"`
 	SubscriptionAnnounceURL        string              `json:"subscription_announce_url"`
@@ -91,7 +90,6 @@ type SubscriptionSettingsUpdate struct {
 	IncySubscriptionTemplate       *string              `json:"incy_subscription_template,omitempty"`
 	SingBoxSubscriptionTemplate    *string              `json:"singbox_subscription_template,omitempty"`
 	SingBoxSettingsTemplate        *string              `json:"singbox_settings_template,omitempty"`
-	MuxTemplate                    *string              `json:"mux_template,omitempty"`
 	TemplateDefaults               *map[string]bool     `json:"template_defaults,omitempty"`
 	SubscriptionAnnounce           *string              `json:"subscription_announce,omitempty"`
 	SubscriptionAnnounceURL        *string              `json:"subscription_announce_url,omitempty"`

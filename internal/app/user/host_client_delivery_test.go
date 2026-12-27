@@ -149,7 +149,7 @@ func TestHostClientSettingsFlatXrayDelivery(t *testing.T) {
 		{ClientSettings: hostClientObject(t, `{"kcpSettings":{"mtu":1400,"tti":30,"cwndMultiplier":3,"maxSendingWindow":8192}}`)},
 		{ClientSettings: hostClientObject(t, `{"realitySettings":{"shortId":"","spiderX":"/spider"}}`)},
 	}
-	body, err := renderXrayJSONSubscriptionWithMetadata(links, metadata, false, "", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata(links, metadata, false, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

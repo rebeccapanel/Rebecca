@@ -156,7 +156,7 @@ func TestHostTransportFieldsThroughShareLinks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{configLinkMetadata(eff)}, false, "", "", true)
+			body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{configLinkMetadata(eff)}, false, "", true)
 			if err != nil {
 				t.Fatal(err)
 			}

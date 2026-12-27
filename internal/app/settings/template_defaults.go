@@ -18,7 +18,6 @@ var templateDefaultNames = map[string]string{
 	"incy_subscription_template":    defaultIncySubscriptionTemplate,
 	"singbox_subscription_template": defaultSingBoxSubscriptionTemplate,
 	"singbox_settings_template":     defaultSingBoxSettingsTemplate,
-	"mux_template":                  defaultMuxTemplate,
 }
 
 const templateDefaultsKey = "template_defaults"

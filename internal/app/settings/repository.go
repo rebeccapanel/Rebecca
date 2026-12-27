@@ -33,7 +33,6 @@ const (
 	defaultIncySubscriptionTemplate      = "v2ray/default.json"
 	defaultSingBoxSubscriptionTemplate   = "singbox/default.json"
 	defaultSingBoxSettingsTemplate       = "singbox/settings.json"
-	defaultMuxTemplate                   = "mux/default.json"
 	defaultSubscriptionPath              = "sub"
 	defaultClientRoutingRules            = `[{"pattern":"^([Cc]lash-verge|[Cc]lash[-\\.]?[Mm]eta|[Ff][Ll][Cc]lash|[Mm]ihomo)","result":"clash-meta"},{"pattern":"(?i)^clash\\s*mi|(?i)^clashmi","result":"clash-mi"},{"pattern":"^([Cc]lash|[Ss]tash)","result":"clash"},{"pattern":"(?i)^karing","result":"karing"},{"pattern":"(?i)^hiddifynextx?","result":"hiddify"},{"pattern":"^(SFA|SFI|SFM|SFT)","result":"sing-box"},{"pattern":"(?i)^v2raytun","result":"v2raytun"},{"pattern":"(?i)^shadowrocket","result":"shadowrocket"},{"pattern":"(?i)^(nekobox|nekoboxforandroid)","result":"nekobox"},{"pattern":"(?i)^passwall","result":"passwall"},{"pattern":"(?i)^thron(e)?","result":"throne"},{"pattern":"^(SS|SSR|SSD|SSS|Outline|Shadowsocks|SSconf)","result":"outline"},{"pattern":"^v2rayN/(?:6\\.[4-9]\\d*|[7-9]\\.\\d+|[1-9]\\d{1,}\\.\\d+)","result":"v2ray-json"},{"pattern":"(?i)^v2rayng/(1\\.|2\\.[0-2]\\.)","result":"v2ray-json-legacy"},{"pattern":"(?i)^v2rayng/\\d+\\.\\d+","result":"v2ray-json"},{"pattern":"^Happ/(?:1\\.63\\.[1-9]|1\\.6[4-9]\\d*|1\\.[7-9]\\d*|[2-9]\\.\\d+)","result":"happ"},{"pattern":"(?i)^incy","result":"incy"},{"pattern":"^Streisand","result":"v2ray-json"}]`
 )
@@ -55,7 +54,6 @@ var templateKeys = map[string]bool{
 	"incy_subscription_template":    true,
 	"singbox_subscription_template": true,
 	"singbox_settings_template":     true,
-	"mux_template":                  true,
 }
 
 type Repository struct {
@@ -264,7 +262,7 @@ func (r Repository) UpdateSubscriptionSettings(ctx context.Context, raw map[stri
 			} else {
 				add(key, strings.TrimSpace(rawStringDefault(value, "")))
 			}
-		case "clash_subscription_template", "clash_settings_template", "subscription_page_template", "home_page_template", "v2ray_subscription_template", "happ_subscription_template", "incy_subscription_template", "singbox_subscription_template", "singbox_settings_template", "mux_template":
+		case "clash_subscription_template", "clash_settings_template", "subscription_page_template", "home_page_template", "v2ray_subscription_template", "happ_subscription_template", "incy_subscription_template", "singbox_subscription_template", "singbox_settings_template":
 			if string(value) == "null" {
 				continue
 			}
@@ -490,7 +488,6 @@ happ_subscription_template,
 incy_subscription_template,
 singbox_subscription_template,
 singbox_settings_template,
-mux_template,
 subscription_path,
 subscription_aliases,
 subscription_ports,
@@ -520,7 +517,6 @@ FROM subscription_settings ORDER BY id DESC LIMIT 1`)
 		&result.IncySubscriptionTemplate,
 		&result.SingBoxSubscriptionTemplate,
 		&result.SingBoxSettingsTemplate,
-		&result.MuxTemplate,
 		&result.SubscriptionPath,
 		&aliasesRaw,
 		&portsRaw,
@@ -589,7 +585,6 @@ happ_subscription_template,
 incy_subscription_template,
 singbox_subscription_template,
 singbox_settings_template,
-mux_template,
 subscription_path,
 subscription_aliases,
 subscription_ports,
@@ -599,7 +594,7 @@ subscription_placeholder_remark,
 subscription_web_push_enabled,
 created_at,
 updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"",
 		defaultSubscriptionProfileTitle,
 		defaultSubscriptionSupportURL,
@@ -614,7 +609,6 @@ updated_at
 		defaultIncySubscriptionTemplate,
 		defaultSingBoxSubscriptionTemplate,
 		defaultSingBoxSettingsTemplate,
-		defaultMuxTemplate,
 		defaultSubscriptionPath,
 		"[]",
 		"[]",
@@ -852,7 +846,7 @@ func (r Repository) templateSelectionTx(ctx context.Context, tx *sql.Tx, templat
 	}
 	var columns subscriptionTemplateColumns
 	var customDir sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT clash_subscription_template, clash_settings_template, subscription_page_template, home_page_template, v2ray_subscription_template, happ_subscription_template, incy_subscription_template, singbox_subscription_template, singbox_settings_template, mux_template, custom_templates_directory FROM subscription_settings ORDER BY id DESC LIMIT 1`).
+	if err := tx.QueryRowContext(ctx, `SELECT clash_subscription_template, clash_settings_template, subscription_page_template, home_page_template, v2ray_subscription_template, happ_subscription_template, incy_subscription_template, singbox_subscription_template, singbox_settings_template, custom_templates_directory FROM subscription_settings ORDER BY id DESC LIMIT 1`).
 		Scan(
 			&columns.ClashSubscription,
 			&columns.ClashSettings,
@@ -863,7 +857,6 @@ func (r Repository) templateSelectionTx(ctx context.Context, tx *sql.Tx, templat
 			&columns.IncySubscription,
 			&columns.SingBoxSubscription,
 			&columns.SingBoxSettings,
-			&columns.Mux,
 			&customDir,
 		); err != nil {
 		return templateSelection{}, err
@@ -913,7 +906,6 @@ type subscriptionTemplateColumns struct {
 	IncySubscription    string
 	SingBoxSubscription string
 	SingBoxSettings     string
-	Mux                 string
 }
 
 func (c subscriptionTemplateColumns) value(templateKey string) string {
@@ -936,8 +928,6 @@ func (c subscriptionTemplateColumns) value(templateKey string) string {
 		return c.SingBoxSubscription
 	case "singbox_settings_template":
 		return c.SingBoxSettings
-	case "mux_template":
-		return c.Mux
 	default:
 		return ""
 	}

@@ -1978,7 +1978,6 @@ const en = {
   "settings.subscriptions.incyTemplate": "Incy subscription template",
   "settings.subscriptions.singboxTemplate": "Sing-box subscription template",
   "settings.subscriptions.singboxSettingsTemplate": "Sing-box settings template",
-  "settings.subscriptions.muxTemplate": "Mux template",
   "settings.subscriptions.subscriptionPath": "Subscription path",
   "settings.subscriptions.subscriptionPathHint": "Path follows the backend route and is shown for reference.",
   "settings.subscriptions.updateInterval": "Profile update interval (hours)",

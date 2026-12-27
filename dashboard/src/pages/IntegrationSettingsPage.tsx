@@ -574,7 +574,6 @@ const SUBSCRIPTION_TEMPLATE_FIELDS: {
 	{ key: "incy_subscription_template", label: "settings.subscriptions.incyTemplate" },
 	{ key: "singbox_subscription_template", label: "settings.subscriptions.singboxTemplate" },
 	{ key: "singbox_settings_template", label: "settings.subscriptions.singboxSettingsTemplate" },
-	{ key: "mux_template", label: "settings.subscriptions.muxTemplate" },
 ];
 
 type TemplateFieldRowProps = {
@@ -620,7 +619,6 @@ const buildSubscriptionDefaults = (
 	incy_subscription_template: settings?.incy_subscription_template ?? "",
 	singbox_subscription_template: settings?.singbox_subscription_template ?? "",
 	singbox_settings_template: settings?.singbox_settings_template ?? "",
-	mux_template: settings?.mux_template ?? "",
 	template_defaults: settings?.template_defaults ?? {},
 	subscription_announce: settings?.subscription_announce ?? "",
 	subscription_announce_url: settings?.subscription_announce_url ?? "",
@@ -751,7 +749,6 @@ const buildSubscriptionPayload = (
 	incy_subscription_template: values.incy_subscription_template.trim(),
 	singbox_subscription_template: values.singbox_subscription_template.trim(),
 	singbox_settings_template: values.singbox_settings_template.trim(),
-	mux_template: values.mux_template.trim(),
 	template_defaults: values.template_defaults,
 	subscription_announce: values.subscription_announce?.trim() ?? "",
 	subscription_announce_url: values.subscription_announce_url?.trim() ?? "",
@@ -1997,7 +1994,7 @@ export const IntegrationSettingsPage = () => {
 															field.onChange({ ...(field.value || {}), [key]: checked })
 														}
 													>
-														<UiInput disabled={useDefault} {...subscriptionRegister(key as "mux_template")} />
+														<UiInput disabled={useDefault} {...subscriptionRegister(key)} />
 													</TemplateFieldRow>
 												);
 											}}
