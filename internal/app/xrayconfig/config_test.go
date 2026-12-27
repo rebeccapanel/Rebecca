@@ -89,6 +89,26 @@ func TestParseValidConfigResolvesInbounds(t *testing.T) {
 	}
 }
 
+func TestRawRequestHostMigrationPreservesInheritedList(t *testing.T) {
+	for _, network := range []string{"tcp", "raw"} {
+		for _, raw := range []any{"one.test", []any{"one.test", "two.test"}, []string{"one.test", "two.test"}} {
+			headers := map[string]any{"Host": raw}
+			stream := map[string]any{
+				"network": network,
+				NetworkSettingsKey(network): map[string]any{
+					"header": map[string]any{"request": map[string]any{"headers": headers}},
+				},
+			}
+			want := stringList(raw)
+			migrateStreamSettings(stream, false)
+			migrateStreamSettings(stream, false)
+			if !isList(headers["Host"]) || !reflect.DeepEqual(stringList(headers["Host"]), want) {
+				t.Fatalf("%s: inherited Host changed from %#v to %#v", network, raw, headers["Host"])
+			}
+		}
+	}
+}
+
 func TestParseMigratesWebSocketHostAndNormalizesLog(t *testing.T) {
 	cfg, err := Parse(testConfig(), Options{})
 	if err != nil {

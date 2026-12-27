@@ -9,9 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"maps"
+	randv2 "math/rand/v2"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,24 +119,125 @@ func BuildConfigLinks(
 		hosts, item.ServiceHostOrders = applyHostPreferences(hosts, item.ServiceHostOrders, item.HostPreferences)
 	}
 	selectedHosts := selectConfigHosts(hosts, item.ServiceID)
+	if item.target == targetOrdinary && len(item.compositeHosts) > 0 {
+		// Omitted hosts can have settings that a share URI cannot represent.
+		visible := make(memberVisibility)
+		for _, group := range item.compositeHosts {
+			visible.include(group, false)
+		}
+		selectedHosts = slices.DeleteFunc(selectedHosts, func(h configHost) bool {
+			return visible.hidden(h.host.ID)
+		})
+	}
 	sortConfigHosts(selectedHosts, item.ServiceHostOrders, inboundIndex)
 	hostsByTag := make(map[string][]configHost)
 	for _, host := range selectedHosts {
 		hostsByTag[host.host.InboundTag] = append(hostsByTag[host.host.InboundTag], host)
 	}
 
+	bindings, err := configTagBindings(item, inbounds, inboundOrder, hostsByTag, masks)
+	if err != nil {
+		return ConfigLinksResponse{}, err
+	}
 	formatVariables := configFormatVariables(item)
+	result := ConfigLinksResponse{Links: []string{}, Metadata: []ConfigLinkMetadata{}, hasGroups: len(item.compositeHosts) > 0}
+	var members map[int64]*hostLinkSource
+	if result.hasGroups && item.target != targetOrdinary {
+		// Retain per-host settings only for members of this service's groups.
+		members = make(map[int64]*hostLinkSource)
+		for _, group := range item.compositeHosts {
+			for _, member := range group.Members {
+				members[member.HostID] = nil
+			}
+		}
+	}
+
+	// Pick once per inbound for this response. Host overrides apply later.
+	realityInbounds := make(map[string]ResolvedInbound)
+	// Walk the personalized host order once. Only hosts with a usable binding
+	// can supply a composite route, even when several hosts share a tag.
+	for _, selected := range selectedHosts {
+		host := selected.host
+		inbound, ok := inbounds[host.InboundTag]
+		if !ok {
+			continue
+		}
+		if normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) == "wireguard" {
+			variables := hostLinkVariables(formatVariables, inbound, "wireguard")
+			remark, address, effective, ok := effectiveInboundForHost(wildcardSalt, variables, inbound, host)
+			if !ok {
+				continue
+			}
+			link, err := buildWGShareLink(item, remark, address, effective, host)
+			if err != nil {
+				return ConfigLinksResponse{}, err
+			}
+			if link != "" {
+				result.Links = append(result.Links, link)
+				metadata := configLinkMetadata(effective)
+				metadata.hostID = host.ID
+				metadata.XrayJSONTemplate = host.XrayJSONTemplate
+				result.Metadata = append(result.Metadata, metadata)
+			}
+			continue
+		}
+		binding, ok := bindings[host.InboundTag]
+		if !ok {
+			continue
+		}
+		if inbound["tls"] == "reality" {
+			if selected, ok := realityInbounds[host.InboundTag]; ok {
+				inbound = selected
+			} else if ids := shortIDsForHost(inbound); len(ids) > 1 {
+				inbound = copyInbound(inbound)
+				inbound["sid"] = ids[randv2.IntN(len(ids))]
+				realityInbounds[host.InboundTag] = inbound
+			}
+		}
+		source := hostLinkSource{
+			target: item.target, host: host, inbound: inbound, settings: binding.settings, wildcardSalt: wildcardSalt,
+			variables: hostLinkVariables(formatVariables, inbound, binding.protocol),
+		}
+		routes, err := source.build(nil)
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+		for _, route := range routes {
+			result.Links = append(result.Links, route.link)
+			// Standalone links keep the primary port advertised by their URI.
+			route.metadata.hysteriaPort = 0
+			route.metadata.XrayJSONTemplate = host.XrayJSONTemplate
+			result.Metadata = append(result.Metadata, route.metadata)
+		}
+		if _, needed := members[host.ID]; needed {
+			source.inherited = routes
+			members[host.ID] = new(source)
+		}
+	}
+	if reverse {
+		slices.Reverse(result.Links)
+		slices.Reverse(result.Metadata)
+	}
+	if len(members) > 0 {
+		result.composites, err = buildCompositeLinks(item.compositeHosts, members)
+		if err != nil {
+			return ConfigLinksResponse{}, err
+		}
+	}
+	return result, nil
+}
+
+type tagBinding struct {
+	settings map[string]any
+	protocol string
+}
+
+func configTagBindings(item ConfigLinkUser, inbounds map[string]ResolvedInbound, inboundOrder []string, hostsByTag map[string][]configHost, masks map[string][]byte) (map[string]tagBinding, error) {
 	proxies := mergeServiceProxies(
 		item.Proxies,
 		virtualServiceProxies(item.ServiceID, inbounds, inboundOrder, hostsByTag),
 	)
 
-	links := make([]string, 0)
-	metadata := make([]ConfigLinkMetadata, 0)
-	type tagBinding struct {
-		settings map[string]any
-		protocol string
-	}
 	// Resolve, per inbound tag, which proxy (protocol) and runtime settings it
 	// belongs to. A tag maps to a single protocol, so first match wins.
 	bindings := make(map[string]tagBinding)
@@ -144,14 +246,18 @@ func BuildConfigLinks(
 		if _, ok := proxyProtocols[protocol]; !ok {
 			continue
 		}
+		tags := selectProxyInboundTags(item, proxy, protocol, inbounds, inboundOrder, hostsByTag)
+		if item.target == targetOrdinary && len(item.compositeHosts) > 0 && len(tags) == 0 {
+			continue
+		}
 		settings, err := runtimeProxySettings(proxy.Settings, protocol, item.CredentialKey, item.Flow, masks)
 		if err != nil {
-			return ConfigLinksResponse{}, err
+			return nil, err
 		}
 		if protocol == "ssh" {
 			settings["username"] = item.Username
 		}
-		for _, tag := range selectProxyInboundTags(item, proxy, protocol, inbounds, inboundOrder, hostsByTag) {
+		for _, tag := range tags {
 			inbound, ok := inbounds[tag]
 			if !ok {
 				continue
@@ -179,70 +285,19 @@ func BuildConfigLinks(
 		}
 	}
 
-	// Emit links following the service's configured host order (host-major).
-	// Iterating per protocol instead would group configs by protocol and, for
-	// virtual proxies whose protocols are sorted alphabetically, pull some
-	// protocols (e.g. shadowsocks) to the top regardless of the service order.
-	for _, selected := range selectedHosts {
-		host := selected.host
-		inbound, ok := inbounds[host.InboundTag]
-		if !ok {
-			continue
-		}
-		if normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) == "wireguard" {
-			inboundVariables := cloneFormatVariables(formatVariables)
-			inboundVariables["PROTOCOL"] = "wireguard"
-			inboundVariables["protocol"] = "wireguard"
-			inboundVariables["TRANSPORT"] = configTransportName(inbound)
-			inboundVariables["transport"] = strings.ToLower(inboundVariables["TRANSPORT"])
-			remark, address, effective, ok := effectiveInboundForHost(wildcardSalt, inboundVariables, inbound, host)
-			if !ok {
-				continue
-			}
-			link, err := buildWGShareLink(item, remark, address, effective, host)
-			if err != nil {
-				return ConfigLinksResponse{}, err
-			}
-			if link != "" {
-				links = append(links, link)
-				metadata = append(metadata, configLinkMetadata(effective))
-			}
-			continue
-		}
-		binding, ok := bindings[host.InboundTag]
-		if !ok {
-			continue
-		}
-		inboundVariables := cloneFormatVariables(formatVariables)
-		inboundVariables["PROTOCOL"] = strings.ToUpper(binding.protocol)
-		inboundVariables["protocol"] = binding.protocol
-		inboundVariables["TRANSPORT"] = configTransportName(inbound)
-		inboundVariables["transport"] = strings.ToLower(inboundVariables["TRANSPORT"])
-		remark, address, effective, ok := effectiveInboundForHost(wildcardSalt, inboundVariables, inbound, host)
-		if !ok {
-			continue
-		}
-		for _, port := range inboundLinkPorts(effective) {
-			variant := copyInbound(effective)
-			variant["port"] = port
-			link, err := buildShareLink(remark, address, variant, binding.settings)
-			if err != nil {
-				return ConfigLinksResponse{}, err
-			}
-			if link != "" {
-				links = append(links, link)
-				metadata = append(metadata, configLinkMetadata(variant))
-			}
-		}
-	}
+	return bindings, nil
+}
 
-	if reverse {
-		for i, j := 0, len(links)-1; i < j; i, j = i+1, j-1 {
-			links[i], links[j] = links[j], links[i]
-			metadata[i], metadata[j] = metadata[j], metadata[i]
-		}
+func hostLinkVariables(base map[string]string, inbound ResolvedInbound, protocol string) map[string]string {
+	variables := cloneFormatVariables(base)
+	variables["PROTOCOL"] = strings.ToUpper(protocol)
+	if protocol == "wireguard" {
+		variables["PROTOCOL"] = protocol
 	}
-	return ConfigLinksResponse{Links: links, Metadata: metadata}, nil
+	variables["protocol"] = protocol
+	variables["TRANSPORT"] = configTransportName(inbound)
+	variables["transport"] = strings.ToLower(variables["TRANSPORT"])
+	return variables
 }
 
 func configLinkMetadata(inbound ResolvedInbound) ConfigLinkMetadata {
@@ -441,19 +496,32 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 		hostRaw = selectHostRotationValue(host.ID, "host", hostValue, host.HostOptions, host.HostMode, host.HostTTL)
 	}
 	sni := applyWildcard(applyFormat(sniRaw, variables), wildcardSalt)
+	if inbound["tls"] == "reality" {
+		if names := stringList(inbound["sni"]); len(names) > 0 && !slices.Contains(names, sni) {
+			sni = names[0]
+		}
+	}
 	requestHost := applyWildcard(applyFormat(hostRaw, variables), wildcardSalt)
-	if host.UseSNIAsHost && sni != "" {
+	// Only explicit client settings override resolved encryption. Invalid values inherit on read.
+	inbound, _ = withHostEncryption(inbound, host)
+	security := normalizedHostSecurity(host.Security)
+	disableTLS := security == "none" && hostAllowsPlaintext(inbound)
+	if host.UseSNIAsHost && sni != "" && !disableTLS {
 		requestHost = sni
 	}
 
 	path := jsonvalue.String(inbound["path"])
-	if host.Path != nil && strings.TrimSpace(*host.Path) != "" {
-		path = *host.Path
+	network := normalizeNetwork(jsonvalue.String(inbound["network"]))
+	switch network {
+	case "grpc", "gun": // The full service name belongs to the listener.
+	case "kcp":
+		requestHost = firstStringList(inbound["host"])
+	default:
+		path = applyFormat(hostOverrideList(host.Path, path), variables)
 	}
-	path = applyFormat(path, variables)
 
 	effective := copyInbound(inbound)
-	effective["client_settings"] = cloneJSONMap(host.ClientSettings)
+	effective["client_settings"] = storedHostClientSettings(cloneJSONMap(host.ClientSettings))
 	clientTLS := mapValue(host.ClientSettings["tlsSettings"])
 	for key, aliases := range map[string][]string{
 		"echConfigList": {"ech", "echConfigList"},
@@ -468,16 +536,16 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 	if security, configured := host.ClientSettings["vmessSecurity"]; configured && inbound["protocol"] == "vmess" {
 		effective["vmess_security"] = security
 	}
-	if network := normalizeNetwork(jsonvalue.String(inbound["network"])); network == "grpc" || network == "gun" {
+	if network == "grpc" || network == "gun" {
 		if mode, configured := mapValue(host.ClientSettings["grpcSettings"])["multiMode"]; configured {
 			effective["multiMode"] = mode
 		}
 	}
-	if host.Port != nil && normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) != "openvpn" && normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) != "ikev2" {
+	if host.Port != nil && xrayconfig.SupportsHostPort(jsonvalue.String(inbound["protocol"])) {
 		effective["port"] = *host.Port
 	}
-	if tls := normalizedHostSecurity(host.Security); tls != "" {
-		effective["tls"] = tls
+	if security == "tls" && inbound["tls"] != "reality" {
+		effective["tls"] = security
 	}
 	if alpn := nonDefaultHostText(host.ALPN); alpn != "" {
 		effective["alpn"] = alpn
@@ -493,20 +561,20 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 		effective["pinSHA256"] = value
 		effective["pinnedPeerCertSha256"] = value
 	}
-	if host.AllowInsecure != nil && *host.AllowInsecure {
+	if host.AllowInsecure != nil {
+		effective["allowinsecure"] = *host.AllowInsecure
 		effective["ais"] = *host.AllowInsecure
 	}
-	if value := strings.TrimSpace(host.HostEncryption); value != "" {
+	if value := strings.TrimSpace(host.HostEncryption); value != "" && value != "none" {
 		switch normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) {
 		case "vless":
-			effective["encryption"] = value
+			if inbound["encrypted"] == nil && jsonvalue.String(inbound["encryption"]) == "" {
+				effective["encryption"] = value
+			}
 		case "vmess":
-			effective["vmess_security"] = value
-		case "shadowsocks":
-			settings := map[string]any{}
-			maps.Copy(settings, mapValue(inbound["settings"]))
-			settings["method"] = value
-			effective["settings"] = settings
+			if _, configured := host.ClientSettings["vmessSecurity"]; !configured {
+				effective["vmess_security"] = value
+			}
 		}
 	}
 	if len(host.FinalMask) > 0 {
@@ -514,6 +582,9 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 		delete(effective, "fragment_setting")
 		delete(effective, "noise_setting")
 	} else {
+		if mask := mapValue(inbound["finalmask"]); len(mask) > 0 {
+			effective["finalmask"] = sanitizeInboundFinalMask(mask)
+		}
 		if host.FragmentSetting != nil {
 			effective["fragment_setting"] = *host.FragmentSetting
 		}
@@ -521,41 +592,31 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 			effective["noise_setting"] = *host.NoiseSetting
 		}
 	}
-	effective["mux_enable"] = host.MuxEnable
-	effective["random_user_agent"] = host.RandomUserAgent
+	if disableTLS {
+		effective["tls"] = "none"
+		sni = ""
+		for _, key := range []string{"alpn", "fp", "ais", "allowinsecure", "cipherSuites", "ech", "echConfigList", "vcn", "verifyPeerCertByName", "pinSHA256", "pinnedPeerCertSha256"} {
+			delete(effective, key)
+		}
+		delete(mapValue(effective["client_settings"]), "tlsSettings")
+	}
+	if len(mapValue(effective["finalmask"])) > 0 {
+		projectClientQUIC(effective)
+	}
+	effective["mux_enable"] = host.MuxEnable && inbound["protocol"] != "trojan" && inbound["protocol"] != "masque" && inbound["protocol"] != "hysteria"
+
 	effective["sni"] = sni
 	effective["host"] = requestHost
 	effective["path"] = path
 	if pbk := jsonvalue.FirstNonEmpty(inbound["pbk"], inbound["publicKey"], inbound["public_key"]); pbk != "" {
 		effective["pbk"] = pbk
 	}
-	effective["sid"] = jsonvalue.FirstNonEmpty(firstStringList(inbound["sids"]), inbound["sid"], firstStringList(inbound["shortIds"]), inbound["shortId"])
+	effective["sid"] = inheritedShortID(inbound)
+	applyHostLinkSettings(effective, host)
 	if normalizeProxyProtocol(jsonvalue.String(effective["protocol"])) == "hysteria" {
 		applyHysteriaFinalMaskShareFields(effective)
 	}
 	return remark, address, effective, true
-}
-
-func mergeHostFinalMask(inherited any, override map[string]any) map[string]any {
-	merged := make(map[string]any)
-	for key, value := range mapValue(inherited) {
-		merged[key] = value
-	}
-	for key, value := range override {
-		if key == "quicParams" {
-			quic := make(map[string]any)
-			for inheritedKey, inheritedValue := range mapValue(merged[key]) {
-				quic[inheritedKey] = inheritedValue
-			}
-			for overrideKey, overrideValue := range mapValue(value) {
-				quic[overrideKey] = overrideValue
-			}
-			merged[key] = quic
-			continue
-		}
-		merged[key] = value
-	}
-	return merged
 }
 
 func mergeResolvedInboundMetadata(target ResolvedInbound, source ResolvedInbound) {
@@ -567,14 +628,14 @@ func mergeResolvedInboundMetadata(target ResolvedInbound, source ResolvedInbound
 		"ech", "echConfigList", "vcn", "verifyPeerCertByName", "pinSHA256", "pinnedPeerCertSha256",
 		"pbk", "publicKey", "public_key", "sids", "sid", "shortIds", "shortId", "spx", "pqv",
 		"fragment_setting", "noise_setting",
-		"mtu", "tti", "finalmask",
+		"mtu", "tti", "finalmask", "paths", "encryption", "encrypted", "multiMode", "heartbeatPeriod", "h2Params",
 		"headers", "sessionIDTable", "sessionIDLength", "downloadSettings",
 		"scMaxEachPostBytes", "scMaxConcurrentPosts", "scMinPostsIntervalMs",
 		"xPaddingBytes", "noGRPCHeader", "keepAlivePeriod", "xmux", "mode",
 		"xPaddingObfsMode", "xPaddingKey", "xPaddingHeader", "xPaddingPlacement",
 		"xPaddingMethod", "uplinkHTTPMethod", "sessionIDPlacement", "sessionIDKey", "seqPlacement",
 		"seqKey", "uplinkDataPlacement", "uplinkDataKey", "uplinkChunkSize",
-		"hysteria_version", "hysteria_auth", "hysteria_udp_idle_timeout", "obfs", "obfs-password", "obfsPassword", "mport",
+		"hysteria_version", "obfs", "obfs-password", "obfsPassword", "mport",
 	} {
 		if !inboundValueEmpty(target[key]) {
 			continue
@@ -613,8 +674,15 @@ func copyInbound(inbound ResolvedInbound) ResolvedInbound {
 	return result
 }
 
+// Legacy "none" has always meant inherit. Only an explicit new selection
+// may remove TLS from a client's stream.
+const HostSecurityForceNone = "force_none"
+
 func normalizedHostSecurity(value string) string {
 	cleaned := strings.TrimSpace(strings.ToLower(value))
+	if cleaned == HostSecurityForceNone {
+		return "none"
+	}
 	if cleaned == "" || cleaned == "none" || cleaned == "default" || cleaned == "inbound_default" || cleaned == "inbound-default" {
 		return ""
 	}
@@ -1061,26 +1129,16 @@ func normalizeFlowForServer(value string) string {
 	return strings.TrimSuffix(normalized, "-udp443")
 }
 
-func buildShareLink(remark string, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
+func buildShareLink(target configLinkTarget, remark, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
 	netValue := jsonvalue.String(inbound["network"])
 	path := jsonvalue.String(inbound["path"])
-	multiMode := jsonvalue.Bool(inbound["multiMode"])
-	if netValue == "grpc" || netValue == "gun" {
-		oldPath := path
-		if multiMode {
-			path = grpcMultiPath(oldPath)
-		} else {
-			path = grpcGunPath(oldPath)
-		}
-		if strings.HasPrefix(oldPath, "/") {
-			path = percentEncode(path, "-_.!~*'()", false)
-		}
-	}
-
 	switch normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) {
 	case "vmess":
 		return vmessShareLink(remark, address, path, inbound, settings), nil
 	case "vless":
+		if jsonvalue.Bool(inbound["encrypted"]) && !vlessClientEncryptionConfigured(inbound) {
+			return "", fmt.Errorf("VLESS inbound %q requires the matching client encryption", inbound["tag"])
+		}
 		return vlessShareLink(remark, formatIPForURL(address), path, inbound, settings), nil
 	case "trojan":
 		return trojanShareLink(remark, formatIPForURL(address), path, inbound, settings), nil
@@ -1091,7 +1149,7 @@ func buildShareLink(remark string, address string, inbound ResolvedInbound, sett
 		}
 		return shadowsocksShareLink(remark, formatIPForURL(address), inbound, settings), nil
 	case "hysteria":
-		return hysteriaShareLink(remark, formatIPForURL(address), inbound, settings)
+		return hysteriaShareLink(target, remark, formatIPForURL(address), inbound, settings)
 	case "masque":
 		return masqueShareLink(remark, formatIPForURL(address), inbound, settings), nil
 	case "ssh":
@@ -1176,9 +1234,6 @@ func vmessShareLink(remark string, address string, path string, inbound Resolved
 		if mode, ok := inbound["mode"]; ok {
 			payload["type"] = mode
 		}
-		if keepAlive, ok := inbound["keepAlivePeriod"]; ok && jsonvalue.Int(keepAlive) > 0 {
-			extra["keepAlivePeriod"] = keepAlive
-		}
 		if len(extra) > 0 {
 			payload["extra"] = extra
 		}
@@ -1202,6 +1257,12 @@ func vlessShareLink(remark string, address string, path string, inbound Resolved
 	netValue := jsonvalue.String(inbound["network"])
 	headerType := jsonvalue.String(inbound["header_type"])
 	flow := jsonvalue.String(settings["flow"])
+	if udp, ok := mapValue(inbound["client_settings"])["visionUDP443"].(bool); ok && normalizeFlowForServer(flow) != "" {
+		flow = normalizeFlowForServer(flow)
+		if udp {
+			flow += "-udp443"
+		}
+	}
 	if vlessFlowAllowed(flow, jsonvalue.String(inbound["encryption"]), netValue, tls, headerType) {
 		params = append(params, queryParam{"flow", flow})
 	}
@@ -1466,13 +1527,6 @@ func shadowsocksV2rayNShareLink(remark, address, method string, inbound Resolved
 		network = "xhttp"
 	}
 	path := jsonvalue.String(inbound["path"])
-	if network == "grpc" {
-		if jsonvalue.Bool(inbound["multiMode"]) {
-			path = grpcMultiPath(path)
-		} else {
-			path = grpcGunPath(path)
-		}
-	}
 	finalMask, _ := json.Marshal(shadowsocksClientFinalMask(inbound))
 	profile := outboundsubapp.V2rayNShadowsocksProfile{
 		ConfigType:     3,
@@ -1487,7 +1541,7 @@ func shadowsocksV2rayNShareLink(remark, address, method string, inbound Resolved
 		ALPN:           joinStringList(inbound["alpn"]),
 		Fingerprint:    clientTLSFingerprint(inbound),
 		PublicKey:      jsonvalue.FirstNonEmpty(inbound["pbk"], inbound["publicKey"]),
-		ShortID:        jsonvalue.FirstNonEmpty(inbound["sid"], firstStringList(inbound["sids"])),
+		ShortID:        inheritedShortID(inbound),
 		SpiderX:        jsonvalue.String(inbound["spx"]),
 		MLDSA65Verify:  jsonvalue.String(inbound["pqv"]),
 		CipherSuites:   jsonvalue.String(inbound["cipherSuites"]),
@@ -1581,7 +1635,7 @@ func shadowsocksClientFinalMask(inbound ResolvedInbound) map[string]any {
 	return finalMask
 }
 
-func hysteriaShareLink(remark string, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
+func hysteriaShareLink(target configLinkTarget, remark, address string, inbound ResolvedInbound, settings map[string]any) (string, error) {
 	auth := jsonvalue.FirstNonEmpty(settings["auth"], settings["password"])
 	if version := jsonvalue.Int(firstNonEmptyValue(inbound["hysteria_version"], settings["version"])); version != 0 && version != 2 {
 		return "", fmt.Errorf("Hysteria share links require version 2; persisted version %d cannot be converted safely", version)
@@ -1609,11 +1663,23 @@ func hysteriaShareLink(remark string, address string, inbound ResolvedInbound, s
 		params = append(params, queryParam{"vcn", vcn})
 	}
 	if pin := jsonvalue.FirstNonEmpty(inbound["pinSHA256"], inbound["pinnedPeerCertSha256"]); pin != "" {
-		pins := splitCommaLines(pin)
-		if len(pins) != 1 {
-			return "", fmt.Errorf("standard Hysteria 2 links support exactly one pinSHA256 certificate pin; Xray CSV pins cannot be represented safely")
+		if !strings.ContainsAny(pin, ",~\r\n") {
+			params = append(params, queryParam{"pinSHA256", hysteriaPinHex(pin)})
+		} else {
+			if target != targetXray {
+				return "", fmt.Errorf("standard Hysteria 2 links support exactly one pinSHA256 certificate pin; Xray CSV pins cannot be represented safely")
+			}
+			if !xrayconfig.ValidCertificatePins(pin) {
+				return "", fmt.Errorf("invalid Hysteria 2 certificate pins for Xray")
+			}
+			// The internal Xray extension carries every pin to tlsSettings.
+			// A standard Hysteria URI cannot represent a list in pinSHA256.
+			pins := strings.Split(strings.ReplaceAll(pin, "~", ","), ",")
+			for i, value := range pins {
+				pins[i] = hysteriaPinHex(value)
+			}
+			params = append(params, queryParam{"pcs", strings.Join(pins, ",")})
 		}
-		params = append(params, queryParam{"pinSHA256", hysteriaPinHex(pins[0])})
 	}
 	if truthy(firstNonEmptyValue(inbound["ais"], inbound["allowinsecure"])) {
 		params = append(params, queryParam{"insecure", 1})
@@ -1658,6 +1724,7 @@ func hysteriaShareLink(remark string, address string, inbound ResolvedInbound, s
 func masqueShareLink(remark string, address string, inbound ResolvedInbound, settings map[string]any) string {
 	userinfo := url.UserPassword(jsonvalue.String(settings["email"]), jsonvalue.String(settings["password"])).String()
 	params := []queryParam{{"security", "tls"}}
+	params = appendQueryParamIfNotEmpty(params, "host", jsonvalue.String(inbound["host"]))
 	if path := jsonvalue.String(inbound["path"]); path != "" {
 		params = append(params, queryParam{"path", path})
 	}
@@ -1667,9 +1734,9 @@ func masqueShareLink(remark string, address string, inbound ResolvedInbound, set
 	if alpn := jsonvalue.String(inbound["alpn"]); alpn != "" {
 		params = append(params, queryParam{"alpn", alpn})
 	}
-	if fp := jsonvalue.String(inbound["fp"]); fp != "" {
-		params = append(params, queryParam{"fp", fp})
-	}
+	params = appendQueryParamIfNotEmpty(params, "fp", clientTLSFingerprint(inbound))
+	params = appendQueryParamIfNotEmpty(params, "cs", jsonvalue.String(inbound["cipherSuites"]))
+	params = appendQueryParamIfNotEmpty(params, "ech", jsonvalue.FirstNonEmpty(inbound["ech"], inbound["echConfigList"]))
 	if vcn := jsonvalue.FirstNonEmpty(inbound["vcn"], inbound["verifyPeerCertByName"]); vcn != "" {
 		params = append(params, queryParam{"vcn", vcn})
 	}
@@ -1938,7 +2005,8 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 		resolved["settings"] = settings
 	}
 	if protocol == "vless" {
-		if encryption := jsonvalue.String(settings["encryption"]); encryption != "" {
+		resolved["encrypted"] = xrayconfig.VLESSEncrypted(settings)
+		if encryption := xrayconfig.VLESSClientEncryption(settings); encryption != "" {
 			resolved["encryption"] = encryption
 		}
 		if value, configured := settings["flow"]; configured {
@@ -1964,9 +2032,8 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 	if finalMask := mapValue(stream["finalmask"]); len(finalMask) > 0 {
 		resolved["finalmask"] = sanitizeInboundFinalMask(finalMask)
 	}
-	if network := normalizeNetwork(jsonvalue.String(stream["network"])); network != "" {
-		resolved["network"] = network
-	}
+	network, networkSettings := xrayconfig.HostTransport(stream)
+	resolved["network"] = network
 	security := strings.ToLower(jsonvalue.String(stream["security"]))
 	if security == "tls" || security == "reality" {
 		resolved["tls"] = security
@@ -2011,35 +2078,26 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 			sni = jsonvalue.NonEmptyStrings(jsonvalue.FirstNonEmpty(realityMeta["serverName"], realitySettings["serverName"], realityMeta["sni"], realitySettings["sni"]))
 		}
 		resolved["sni"] = sni
-		pbk := jsonvalue.FirstNonEmpty(realityMeta["publicKey"], realitySettings["publicKey"], realityMeta["public_key"], realitySettings["public_key"])
+		pbk := jsonvalue.FirstNonEmpty(realityMeta["password"], realityMeta["publicKey"], realitySettings["password"], realitySettings["publicKey"], realityMeta["public_key"], realitySettings["public_key"])
 		if pbk == "" {
 			if derived, err := xrayconfig.DeriveRealityPublicKey(jsonvalue.FirstNonEmpty(realitySettings["privateKey"], realityMeta["privateKey"])); err == nil {
 				pbk = derived
 			}
 		}
 		resolved["pbk"] = pbk
-		sids := stringList(realitySettings["shortIds"])
-		if len(sids) == 0 {
-			sids = stringList(realitySettings["shortId"])
-		}
-		if len(sids) == 0 {
-			sids = stringList(realityMeta["shortIds"])
-		}
-		if len(sids) == 0 {
-			sids = stringList(realityMeta["shortId"])
-		}
+		sids := xrayconfig.RealityShortIDs(realitySettings)
 		resolved["sids"] = sids
 		if len(sids) > 0 {
 			resolved["sid"] = sids[0]
 		}
 		resolved["spx"] = jsonvalue.FirstNonEmpty(realityMeta["spiderX"], realitySettings["SpiderX"], realitySettings["spiderX"])
-		resolved["pqv"] = jsonvalue.FirstNonEmpty(realityMeta["mldsa65Verify"], realitySettings["mldsa65Verify"])
+		resolved["pqv"] = xrayconfig.RealityVerificationKey(realitySettings)
 	}
 
-	network := jsonvalue.String(resolved["network"])
-	networkSettings := mapValue(stream[xrayconfig.NetworkSettingsKey(network)])
 	switch network {
 	case "masque":
+		resolved["host"] = stringList(networkSettings["host"])
+		copyOptional(resolved, "xmux", networkSettings)
 		if path := jsonvalue.String(networkSettings["path"]); path != "" {
 			resolved["path"] = path
 		}
@@ -2048,18 +2106,13 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 		if version := jsonvalue.Int(firstNonEmptyValue(settings["version"], hysteriaSettings["version"])); version > 0 {
 			resolved["hysteria_version"] = version
 		}
-		if auth := jsonvalue.String(hysteriaSettings["auth"]); auth != "" {
-			resolved["hysteria_auth"] = auth
-		}
-		if timeout := jsonvalue.Int(hysteriaSettings["udpIdleTimeout"]); timeout > 0 {
-			resolved["hysteria_udp_idle_timeout"] = timeout
-		}
 		applyHysteriaFinalMaskShareFields(resolved)
 	case "tcp", "raw":
 		header := mapValue(networkSettings["header"])
 		resolved["header_type"] = jsonvalue.String(header["type"])
 		request := mapValue(header["request"])
 		resolved["path"] = firstStringList(request["path"])
+		resolved["paths"] = stringList(request["path"])
 		headers := mapValue(request["headers"])
 		resolved["host"] = stringList(headers["Host"])
 	case "ws":
@@ -2067,7 +2120,7 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 		host := jsonvalue.FirstNonEmpty(networkSettings["host"])
 		headers := mapValue(networkSettings["headers"])
 		if host == "" {
-			host = firstStringList(headers["Host"])
+			host = xhttpHostHeader(headers)
 		}
 		resolved["host"] = jsonvalue.NonEmptyStrings(host)
 		copyOptional(resolved, "heartbeatPeriod", networkSettings)
@@ -2105,7 +2158,9 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 		jsonvalue.CopyOptional(resolved, "sessionIDTable", networkSettings, "sessionTable")
 		jsonvalue.CopyOptional(resolved, "sessionIDLength", networkSettings, "sessionLength")
 		copyOptional(resolved, "headers", networkSettings)
-		copyOptional(resolved, "downloadSettings", networkSettings)
+		if download := SanitizeHostDownloadSettings(mapValue(networkSettings["downloadSettings"])); len(download) > 0 {
+			resolved["downloadSettings"] = download
+		}
 		copyOptional(resolved, "seqPlacement", networkSettings)
 		copyOptional(resolved, "seqKey", networkSettings)
 		copyOptional(resolved, "uplinkDataPlacement", networkSettings)
@@ -2114,7 +2169,7 @@ func resolveInbound(inbound map[string]any) (ResolvedInbound, error) {
 		copyOptional(resolved, "xmux", networkSettings)
 		copyOptional(resolved, "mode", networkSettings)
 		copyOptional(resolved, "noGRPCHeader", networkSettings)
-		copyOptional(resolved, "keepAlivePeriod", networkSettings)
+		copyOptional(resolved, "h2Params", networkSettings)
 	case "kcp":
 		header := mapValue(networkSettings["header"])
 		resolved["header_type"] = jsonvalue.String(header["type"])
@@ -2183,38 +2238,6 @@ func normalizeNetwork(value string) string {
 		return "tcp"
 	}
 	return cleaned
-}
-
-func grpcGunPath(path string) string {
-	if !strings.HasPrefix(path, "/") {
-		return path
-	}
-	serviceName, streamName := splitGRPCPath(path)
-	streamName = strings.Split(streamName, "|")[0]
-	if streamName == "Tun" {
-		return strings.TrimPrefix(serviceName, "/")
-	}
-	return serviceName + "/" + streamName
-}
-
-func grpcMultiPath(path string) string {
-	if !strings.HasPrefix(path, "/") {
-		return path
-	}
-	serviceName, streamName := splitGRPCPath(path)
-	parts := strings.Split(streamName, "|")
-	if len(parts) > 1 {
-		streamName = parts[1]
-	}
-	return serviceName + "/" + streamName
-}
-
-func splitGRPCPath(path string) (string, string) {
-	index := strings.LastIndex(path, "/")
-	if index < 0 {
-		return "", path
-	}
-	return path[:index], path[index+1:]
 }
 
 func listOfMaps(value any) []map[string]any {
@@ -2490,12 +2513,15 @@ func appendOptionalParam(params []queryParam, key string, source map[string]any)
 func xhttpShareExtraParams(inbound map[string]any) []queryParam {
 	params := make([]queryParam, 0, 24)
 	for _, key := range []string{
-		"scMaxEachPostBytes", "scMinPostsIntervalMs", "xPaddingBytes", "noGRPCHeader", "keepAlivePeriod",
+		"scMaxEachPostBytes", "scMinPostsIntervalMs", "xPaddingBytes", "noGRPCHeader",
 		"xPaddingObfsMode", "xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "xPaddingMethod",
 		"uplinkHTTPMethod", "sessionIDPlacement", "sessionIDKey", "sessionIDTable", "sessionIDLength",
 		"seqPlacement", "seqKey", "uplinkDataPlacement", "uplinkDataKey", "uplinkChunkSize", "xmux",
 	} {
 		params = appendOptionalParam(params, key, inbound)
+	}
+	if h2 := filterHostH2Params(mapValue(inbound["h2Params"])); len(h2) > 0 {
+		params = append(params, queryParam{"h2Params", h2})
 	}
 	if headers := outboundsubapp.XHTTPHeadersWithoutHost(inbound["headers"]); len(headers) > 0 {
 		params = append(params, queryParam{"headers", headers})
@@ -2515,31 +2541,7 @@ func xhttpShareExtraMap(inbound map[string]any) map[string]any {
 }
 
 func xhttpShareDownloadSettings(value any) map[string]any {
-	download := mapValue(value)
-	if len(download) == 0 {
-		return nil
-	}
-	result := make(map[string]any, len(download))
-	for key, setting := range download {
-		result[key] = setting
-	}
-	for _, key := range []string{"xhttpSettings", "splithttpSettings"} {
-		nested := mapValue(download[key])
-		if len(nested) == 0 {
-			continue
-		}
-		filtered := make(map[string]any, len(nested))
-		for nestedKey, setting := range nested {
-			filtered[nestedKey] = setting
-		}
-		if headers := outboundsubapp.XHTTPHeadersWithoutHost(nested["headers"]); len(headers) > 0 {
-			filtered["headers"] = headers
-		} else {
-			delete(filtered, "headers")
-		}
-		result[key] = filtered
-	}
-	return result
+	return SanitizeHostDownloadSettings(mapValue(value))
 }
 
 func xhttpHostHeader(value any) string {
@@ -2747,32 +2749,4 @@ func pythonJSONDumpsValue(value any, sortKeys bool) string {
 func hexToBytes(value string) ([]byte, error) {
 	cleaned := strings.TrimSpace(strings.ReplaceAll(value, "-", ""))
 	return hex.DecodeString(cleaned)
-}
-
-func sanitizeInboundFinalMask(finalMask map[string]any) map[string]any {
-	cleaned := cloneJSONMap(finalMask)
-	stripFinalMaskServerSecrets(cleaned)
-	return cleaned
-}
-
-func stripFinalMaskServerSecrets(value any) {
-	switch typed := value.(type) {
-	case map[string]any:
-		delete(typed, "echServerKeys")
-		if certificates, ok := typed["certificates"].([]any); ok {
-			for _, item := range certificates {
-				if certificate, ok := item.(map[string]any); ok {
-					delete(certificate, "key")
-					delete(certificate, "keyFile")
-				}
-			}
-		}
-		for _, child := range typed {
-			stripFinalMaskServerSecrets(child)
-		}
-	case []any:
-		for _, child := range typed {
-			stripFinalMaskServerSecrets(child)
-		}
-	}
 }

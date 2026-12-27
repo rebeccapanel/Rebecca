@@ -8,10 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 )
 
 const (
@@ -96,6 +97,17 @@ func (r Repository) GetTargetState(ctx context.Context, targetID string) (Target
 	return r.targetStateTx(ctx, tx, targetID)
 }
 
+func (r Repository) beginConfigWrite(ctx context.Context) (*sql.Tx, error) {
+	return BeginConfigWrite(ctx, r.db, r.dialect)
+}
+
+func (r Repository) validateCompositeHostsTx(ctx context.Context, tx *sql.Tx) error {
+	if r.options.ValidateCompositeHosts == nil {
+		return nil
+	}
+	return r.options.ValidateCompositeHosts(ctx, tx)
+}
+
 func (r Repository) SaveTargetRawConfig(ctx context.Context, targetID string, payload map[string]any) (map[string]any, error) {
 	kind, nodeID, err := ParseTargetID(targetID)
 	if err != nil {
@@ -109,7 +121,7 @@ func (r Repository) SaveTargetRawConfig(ctx context.Context, targetID string, pa
 		return nil, err
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +171,7 @@ func (r Repository) SetNodeConfigMode(ctx context.Context, nodeID int64, mode st
 		return fmt.Errorf("invalid Xray config mode")
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -210,16 +222,13 @@ func (r Repository) SetNodeConfigMode(ctx context.Context, nodeID int64, mode st
 	return tx.Commit()
 }
 
+type configReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (r Repository) MasterRawConfig(ctx context.Context) (map[string]any, error) {
-	var raw any
-	err := r.db.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return map[string]any{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return NormalizePayload(jsonMap(raw)), nil
+	return r.masterRawConfigTx(ctx, r.db)
 }
 
 func (r Repository) NodeEffectiveRawConfig(ctx context.Context, nodeID int64, masterConfig map[string]any) (map[string]any, error) {
@@ -266,12 +275,16 @@ func (r Repository) ListConfigTargets(ctx context.Context) ([]Target, error) {
 }
 
 func (r Repository) IterStoredConfigs(ctx context.Context) ([]StoredConfig, error) {
-	master, err := r.MasterRawConfig(ctx)
+	return r.storedConfigs(ctx, r.db)
+}
+
+func (r Repository) storedConfigs(ctx context.Context, db configReader) ([]StoredConfig, error) {
+	master, err := r.masterRawConfigTx(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	result := []StoredConfig{{TargetID: MasterTargetID, Config: master}}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT id, xray_config FROM nodes WHERE LOWER(COALESCE(status, '')) <> 'deleted' AND xray_config_mode = 'custom' AND xray_config IS NOT NULL ORDER BY id`)
 	if err != nil {
 		return result, nil
 	}
@@ -326,7 +339,7 @@ func (r Repository) CollectManageableInbounds(ctx context.Context) (map[string]R
 	return result, nil
 }
 
-func (r Repository) masterRawConfigTx(ctx context.Context, tx *sql.Tx) (map[string]any, error) {
+func (r Repository) masterRawConfigTx(ctx context.Context, tx configReader) (map[string]any, error) {
 	var raw any
 	err := tx.QueryRowContext(ctx, `SELECT data FROM xray_config WHERE id = 1 LIMIT 1`).Scan(&raw)
 	if err == sql.ErrNoRows {

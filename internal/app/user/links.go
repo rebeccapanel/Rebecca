@@ -289,13 +289,17 @@ func createSubscriptionTokenSignature(body string, secret string) string {
 	return signature
 }
 
+func createSubscriptionTokenHexSignature(body string, secret string) string {
+	sum := sha256.Sum256([]byte(body + secret))
+	return hex.EncodeToString(sum[:])[:10]
+}
+
 func subscriptionTokenSignatureMatches(body string, signature string, secret string) bool {
-	legacy := createSubscriptionTokenSignature(body, secret)
-	if hmac.Equal([]byte(signature), []byte(legacy)) {
-		return true
-	}
-	recentGo := createSubscriptionTokenHMACSignature(body, secret)
-	return hmac.Equal([]byte(signature), []byte(recentGo))
+	sig := []byte(signature)
+	legacy := hmac.Equal(sig, []byte(createSubscriptionTokenSignature(body, secret)))
+	legacyHex := hmac.Equal(sig, []byte(createSubscriptionTokenHexSignature(body, secret)))
+	recentGo := hmac.Equal(sig, []byte(createSubscriptionTokenHMACSignature(body, secret)))
+	return legacy || legacyHex || recentGo
 }
 
 func createSubscriptionTokenHMACSignature(body string, secret string) string {

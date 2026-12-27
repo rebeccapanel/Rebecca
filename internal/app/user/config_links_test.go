@@ -203,6 +203,16 @@ func TestVMessShareLinkKeepsUnicodeRemark(t *testing.T) {
 	}
 }
 
+func TestHostPortRespectsProfileProtocol(t *testing.T) {
+	port := int64(8443)
+	for protocol, want := range map[string]int64{"gre": 47, "anyconnect": port, "sstp": port, "amneziawg": port} {
+		_, _, effective, ok := effectiveInboundForHost("", nil, ResolvedInbound{"protocol": protocol, "port": int64(47)}, Host{Address: "localhost", Port: &port})
+		if !ok || effective["port"] != want {
+			t.Errorf("%s: got port %v, want %d", protocol, effective["port"], want)
+		}
+	}
+}
+
 func TestHostRotationSelectionModes(t *testing.T) {
 	value := "one.example.com,two.example.com,one.example.com"
 	selected := selectHostRotationValue(10, "address", value, nil, "random", nil)
@@ -473,7 +483,7 @@ func TestBuildConfigLinksFallsBackToInboundTransportSettingsWhenHostUsesDefaults
 		"sni":           "inbound-sni.example.com",
 		"fp":            "chrome",
 		"alpn":          "h2,http/1.1",
-		"allowInsecure": "1",
+		"allowInsecure": "", // An explicit false clears the legacy inbound flag.
 	} {
 		if got := query.Get(key); got != expected {
 			t.Fatalf("expected query %s=%q, got %q link=%s", key, expected, got, links.Links[0])
@@ -1074,15 +1084,15 @@ func TestHysteriaHostFinalMaskRebuildsNativeShareFieldsAndLegacyMetadata(t *test
 		},
 	}
 	_, address, effective, ok := effectiveInboundForHost("user", map[string]string{}, inbound, host)
-	if !ok || effective["obfs"] != "salamander" || effective["obfs-password"] != "new" || effective["hysteria_gecko_packet_size"] != nil || effective["mport"] != "3000-4000" {
+	if !ok || effective["obfs"] != "gecko" || effective["obfs-password"] != "old" || effective["hysteria_gecko_packet_size"] != "512-1200" || effective["mport"] != "3000-4000" {
 		t.Fatalf("host FinalMask left stale Hysteria share fields: %#v", effective)
 	}
-	link, err := hysteriaShareLink("hy", address, effective, map[string]any{"auth": "secret"})
+	link, err := hysteriaShareLink(targetOrdinary, "hy", address, effective, map[string]any{"auth": "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	parsed, err := parseHysteria2ShareURL(link)
-	if err != nil || parsed.Query().Get("obfs") != "salamander" || !strings.Contains(parsed.Query().Get("mport"), "3000-4000") {
+	if err != nil || parsed.Query().Get("obfs") != "gecko" || !strings.Contains(parsed.Query().Get("mport"), "3000-4000") {
 		t.Fatalf("host FinalMask was not represented in native Hysteria fields: %s err=%v", link, err)
 	}
 
@@ -1146,6 +1156,9 @@ func TestBuildConfigLinksKeepsMetadataAlignedWhenReversed(t *testing.T) {
 	}
 	if links.Metadata[0].MuxEnabled || !links.Metadata[1].MuxEnabled {
 		t.Fatalf("mux metadata lost reverse alignment: %#v", links.Metadata)
+	}
+	if links.Metadata[0].hostID != 2 || links.Metadata[1].hostID != 1 {
+		t.Fatalf("host IDs lost reverse alignment: %#v", links.Metadata)
 	}
 	if got := mapValue(links.Metadata[0].FinalMask["quicParams"])["congestion"]; got != "cubic" {
 		t.Fatalf("FinalMask metadata lost reverse alignment: %#v", links.Metadata)
@@ -1358,7 +1371,7 @@ func TestBuildConfigLinksBuildsHysteriaShareLink(t *testing.T) {
 }
 
 func TestHysteriaShareLinkSupportsOfficialOptionalAuthAndRejectsMultiplePins(t *testing.T) {
-	link, err := hysteriaShareLink("no auth ✓", "[2001:db8::5]", ResolvedInbound{
+	link, err := hysteriaShareLink(targetOrdinary, "no auth ✓", "[2001:db8::5]", ResolvedInbound{
 		"port": 443, "hysteria_version": 2, "ech": "ECH+CONFIG/==",
 	}, map[string]any{"version": 2})
 	if err != nil {
@@ -1376,17 +1389,27 @@ func TestHysteriaShareLinkSupportsOfficialOptionalAuthAndRejectsMultiplePins(t *
 	}
 
 	const pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	_, err = hysteriaShareLink("pins", "example.com", ResolvedInbound{
-		"port": 443, "hysteria_version": 2, "pinnedPeerCertSha256": pin + "," + pin,
-	}, map[string]any{"version": 2})
-	if err == nil || !strings.Contains(err.Error(), "exactly one") {
-		t.Fatalf("multiple Xray pins were silently truncated in native Hysteria URI: %v", err)
+	for _, target := range []configLinkTarget{targetDefault, targetOrdinary} {
+		_, err = hysteriaShareLink(target, "pins", "example.com", ResolvedInbound{
+			"port": 443, "hysteria_version": 2, "pinnedPeerCertSha256": pin + "," + pin,
+		}, map[string]any{"version": 2})
+		if err == nil || !strings.Contains(err.Error(), "exactly one") {
+			t.Fatalf("multiple Xray pins were silently truncated in native Hysteria URI: %v", err)
+		}
+	}
+	for _, invalid := range []string{pin + ",invalid", pin + ",", pin + ",," + pin} {
+		link, err := hysteriaShareLink(targetXray, "pins", "example.com", ResolvedInbound{
+			"port": 443, "pinnedPeerCertSha256": invalid,
+		}, nil)
+		if err == nil || link != "" {
+			t.Fatal("invalid pin list produced a partial Xray link")
+		}
 	}
 }
 
 func TestHysteriaShareLinkDoesNotDuplicatePrimaryPort(t *testing.T) {
 	for _, mport := range []string{"443,20000-30000", "400-500,20000"} {
-		link, err := hysteriaShareLink("ports", "example.com", ResolvedInbound{
+		link, err := hysteriaShareLink(targetOrdinary, "ports", "example.com", ResolvedInbound{
 			"port": 443, "hysteria_version": 2, "mport": mport,
 		}, map[string]any{"version": 2})
 		if err != nil {
@@ -1603,7 +1626,7 @@ func TestResolveInboundPreservesExistingMKCPAndFinalMaskSettings(t *testing.T) {
 }
 
 func TestHysteriaShareLinkRejectsLegacyVersionWithoutSilentDrop(t *testing.T) {
-	_, err := hysteriaShareLink("legacy", "example.com", ResolvedInbound{
+	_, err := hysteriaShareLink(targetOrdinary, "legacy", "example.com", ResolvedInbound{
 		"port": 443, "hysteria_version": 1,
 	}, map[string]any{"auth": "secret", "version": 1})
 	if err == nil || !strings.Contains(err.Error(), "cannot be converted safely") {
@@ -1612,13 +1635,13 @@ func TestHysteriaShareLinkRejectsLegacyVersionWithoutSilentDrop(t *testing.T) {
 }
 
 func TestHysteriaShareLinkUsesNativeGeckoDefaultsButRejectsCustomPacketSize(t *testing.T) {
-	link, err := hysteriaShareLink("gecko", "example.com", ResolvedInbound{
+	link, err := hysteriaShareLink(targetOrdinary, "gecko", "example.com", ResolvedInbound{
 		"port": 443, "hysteria_version": 2, "hysteria_gecko_packet_size": "512-1200",
 	}, map[string]any{"auth": "secret", "version": 2})
 	if err != nil || !strings.Contains(link, "obfs=gecko") || strings.Contains(link, "512-1200") {
 		t.Fatalf("default Gecko URI mapping mismatch: link=%s err=%v", link, err)
 	}
-	_, err = hysteriaShareLink("gecko", "example.com", ResolvedInbound{
+	_, err = hysteriaShareLink(targetOrdinary, "gecko", "example.com", ResolvedInbound{
 		"port": 443, "hysteria_version": 2, "hysteria_gecko_packet_size": "600-1000",
 	}, map[string]any{"auth": "secret", "version": 2})
 	if err == nil || !strings.Contains(err.Error(), "cannot be represented safely") {
@@ -1627,7 +1650,7 @@ func TestHysteriaShareLinkUsesNativeGeckoDefaultsButRejectsCustomPacketSize(t *t
 }
 
 func TestShadowsocksClientLinkRejectsUnsupportedTransport(t *testing.T) {
-	_, err := buildShareLink("ss", "example.com", ResolvedInbound{
+	_, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "quic",
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
 	if err == nil || !strings.Contains(err.Error(), "cannot be represented safely") {
@@ -1636,9 +1659,9 @@ func TestShadowsocksClientLinkRejectsUnsupportedTransport(t *testing.T) {
 }
 
 func TestShadowsocksClientLinkPreservesXHTTPKeepAlive(t *testing.T) {
-	link, err := buildShareLink("ss", "example.com", ResolvedInbound{
+	link, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "xhttp", "tls": "tls",
-		"sni": "example.com", "path": "/ss", "keepAlivePeriod": 30,
+		"sni": "example.com", "path": "/ss", "xmux": map[string]any{"hKeepAlivePeriod": 30}, "keepAlivePeriod": 31,
 	}, map[string]any{"method": "aes-256-gcm", "password": "secret"})
 	if err != nil {
 		t.Fatal(err)
@@ -1648,13 +1671,13 @@ func TestShadowsocksClientLinkPreservesXHTTPKeepAlive(t *testing.T) {
 		t.Fatal(err)
 	}
 	extra := map[string]any{}
-	if err := json.Unmarshal([]byte(profile.TransportExtra.XHTTPExtra), &extra); err != nil || extra["keepAlivePeriod"] != float64(30) {
+	if err := json.Unmarshal([]byte(profile.TransportExtra.XHTTPExtra), &extra); err != nil || mapValue(extra["xmux"])["hKeepAlivePeriod"] != float64(30) || extra["keepAlivePeriod"] != nil {
 		t.Fatalf("XHTTP keepAlivePeriod was lost: extra=%#v err=%v", extra, err)
 	}
 }
 
 func TestShadowsocksClientLinkPreservesKCPMaskAndStructuredSettings(t *testing.T) {
-	link, err := buildShareLink("ss", "example.com", ResolvedInbound{
+	link, err := buildShareLink(targetOrdinary, "ss", "example.com", ResolvedInbound{
 		"protocol": "shadowsocks", "port": 443, "network": "kcp", "path": "seed",
 		"header_type": "dns", "host": []string{"dns.example.com"}, "tti": 30,
 		"finalmask": map[string]any{"udp": []any{map[string]any{
@@ -1771,11 +1794,11 @@ func TestPairedHostRotationValueFollowsTheSelectedSNI(t *testing.T) {
 }
 
 func TestHostOverridesHostEncryption(t *testing.T) {
-	const key = "mlkem768x25519plus.random.0rtt.GdOIY4aWLxkAK8IF_F4mp-ehETCl"
-	inbound := ResolvedInbound{"protocol": "vless", "port": 443, "tls": "none", "network": "tcp"}
+	const key = "mlkem768x25519plus.random.0rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	inbound := ResolvedInbound{"protocol": "vless", "port": 443, "tls": "none", "network": "tcp", "encrypted": false, "encryption": "none"}
 	settings := map[string]any{"id": "11111111-2222-3333-4444-555555555555"}
 
-	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", HostEncryption: "  " + key + "  "})
+	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", ClientSettings: map[string]any{"clientEncryption": key}})
 	if !ok || effective["encryption"] != key {
 		t.Fatalf("host VLESS encryption override was lost: %#v", effective)
 	}
@@ -1800,5 +1823,39 @@ func TestHostOverridesHostEncryption(t *testing.T) {
 	_, _, trojan, _ := effectiveInboundForHost("alice", nil, ResolvedInbound{"protocol": "trojan", "port": 443}, Host{ID: 3, Address: "edge.example.com", HostEncryption: key})
 	if _, exists := trojan["encryption"]; exists {
 		t.Fatalf("VLESS encryption must not leak into non-VLESS inbounds: %#v", trojan)
+	}
+}
+
+func TestBuildConfigLinksRealityShortIDPerResponse(t *testing.T) {
+	serviceID := int64(1)
+	item := ConfigLinkUser{ID: 10, Username: "dave", Status: "active", ServiceID: &serviceID, CredentialKey: "05bfddf81eb418fa1edbce7cd286eee1"}
+	inbound := ResolvedInbound{"tag": "r", "protocol": "vless", "network": "tcp", "port": 443, "tls": "reality", "pbk": "key", "sid": "abcd", "sids": []string{"abcd", "1234"}}
+	hosts := []Host{}
+	for i, address := range []string{"a.example.com", "b.example.com", "fixed.example.com"} {
+		hosts = append(hosts, Host{ID: int64(i + 1), InboundTag: "r", Address: address, ServiceIDs: []int64{1}, Security: "inbound_default"})
+	}
+	hosts[2].ClientSettings = hostClientObject(t, `{"realitySettings":{"shortId":"1234"}}`)
+	seen := map[string]bool{}
+	for range 64 {
+		result, err := BuildConfigLinks(item, map[string]ResolvedInbound{"r": inbound}, []string{"r"}, hosts, nil, false)
+		if err != nil || len(result.Links) != 3 {
+			t.Fatalf("links %v, error %v", result.Links, err)
+		}
+		ids := map[string]string{}
+		for _, link := range result.Links {
+			u, err := url.Parse(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids[u.Hostname()] = u.Query().Get("sid")
+		}
+		id := ids["a.example.com"]
+		if (id != "abcd" && id != "1234") || ids["b.example.com"] != id || ids["fixed.example.com"] != "1234" || inbound["sid"] != "abcd" {
+			t.Fatalf("unexpected short IDs %v, inbound %v", ids, inbound)
+		}
+		seen[id] = true
+	}
+	if len(seen) != 2 {
+		t.Fatalf("short IDs did not vary: %v", seen)
 	}
 }

@@ -3,6 +3,7 @@ package user
 import (
 	"encoding/json"
 
+	"github.com/rebeccapanel/rebecca/internal/app/compositehost"
 	"github.com/rebeccapanel/rebecca/internal/app/labels"
 )
 
@@ -55,24 +56,56 @@ type LinkPrerequisitesRequest struct {
 	RequestOrigin string  `json:"request_origin,omitempty"`
 }
 
+// Keep the general link API on standard share URIs. Only the internal
+// Xray renderer can consume extensions that are invalid in ordinary links.
+type configLinkTarget uint8
+
+const (
+	targetDefault configLinkTarget = iota
+	targetOrdinary
+	targetXray
+)
+
 type ConfigLinksRequest struct {
+	target  configLinkTarget
 	UserID  int64           `json:"user_id,omitempty"`
 	User    *ConfigLinkUser `json:"user,omitempty"`
 	Reverse bool            `json:"reverse,omitempty"`
 }
 
 type ConfigLinksResponse struct {
-	Links    []string             `json:"links"`
-	Metadata []ConfigLinkMetadata `json:"-"`
+	Links      []string             `json:"links"`
+	Metadata   []ConfigLinkMetadata `json:"-"`
+	hasGroups  bool                 // Also true when all members are omitted before link generation.
+	composites []compositeConfigLinks
 }
 
 type ConfigLinkMetadata struct {
-	FinalMask      map[string]any
-	MuxEnabled     bool
-	ClientSettings map[string]any
+	XrayJSONTemplate string
+	hostID           int64
+	hysteriaPort     int
+	FinalMask        map[string]any
+	MuxEnabled       bool
+	ClientSettings   map[string]any
+}
+
+// Keep explicit member links private until the subscription format is known.
+// Each route carries its own settings, including when a host has several ports.
+type configRoute struct {
+	link        string
+	metadata    ConfigLinkMetadata
+	placeholder bool
+}
+
+type compositeConfigLinks struct {
+	group  compositehost.Group
+	routes []configRoute
+	before int // number of visible standalone links preceding this profile
 }
 
 type ConfigLinkUser struct {
+	compositeHosts       []compositehost.Group
+	target               configLinkTarget
 	RuntimeUsername      string                        `json:"-"`
 	ID                   int64                         `json:"id"`
 	Username             string                        `json:"username"`
@@ -132,6 +165,7 @@ type UsersResponse struct {
 
 type UserDetail struct {
 	subscriptionRevision   int64
+	configUser             *ConfigLinkUser
 	ID                     int64                     `json:"id"`
 	RuntimeUsername        string                    `json:"-"`
 	Username               string                    `json:"username"`
@@ -311,6 +345,7 @@ type Host struct {
 	NoiseSetting         *string        `json:"noise_setting"`
 	FinalMask            map[string]any `json:"finalmask,omitempty"`
 	ClientSettings       map[string]any `json:"client_settings,omitempty"`
+	XrayJSONTemplate     string         `json:"-"`
 	RandomUserAgent      bool           `json:"random_user_agent"`
 	UseSNIAsHost         bool           `json:"use_sni_as_host"`
 	ServiceIDs           []int64        `json:"service_ids,omitempty"`

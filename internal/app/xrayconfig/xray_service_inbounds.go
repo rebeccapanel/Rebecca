@@ -81,7 +81,7 @@ func singleValidPort(value any) (int, bool) {
 	if text, ok := value.(string); ok && strings.Contains(text, ",") {
 		return 0, false
 	}
-	ports, err := parseConfigPortList(value)
+	ports, err := ParseConfigPortList(value)
 	if err != nil || len(ports) != 1 {
 		return 0, false
 	}

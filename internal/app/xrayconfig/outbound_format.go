@@ -106,6 +106,17 @@ func muxToMultiplex(mux map[string]any) map[string]any {
 	if len(multiplex) == 0 {
 		return nil
 	}
+	if concurrency < 0 {
+		multiplex["maxInnerConns"] = 0
+	}
+	if xudp == 0 && mux["xudpConcurrency"] != nil {
+		multiplex["xudpMaxInnerConns"] = 0
+	}
+	for _, field := range []string{"maxReuseTimes", "xudpMaxReuseTimes"} {
+		if value, err := parseConfigInt32(mux[field]); err == nil && value >= 0 {
+			multiplex[field] = value
+		}
+	}
 	if udp443 := strings.TrimSpace(jsonvalue.String(mux["xudpProxyUDP443"])); udp443 != "" {
 		multiplex["xudpProxyUDP443"] = udp443
 	}
@@ -127,6 +138,11 @@ func multiplexToMux(multiplex map[string]any) map[string]any {
 		concurrency = -1
 	}
 	mux := map[string]any{"enabled": true, "concurrency": concurrency, "xudpConcurrency": xudp}
+	for _, field := range []string{"maxReuseTimes", "xudpMaxReuseTimes"} {
+		if value, err := parseConfigInt32(multiplex[field]); err == nil && value >= 0 {
+			mux[field] = value
+		}
+	}
 	if udp443 := strings.TrimSpace(jsonvalue.String(multiplex["xudpProxyUDP443"])); udp443 != "" {
 		mux["xudpProxyUDP443"] = udp443
 	}
@@ -225,8 +241,12 @@ func PortableClientOutbound(outbound map[string]any) {
 	}
 	mux := mapValue(outbound["mux"])
 	if (protocol == "vless" || protocol == "vmess") && jsonvalue.Bool(mux["enabled"]) {
-		if multiplex := muxToMultiplex(mux); multiplex != nil {
-			settings["multiplex"] = multiplex
+		if _, exists := settings["multiplex"]; !exists {
+			if multiplex := muxToMultiplex(mux); multiplex != nil {
+				settings["multiplex"] = multiplex
+			}
 		}
+		delete(mux, "maxReuseTimes")
+		delete(mux, "xudpMaxReuseTimes")
 	}
 }

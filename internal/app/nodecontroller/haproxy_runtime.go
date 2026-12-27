@@ -18,6 +18,8 @@ import (
 	"time"
 
 	certificateapp "github.com/rebeccapanel/rebecca/internal/app/certificates"
+	userapp "github.com/rebeccapanel/rebecca/internal/app/user"
+	"github.com/rebeccapanel/rebecca/internal/app/xrayconfig"
 )
 
 type HAProxyConfig struct {
@@ -255,7 +257,7 @@ func (r Repository) SaveHAProxyConfig(ctx context.Context, input HAProxyConfig) 
 		return HAProxyConfig{}, nil, err
 	}
 	now := time.Now().UTC()
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := xrayconfig.BeginConfigWrite(ctx, r.db, r.dialect)
 	if err != nil {
 		return HAProxyConfig{}, nil, err
 	}
@@ -294,6 +296,9 @@ func (r Repository) SaveHAProxyConfig(ctx context.Context, input HAProxyConfig) 
 		}
 		input.Targets[index].GeneratedConfig, _ = renderHAProxyConfig(input.Settings, input.ID, input.Targets[index])
 	}
+	if err := userapp.ValidateCompositeHostsTx(ctx, tx, nil); err != nil {
+		return HAProxyConfig{}, nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return HAProxyConfig{}, nil, err
 	}
@@ -323,7 +328,7 @@ func (r Repository) DeleteHAProxyConfig(ctx context.Context, configID int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := xrayconfig.BeginConfigWrite(ctx, r.db, r.dialect)
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +342,9 @@ func (r Repository) DeleteHAProxyConfig(ctx context.Context, configID int64) ([]
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return nil, fmt.Errorf("HAProxy config not found")
+	}
+	if err := userapp.ValidateCompositeHostsTx(ctx, tx, nil); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

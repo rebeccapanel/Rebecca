@@ -219,6 +219,9 @@ func telegramNodeReport(node nodeapp.NodeResponse, previousStatus string, actor 
 }
 
 func writeNodeMutationError(w http.ResponseWriter, err error) {
+	if writeCompositeConflict(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, nodecontroller.ErrControlNotConfigured), errors.Is(err, nodecontroller.ErrTransportConflict),
 		errors.Is(err, nodecontroller.ErrTransportActivating), status.Code(err) == codes.InvalidArgument:

@@ -117,6 +117,7 @@ func isMissingColumnError(err error) bool {
 }
 
 func redactPlaceholderUser(user UserDetail, remark string) UserDetail {
+	user.configUser = nil
 	user.Links = []string{subscriptionPlaceholderLink(remark, "v2ray")}
 	user.Proxies = map[string]map[string]any{}
 	user.Credentials = nil

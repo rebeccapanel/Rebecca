@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -683,10 +682,6 @@ func TestServiceUsersReadRouteGoNative(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing service status = %d body=%s", rec.Code, rec.Body.String())
 	}
-}
-
-func itoa(value int64) string {
-	return strconv.FormatInt(value, 10)
 }
 
 func assertInt64Slice(t *testing.T, got []int64, want []int64) {
