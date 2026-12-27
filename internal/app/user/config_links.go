@@ -490,6 +490,8 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 		}
 	}
 	requestHost := applyWildcard(applyFormat(hostRaw, variables), wildcardSalt)
+	// Only explicit client settings override resolved encryption. Invalid values inherit on read.
+	inbound, _ = withHostEncryption(inbound, host)
 	security := normalizedHostSecurity(host.Security)
 	disableTLS := security == "none" && hostAllowsPlaintext(inbound)
 	if host.UseSNIAsHost && sni != "" && !disableTLS {

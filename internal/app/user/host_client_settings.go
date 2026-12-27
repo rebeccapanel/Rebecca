@@ -23,7 +23,7 @@ import (
 // through a generic nested map such as extra or downloadSettings.
 var hostClientSettingFields = map[string]map[string]string{
 	"client_settings": {
-		"vmessSecurity": "vmess-security", "visionUDP443": "bool", "targetStrategy": "domain-strategy",
+		"clientEncryption": "client-encryption", "vmessSecurity": "vmess-security", "visionUDP443": "bool", "targetStrategy": "domain-strategy",
 		"remoteDNS": "ips", "tlsSettings": "tlsSettings", "realitySettings": "realitySettings",
 		"sockopt": "sockopt", "mux": "mux", "tcpSettings": "tcpSettings", "wsSettings": "wsSettings",
 		"httpupgradeSettings": "httpupgradeSettings", "grpcSettings": "grpcSettings", "kcpSettings": "kcpSettings",
@@ -255,6 +255,8 @@ func validHostClientField(kind string, value any) bool {
 		return valid && (kind != "positive-range" || high == 0 || low > 0)
 	case "tls-version":
 		return hostClientEnum(value, "", "1.0", "1.1", "1.2", "1.3")
+	case "client-encryption":
+		return isText && len(text) <= 8192 && !strings.ContainsAny(text, " &?#") && httpguts.ValidHeaderFieldValue(text) && !strings.Contains(text, "\t")
 	case "vmess-security":
 		// Older stored selections still need to round-trip.
 		return hostClientEnum(value, "", "auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero")
