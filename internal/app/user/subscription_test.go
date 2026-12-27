@@ -1,6 +1,8 @@
 package user
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"github.com/rebeccapanel/rebecca/internal/app/outboundsub"
@@ -2708,6 +2711,170 @@ func TestSubscriptionTokenAcceptsSignedUserID(t *testing.T) {
 	}
 	if _, ok := parseSubscriptionToken(token, "another-secret"); ok {
 		t.Fatal("accepted token signed by another key")
+	}
+}
+
+func TestSubscriptionTokenSupportsLegacyPasarGuardFormats(t *testing.T) {
+	const secret = "subscription-secret"
+	const issuedAt int64 = 1700000000
+
+	signDotted := func(body string) string {
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(body))
+		return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+
+	rawV2 := base64.RawURLEncoding.EncodeToString([]byte("v2,42,1700000000"))
+	paddedTwoV2 := base64.URLEncoding.EncodeToString([]byte("v2,42,1700000000"))
+	paddedOneV2 := base64.URLEncoding.EncodeToString([]byte("v2,100,1700000000"))
+	rawV3 := base64.RawURLEncoding.EncodeToString([]byte("v3,77,1700000000"))
+	rawV1 := base64.RawURLEncoding.EncodeToString([]byte("alice,1700000000"))
+	paddedV1 := base64.URLEncoding.EncodeToString([]byte("alice,1700000000"))
+	rawV2Username := base64.RawURLEncoding.EncodeToString([]byte("v2,1700000000"))
+
+	validCases := []struct {
+		name     string
+		token    string
+		wantID   int64
+		wantUser string
+		wantRev  *int64
+	}{
+		{
+			name:   "v2 10-char base64 signature",
+			token:  rawV2 + createSubscriptionTokenSignature(rawV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 10-char hex signature",
+			token:  rawV2 + createSubscriptionTokenHexSignature(rawV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 10-char double-padded body with hex signature",
+			token:  paddedTwoV2 + createSubscriptionTokenHexSignature(paddedTwoV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 10-char single-padded body with hex signature",
+			token:  paddedOneV2 + createSubscriptionTokenHexSignature(paddedOneV2, secret),
+			wantID: 100,
+		},
+		{
+			name:   "v2 10-char padded body with base64 signature",
+			token:  paddedTwoV2 + createSubscriptionTokenSignature(paddedTwoV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 dotted hmac token remains supported",
+			token:  signDotted(rawV2),
+			wantID: 42,
+		},
+		{
+			name:   "v3 10-char base64 signature",
+			token:  rawV3 + createSubscriptionTokenSignature(rawV3, secret),
+			wantID: 77,
+		},
+		{
+			name:   "v3 10-char hex signature",
+			token:  rawV3 + createSubscriptionTokenHexSignature(rawV3, secret),
+			wantID: 77,
+		},
+		{
+			name:   "v3 10-char hmac signature",
+			token:  rawV3 + createSubscriptionTokenHMACSignature(rawV3, secret),
+			wantID: 77,
+		},
+		{
+			name:     "v1 10-char hex signature",
+			token:    rawV1 + createSubscriptionTokenHexSignature(rawV1, secret),
+			wantUser: "alice",
+		},
+		{
+			name:     "v1 10-char padded body with hex signature",
+			token:    paddedV1 + createSubscriptionTokenHexSignature(paddedV1, secret),
+			wantUser: "alice",
+		},
+		{
+			name:     "v1 literal username v2 keeps 2-part semantics",
+			token:    rawV2Username + createSubscriptionTokenHexSignature(rawV2Username, secret),
+			wantUser: "v2",
+		},
+		{
+			name:   "v4 dotted hmac token remains supported",
+			token:  createIDSubscriptionToken(42, 3, secret, time.Unix(issuedAt, 0).UTC()),
+			wantID: 42,
+			wantRev: func() *int64 {
+				rev := int64(3)
+				return &rev
+			}(),
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, ok := parseSubscriptionToken(tc.token, secret)
+			if !ok {
+				t.Fatalf("expected token %q to parse", tc.token)
+			}
+			if payload.UserID != tc.wantID || payload.Username != tc.wantUser || payload.CreatedAt.Unix() != issuedAt {
+				t.Fatalf("parsed payload = %+v, want id=%d user=%q created=%d", payload, tc.wantID, tc.wantUser, issuedAt)
+			}
+			if tc.wantRev == nil && payload.Revision != nil {
+				t.Fatalf("unexpected revision %d", *payload.Revision)
+			}
+			if tc.wantRev != nil && (payload.Revision == nil || *payload.Revision != *tc.wantRev) {
+				t.Fatalf("revision = %v, want %d", payload.Revision, *tc.wantRev)
+			}
+			if _, ok := parseSubscriptionToken(tc.token, "wrong-secret"); ok {
+				t.Fatalf("token %q unexpectedly accepted with wrong secret", tc.token)
+			}
+			if _, ok := parseSubscriptionToken(tc.token, ""); ok {
+				t.Fatalf("token %q unexpectedly accepted with empty secret", tc.token)
+			}
+		})
+	}
+
+	hexSig := createSubscriptionTokenHexSignature(rawV2, secret)
+	tamperedHex := "a" + hexSig[1:]
+	if hexSig[0] == 'a' {
+		tamperedHex = "b" + hexSig[1:]
+	}
+	zeroID := base64.RawURLEncoding.EncodeToString([]byte("v2,0,1700000000"))
+	negID := base64.RawURLEncoding.EncodeToString([]byte("v2,-5,1700000000"))
+	zeroTS := base64.RawURLEncoding.EncodeToString([]byte("v3,42,0"))
+	nonNumericID := base64.RawURLEncoding.EncodeToString([]byte("v3,abc,1700000000"))
+	excessPadV2 := rawV2 + "======"
+	truncatedPadV2 := rawV2 + "="
+	unsignedV4Body := base64.RawURLEncoding.EncodeToString([]byte("v4,42,1700000000,1"))
+	extraPartV2 := base64.RawURLEncoding.EncodeToString([]byte("v2,42,1700000000,extra"))
+	unknownPrefix := base64.RawURLEncoding.EncodeToString([]byte("v9,42,1700000000"))
+
+	invalidCases := []struct {
+		name  string
+		token string
+	}{
+		{name: "short token", token: "shorttoken"},
+		{name: "tampered hex signature", token: rawV2 + tamperedHex},
+		{name: "uppercase hex signature", token: rawV2 + strings.ToUpper(hexSig)},
+		{name: "padded body signed over unpadded body", token: paddedTwoV2 + hexSig},
+		{name: "dotted token with padded body", token: signDotted(paddedTwoV2)},
+		{name: "excess base64 padding", token: excessPadV2 + createSubscriptionTokenHexSignature(excessPadV2, secret)},
+		{name: "truncated base64 padding", token: truncatedPadV2 + createSubscriptionTokenHexSignature(truncatedPadV2, secret)},
+		{name: "unsigned v4 token", token: unsignedV4Body + createSubscriptionTokenHexSignature(unsignedV4Body, secret)},
+		{name: "extra comma field in legacy token", token: extraPartV2 + createSubscriptionTokenHexSignature(extraPartV2, secret)},
+		{name: "unknown 3-part prefix", token: unknownPrefix + createSubscriptionTokenHexSignature(unknownPrefix, secret)},
+		{name: "v2 zero user id", token: zeroID + createSubscriptionTokenHexSignature(zeroID, secret)},
+		{name: "v2 negative user id", token: negID + createSubscriptionTokenHexSignature(negID, secret)},
+		{name: "v3 zero issued timestamp", token: zeroTS + createSubscriptionTokenSignature(zeroTS, secret)},
+		{name: "v3 non-numeric user id", token: nonNumericID + createSubscriptionTokenSignature(nonNumericID, secret)},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if payload, ok := parseSubscriptionToken(tc.token, secret); ok {
+				t.Fatalf("expected invalid token %q to fail, got %+v", tc.token, payload)
+			}
+		})
 	}
 }
 

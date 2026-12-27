@@ -944,7 +944,11 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 			return subscriptionTokenPayload{}, false
 		}
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(body)
+	encoding := base64.RawURLEncoding
+	if !signed && strings.HasSuffix(body, "=") {
+		encoding = base64.URLEncoding
+	}
+	decoded, err := encoding.DecodeString(body)
 	if err != nil {
 		return subscriptionTokenPayload{}, false
 	}
@@ -958,7 +962,7 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 		}
 		return subscriptionTokenPayload{UserID: userID, CreatedAt: time.Unix(issuedAt, 0).UTC(), Revision: &revision}, true
 	}
-	if signed && len(parts) == 3 && (parts[0] == "v3" || parts[0] == "v2") {
+	if len(parts) == 3 && (parts[0] == "v3" || parts[0] == "v2") {
 		userID, idErr := strconv.ParseInt(parts[1], 10, 64)
 		issuedAt, timeErr := strconv.ParseInt(parts[2], 10, 64)
 		if idErr != nil || userID <= 0 || timeErr != nil || issuedAt <= 0 {
@@ -966,7 +970,7 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 		}
 		return subscriptionTokenPayload{UserID: userID, CreatedAt: time.Unix(issuedAt, 0).UTC()}, true
 	}
-	if len(parts) < 2 || (signed && len(parts) != 2) {
+	if len(parts) != 2 {
 		return subscriptionTokenPayload{}, false
 	}
 	createdUnix, err := strconv.ParseInt(parts[1], 10, 64)
