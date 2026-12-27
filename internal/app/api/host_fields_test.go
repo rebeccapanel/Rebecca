@@ -46,6 +46,13 @@ func TestHostFieldsAgainstStoredInbound(t *testing.T) {
 	if result.Path != nil || result.ClientSettings["wsSettings"].(map[string]any)["heartbeatPeriod"] != float64(0) || result.ClientSettings["sockopt"].(map[string]any)["tcpFastOpen"] != false {
 		t.Fatalf("omitted client_settings not preserved: %+v", result)
 	}
+	const clientEncryption = "mlkem768x25519plus.native.1rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if got := put(partial+`,"host_encryption":"`+clientEncryption+`"}]}`, 200)["ws"][0]; got.HostEncryption != clientEncryption {
+		t.Fatal("host encryption override was not saved")
+	}
+	if got := put(partial+`,"host_encryption":""}]}`, 200)["ws"][0]; got.HostEncryption != "" {
+		t.Fatal("clearing the override should restore inheritance")
+	}
 	for _, bad := range []string{
 		`"client_settings":{"grpcSettings":{"multiMode":true}}`,
 		`"client_settings":{"wsSettings":{"headers":{"hOST":"bad"}}}`,

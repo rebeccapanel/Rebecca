@@ -1794,8 +1794,8 @@ func TestPairedHostRotationValueFollowsTheSelectedSNI(t *testing.T) {
 }
 
 func TestHostOverridesHostEncryption(t *testing.T) {
-	const key = "mlkem768x25519plus.random.0rtt.GdOIY4aWLxkAK8IF_F4mp-ehETCl"
-	inbound := ResolvedInbound{"protocol": "vless", "port": 443, "tls": "none", "network": "tcp"}
+	const key = "mlkem768x25519plus.random.0rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	inbound := ResolvedInbound{"protocol": "vless", "port": 443, "tls": "none", "network": "tcp", "encrypted": false, "encryption": "none"}
 	settings := map[string]any{"id": "11111111-2222-3333-4444-555555555555"}
 
 	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", HostEncryption: "  " + key + "  "})

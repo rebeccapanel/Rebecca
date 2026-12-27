@@ -85,6 +85,7 @@ export type HostClientInbound = {
 	downloadSettings?: boolean;
 	encrypted?: boolean;
 	encryption?: string;
+	shadowsocksMethod?: string;
 	sessionIDPlacement?: string;
 	echDNS?: boolean;
 	mtu?: number;

@@ -32,7 +32,7 @@ func TestHostEncryptionOverridesVMessSecurity(t *testing.T) {
 	}
 }
 
-func TestHostEncryptionCannotOverrideShadowsocksMethod(t *testing.T) {
+func TestHostEncryptionOverridesShadowsocksMethod(t *testing.T) {
 	inboundSettings := map[string]any{"method": "aes-128-gcm", "network": "tcp,udp"}
 	inbound := ResolvedInbound{"protocol": "shadowsocks", "port": 8388, "network": "tcp", "settings": inboundSettings}
 	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", HostEncryption: "chacha20-ietf-poly1305"})
@@ -48,8 +48,8 @@ func TestHostEncryptionCannotOverrideShadowsocksMethod(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode %q: %v", link, err)
 	}
-	if string(raw) != "aes-128-gcm:secret" {
-		t.Fatalf("expected inbound method in link, got %q", raw)
+	if string(raw) != "chacha20-ietf-poly1305:secret" {
+		t.Fatalf("expected host method in link, got %q", raw)
 	}
 }
 
@@ -58,6 +58,58 @@ func TestHostEncryptionIgnoredForTrojan(t *testing.T) {
 	for _, key := range []string{"encryption", "vmess_security", "settings"} {
 		if _, exists := effective[key]; exists {
 			t.Fatalf("host encryption must not leak into trojan as %q: %#v", key, effective)
+		}
+	}
+}
+
+func TestHostEncryptionValidationAndInheritance(t *testing.T) {
+	key := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	inherited := "mlkem768x25519plus.native.1rtt." + key
+	inbound := ResolvedInbound{"protocol": "vless", "network": "tcp", "tls": "tls", "encrypted": true, "encryption": inherited}
+	for _, value := range []string{"", "none", "mlkem768x25519plus.native.0rtt." + key, "mlkem768x25519plus.random.1rtt.100-111-1111." + key} {
+		host := Host{Address: "edge.example.com", HostEncryption: value}
+		if err := ValidateHostForInbound(inbound, host); err != nil {
+			t.Fatal(err)
+		}
+		_, _, effective, _ := effectiveInboundForHost("", nil, inbound, host)
+		want := value
+		if value == "" || value == "none" {
+			want = inherited
+		}
+		if effective["encryption"] != want || inbound["encryption"] != inherited {
+			t.Fatalf("unexpected encryption for %q: %v", value, effective["encryption"])
+		}
+	}
+	for _, value := range []string{"mlkem768x25519plus.native.600s." + key, "mlkem768x25519plus.native.1rtt.bad", "mlkem768x25519plus.unknown.0rtt." + key, "aes-128-gcm"} {
+		host := Host{Address: "edge.example.com", HostEncryption: value}
+		if ValidateHostForInbound(inbound, host) == nil {
+			t.Fatalf("accepted invalid encryption %q", value)
+		}
+		_, _, effective, _ := effectiveInboundForHost("", nil, inbound, host)
+		if effective["encryption"] != inherited {
+			t.Fatal("invalid legacy value replaced inbound encryption")
+		}
+	}
+}
+
+func TestHostShadowsocksMethodValidation(t *testing.T) {
+	const ss2022 = "2022-blake3-aes-128-gcm"
+	for _, tc := range []struct {
+		method, override string
+		valid            bool
+	}{
+		{"aes-128-gcm", "aes-256-gcm", true},
+		{"aes-128-gcm", "invalid", false},
+		{"aes-128-gcm", ss2022, false},
+		{ss2022, "", true},
+		{ss2022, ss2022, true},
+		{ss2022, "aes-128-gcm", false},
+		{ss2022, "2022-blake3-aes-256-gcm", false},
+	} {
+		inbound := ResolvedInbound{"protocol": "shadowsocks", "network": "tcp", "settings": map[string]any{"method": tc.method}}
+		err := ValidateHostForInbound(inbound, Host{HostEncryption: tc.override})
+		if (err == nil) != tc.valid {
+			t.Errorf("%v: %v", tc, err)
 		}
 	}
 }

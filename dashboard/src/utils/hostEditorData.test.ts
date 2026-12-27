@@ -37,6 +37,18 @@ const wire = {
 };
 
 describe("host edit and clone", () => {
+	it.each([
+		["vless", "mlkem768x25519plus.native.1rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+		["shadowsocks", "aes-256-gcm"],
+	])("round-trips and clears the %s client encryption override", (protocol, value) => {
+		const option = { ...inbound, protocol };
+		const [host] = mapHostsToState({ A: [{ ...wire, host_encryption: value }] });
+		expect(host.data.host_encryption).toBe(value);
+		expect(formatHostForApi(host.data, option).host_encryption).toBe(value);
+		const cleared = parseHostEditorJSON('{"host_encryption":""}', host.data, "mask");
+		expect(formatHostForApi(cleared.data, option).host_encryption).toBe("");
+		expect(switchHostInbound(host.data, { ...option, value: "B" }, option).host_encryption).toBe("");
+	});
 	it("preserves rotation arrays and explicit client values through form, clone and JSON", () => {
 		const [host] = mapHostsToState({ A: [wire] });
 		expect(rotationValue(host.data, "address")).toBe("one.example, two.example, three.example");

@@ -11,6 +11,7 @@ import { Field, FieldLabel } from "components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "components/ui/popover";
 import { Badge } from "components/ui/badge";
 import { Input } from "components/ui/input";
+import { NativeSelect } from "components/ui/native-select";
 import { Button } from "components/ui/button";
 import { Spinner } from "components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "components/ui/tooltip";
@@ -37,7 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
 import { ChevronDown, Network, RefreshCw, CircleCheck, Info, Pencil, Plus, Trash2, CircleX } from "lucide-react";
 
 import { cn } from "lib/cn";
-import { proxyFingerprint, proxyHostSecurity } from "constants/Proxies";
+import { proxyFingerprint, proxyHostSecurity, shadowsocksMethods } from "constants/Proxies";
 import { fetchInbounds, useDashboard } from "contexts/DashboardContext";
 import { useHosts } from "contexts/HostsContext";
 import { type NodeType, useNodesQuery } from "contexts/NodesContext";
@@ -85,7 +86,7 @@ import {
 	withoutHostTLS,
 } from "utils/hostEditorData";
 import { effectiveHostSecurity, getHostFormFields, hostSecurityChoice, normalizeHostNetwork, supportsHostDNS, supportsHostPort } from "utils/hostFormFields";
-import { hostEncryptionValid } from "utils/hostEncryption";
+import { hostEncryptionValid, normalizeHostEncryption } from "utils/hostEncryption";
 import {
 	hostClientSettingsError,
 	hostClientValidationError,
@@ -629,10 +630,16 @@ const HostForm: FC<HostFormProps> = ({
 	const reality = effectiveSecurity === "reality";
 	const staleOverrides = legacyOverrideFields(data, selectedInbound);
 	const fixedSecurity = reality || ["hysteria", "masque"].includes(inboundProtocol);
-	const visionNeedsTLS = isVision(selectedInbound) && !selectedInbound?.encrypted;
-	const lockedEncryption = ["vless", "shadowsocks"].includes(inboundProtocol);
+	const encryption = normalizeHostEncryption(data.host_encryption);
+	const visionNeedsTLS = isVision(selectedInbound) && !selectedInbound?.encrypted && !encryption;
+	const ssMethod = selectedInbound?.shadowsocksMethod;
+	const ss2022 = ssMethod?.startsWith("2022-");
+	const methods = shadowsocksMethods.filter((method) =>
+		ss2022 ? method === ssMethod : !method.startsWith("2022-"),
+	);
+	const showsEncryption = ["vless", "shadowsocks"].includes(inboundProtocol);
 	const hasAdvancedSettings =
-		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || lockedEncryption;
+		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || showsEncryption;
 	const transport = normalizeHostNetwork(selectedInbound?.network);
 	const requestHostLabel = transport === "grpc" ? t("inbounds.grpc.authority") : t("hostsDialog.host");
 	const requestPathPlaceholder = selectedInbound?.path || "/";
@@ -1009,25 +1016,32 @@ const HostForm: FC<HostFormProps> = ({
 						</FormField>
 					) : null}
 
-					{lockedEncryption && (
+					{showsEncryption && (
 						<FormField
 							label={t("hostsDialog.hostEncryption")}
-							description={t("hostsDialog.hostEncryptionHint")}
+							description={t(ss2022 ? "hostsDialog.hostEncryption2022" : "hostsDialog.hostEncryptionHint")}
 						>
-							<UiInput
-								dir="ltr"
-								readOnly
-								value={selectedInbound?.encryption || t("hostsDialog.clientInherit")}
-							/>
-							{data.host_encryption && (
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={() => onChange("host_encryption", "")}
+							{inboundProtocol === "shadowsocks" ? (
+								<NativeSelect
+									dir="ltr"
+									aria-label={t("hostsDialog.hostEncryption")}
+									value={encryption}
+									onChange={(event) => onChange("host_encryption", event.target.value)}
 								>
-									{t("hostsDialog.clearLegacyEncryption")}
-								</Button>
+									<option value="">{t("hostsDialog.clientInherit")}{ssMethod && ` (${ssMethod})`}</option>
+									{encryption && !methods.includes(encryption) && <option disabled>{encryption}</option>}
+									{methods.map((method) => <option key={method} value={method}>{method}</option>)}
+								</NativeSelect>
+							) : (
+								<UiInput
+									dir="ltr"
+									aria-label={t("hostsDialog.hostEncryption")}
+									autoComplete="off"
+									spellCheck={false}
+									placeholder={selectedInbound?.encryption || t("hostsDialog.clientInherit")}
+									value={data.host_encryption}
+									onChange={(event) => onChange("host_encryption", event.target.value)}
+								/>
 							)}
 						</FormField>
 					)}
@@ -1588,6 +1602,7 @@ export const HostsManager: FC = () => {
 					protocol: inbound.protocol,
 					network,
 					headerType: inbound.header_type,
+					shadowsocksMethod: typeof inbound.settings?.method === "string" ? inbound.settings.method : undefined,
 					alpn: inbound.alpn,
 					tls: inbound.tls,
 					flow: inbound.flow,

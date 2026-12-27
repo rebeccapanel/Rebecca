@@ -1,7 +1,10 @@
 package user
 
 import (
+	"crypto/mlkem"
+	"encoding/base64"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -28,11 +31,80 @@ func hostAllowsPlaintext(inbound ResolvedInbound) bool {
 	return false
 }
 
+// Host overrides belong to the client endpoint. The listener and other hosts
+// share the original inbound, including its nested Shadowsocks settings.
+func withHostEncryption(inbound ResolvedInbound, host Host) (ResolvedInbound, error) {
+	value := nonDefaultHostText(host.HostEncryption)
+	if value == "" {
+		return inbound, nil
+	}
+	switch normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) {
+	case "vless":
+		if value == jsonvalue.String(inbound["encryption"]) {
+			return inbound, nil
+		}
+		if !validHostVLESSEncryption(value) {
+			return inbound, fmt.Errorf("expected a VLESS client encryption value with 0rtt or 1rtt and public keys")
+		}
+		effective := copyInbound(inbound)
+		effective["encryption"] = value
+		return effective, nil
+	case "shadowsocks":
+		settings := mapValue(inbound["settings"])
+		method := jsonvalue.String(settings["method"])
+		if value == method {
+			return inbound, nil
+		}
+		if strings.HasPrefix(method, "2022-") || strings.HasPrefix(value, "2022-") {
+			return inbound, fmt.Errorf("Shadowsocks 2022 requires the inbound method and matching server key")
+		}
+		switch value {
+		case "aes-128-gcm", "aes-256-gcm", "chacha20-poly1305", "chacha20-ietf-poly1305", "xchacha20-poly1305", "xchacha20-ietf-poly1305":
+		default:
+			return inbound, fmt.Errorf("unsupported Shadowsocks client method")
+		}
+		effective := copyInbound(inbound)
+		overrides := make(map[string]any, len(settings))
+		maps.Copy(overrides, settings)
+		overrides["method"] = value
+		effective["settings"] = overrides
+		return effective, nil
+	}
+	return inbound, nil
+}
+
+// Match Xray's outbound syntax. Server decryption values use a lifetime
+// instead of an RTT selector and must never be copied into a client profile.
+func validHostVLESSEncryption(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) < 4 || parts[0] != "mlkem768x25519plus" ||
+		!slices.Contains([]string{"native", "xorpub", "random"}, parts[1]) ||
+		(parts[2] != "0rtt" && parts[2] != "1rtt") {
+		return false
+	}
+	hasKey := false
+	for _, part := range parts[3:] {
+		if !hasKey && len(part) < 20 {
+			continue // Optional client padding precedes the public keys.
+		}
+		key, err := base64.RawURLEncoding.DecodeString(part)
+		if err != nil || len(key) != 32 && len(key) != mlkem.EncapsulationKeySize768 {
+			return false
+		}
+		hasKey = true
+	}
+	return hasKey
+}
+
 // ValidateHostForInbound complements the client JSON schema with the constraints
 // of the listener. Registered tags without a stored config have no such context.
 func ValidateHostForInbound(inbound ResolvedInbound, host Host) error {
 	settings := host.ClientSettings
 	if err := ValidateHostClientSettings(settings); err != nil {
+		return err
+	}
+	inbound, err := withHostEncryption(inbound, host)
+	if err != nil {
 		return err
 	}
 	protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
@@ -100,13 +172,7 @@ func ValidateHostForInbound(inbound ResolvedInbound, host Host) error {
 		if jsonvalue.Bool(inbound["encrypted"]) && !vlessClientEncryptionConfigured(inbound) {
 			return fmt.Errorf("VLESS requires the corresponding client encryption on the inbound")
 		}
-		if encryption != "" && encryption != jsonvalue.String(inbound["encryption"]) {
-			return fmt.Errorf("VLESS encryption must match the inbound")
-		}
-	case "shadowsocks":
-		if encryption != "" && encryption != jsonvalue.String(mapValue(inbound["settings"])["method"]) {
-			return fmt.Errorf("Shadowsocks method is selected by the account and inbound")
-		}
+	case "shadowsocks": // Already checked by withHostEncryption.
 	case "vmess":
 		if !validHostClientField("vmess-security", encryption) {
 			return fmt.Errorf("unsupported VMess security")
