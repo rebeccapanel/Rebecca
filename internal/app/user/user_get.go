@@ -222,7 +222,7 @@ LIMIT 1`
 	}
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return UserDetail{}, fmt.Errorf("User not found")
+			return UserDetail{}, clientError(404, "User not found")
 		}
 		return UserDetail{}, err
 	}

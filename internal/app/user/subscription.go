@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -461,8 +462,13 @@ func (s Service) resolveSubscriptionUser(ctx context.Context, req SubscriptionRe
 		if payload, ok := parseSubscriptionToken(candidate, secret); ok {
 			return s.subscriptionTokenUser(ctx, payload)
 		}
-		if user, err := s.repo.subscriptionUserByKey(ctx, "", candidate); err == nil {
+		user, err := s.repo.subscriptionUserByKey(ctx, "", candidate)
+		if err == nil {
 			return user, nil
+		}
+		var mutationErr MutationError
+		if !errors.As(err, &mutationErr) || mutationErr.Status != 404 {
+			return UserDetail{}, err
 		}
 	}
 	return UserDetail{}, clientError(404, "Not Found")
@@ -816,10 +822,21 @@ func (s Service) subscriptionTemplateContent(ctx context.Context, templateKey st
 }
 
 func (r Repository) subscriptionUserByID(ctx context.Context, id int64) (UserDetail, error) {
-	return r.userGet(ctx, UserGetRequest{
+	if id <= 0 {
+		return UserDetail{}, clientError(404, "Not Found")
+	}
+	user, err := r.userGet(ctx, UserGetRequest{
 		UserID: id,
 		Admin:  AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
 	}, false)
+	if err != nil {
+		var mutationErr MutationError
+		if errors.As(err, &mutationErr) && mutationErr.Status == 404 {
+			return UserDetail{}, clientError(404, "Not Found")
+		}
+		return UserDetail{}, err
+	}
+	return user, nil
 }
 
 func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
