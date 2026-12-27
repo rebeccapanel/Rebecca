@@ -63,7 +63,7 @@ export type HostData = {
 	use_sni_as_host: boolean;
 };
 
-// Validate the full JSON edit before committing any changes. ID is read-only.
+// Validate the full JSON edit before committing any changes. Keep the ID and legacy encryption value from the stored row.
 export const parseHostEditorJSON = (text: string, current: HostData, maskMessage: string) => {
 	const parsed: unknown = JSON.parse(text);
 	if (!isFinalMaskObject(parsed)) throw new Error("Invalid JSON payload");
@@ -72,7 +72,7 @@ export const parseHostEditorJSON = (text: string, current: HostData, maskMessage
 	}
 	const data = { ...current };
 	for (const key of Object.keys(EMPTY_HOST_DATA) as Array<keyof HostData>) {
-		if (!Object.hasOwn(parsed, key) || key === "id") continue;
+		if (!Object.hasOwn(parsed, key) || key === "id" || key === "host_encryption") continue;
 		const value = parsed[key];
 		if (key === "finalmask") {
 			if (value !== null && !isFinalMaskObject(value)) throw new Error(maskMessage);
@@ -215,6 +215,9 @@ const hasHostTLS = (data: HostData) =>
 export const legacyOverrideFields = (data: HostData, inbound?: InboundOption) => {
 	const transport = normalizeHostNetwork(inbound?.network);
 	const keys: Array<keyof HostData> = [];
+	if ((inbound?.protocol === "vless" || inbound?.protocol === "shadowsocks") &&
+		normalizeHostEncryption(data.host_encryption) && data.host_encryption !== inbound.encryption)
+		keys.push("host_encryption");
 	if ((transport === "grpc" || transport === "kcp") && data.path) keys.push("path");
 	if (transport === "kcp") {
 		if (data.host) keys.push("host");
@@ -526,6 +529,13 @@ export const formatHostForApi = (
 				: normalizeHostEncryption(data.host_encryption),
 		use_sni_as_host: data.use_sni_as_host,
 	};
+};
+
+// Keep legacy encryption in API writes without exposing it in the JSON editor.
+export const formatHostForEditor = (data: HostData, inbound?: InboundOption, original?: HostData) => {
+	const payload = formatHostForApi(data, inbound, true, original);
+	delete payload.host_encryption;
+	return payload;
 };
 
 export const sortHosts = (hosts: HostState[]) =>

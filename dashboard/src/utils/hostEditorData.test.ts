@@ -4,6 +4,7 @@ import {
 	cloneHostData,
 	EMPTY_HOST_DATA,
 	formatHostForApi,
+	formatHostForEditor,
 	mapHostsToState,
 	parseHostEditorJSON,
 	rotationValue,
@@ -37,6 +38,16 @@ const wire = {
 };
 
 describe("host edit and clone", () => {
+	it.each(["vless", "shadowsocks", "vmess"])("keeps legacy %s encryption outside the editor", (protocol) => {
+		const option = { ...inbound, protocol };
+		const [host] = mapHostsToState({ A: [{ ...wire, host_encryption: "aes-128-gcm" }] });
+		const editor = formatHostForEditor(host.data, option);
+		expect(editor).not.toHaveProperty("host_encryption");
+		const text = JSON.stringify({ ...editor, remark: "updated", host_encryption: "other" });
+		const { data } = parseHostEditorJSON(text, host.data, "mask");
+		expect(formatHostForApi(data, option)).toMatchObject({ remark: "updated", host_encryption: "aes-128-gcm" });
+		expect(legacyOverrideFields(data, option)).toEqual(protocol === "vmess" ? [] : ["host_encryption"]);
+	});
 	it("preserves rotation arrays and explicit client values through form, clone and JSON", () => {
 		const [host] = mapHostsToState({ A: [wire] });
 		expect(rotationValue(host.data, "address")).toBe("one.example, two.example, three.example");

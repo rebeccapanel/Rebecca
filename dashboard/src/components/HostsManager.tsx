@@ -73,7 +73,7 @@ import {
 	hasMultipleRotationValues,
 	cloneHostData,
 	isHostDirty,
-	formatHostForApi,
+	formatHostForEditor,
 	sortHosts,
 	mapHostsToState,
 	buildInboundPayload,
@@ -630,9 +630,7 @@ const HostForm: FC<HostFormProps> = ({
 	const staleOverrides = legacyOverrideFields(data, selectedInbound);
 	const fixedSecurity = reality || ["hysteria", "masque"].includes(inboundProtocol);
 	const visionNeedsTLS = isVision(selectedInbound) && !selectedInbound?.encrypted;
-	const lockedEncryption = ["vless", "shadowsocks"].includes(inboundProtocol);
-	const hasAdvancedSettings =
-		usesTLS || capabilities.supported || capabilities.mux || showsRequestHost || lockedEncryption;
+	const hasAdvancedSettings = usesTLS || capabilities.supported || capabilities.mux || showsRequestHost;
 	const transport = normalizeHostNetwork(selectedInbound?.network);
 	const requestHostLabel = transport === "grpc" ? t("inbounds.grpc.authority") : t("hostsDialog.host");
 	const requestPathPlaceholder = selectedInbound?.path || "/";
@@ -1009,29 +1007,6 @@ const HostForm: FC<HostFormProps> = ({
 						</FormField>
 					) : null}
 
-					{lockedEncryption && (
-						<FormField
-							label={t("hostsDialog.hostEncryption")}
-							description={t("hostsDialog.hostEncryptionHint")}
-						>
-							<UiInput
-								dir="ltr"
-								readOnly
-								value={selectedInbound?.encryption || t("hostsDialog.clientInherit")}
-							/>
-							{data.host_encryption && (
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={() => onChange("host_encryption", "")}
-								>
-									{t("hostsDialog.clearLegacyEncryption")}
-								</Button>
-							)}
-						</FormField>
-					)}
-
 					<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
 						{data.allowinsecure ? (
 							<HostToggle
@@ -1179,7 +1154,7 @@ const HostDetailModal: FC<HostDetailModalProps> = ({
 		}
 		return {
 			inboundTag: host.inboundTag,
-			...formatHostForApi(host.data, selectedInbound, true, host.original),
+			...formatHostForEditor(host.data, selectedInbound, host.original),
 		};
 	}, [host, selectedInbound]);
 	useEffect(() => {
@@ -1363,7 +1338,7 @@ const CreateHostModal: FC<CreateHostModalProps> = ({
 	const jsonPayload = useMemo(
 		() => ({
 			inboundTag: formState.inboundTag,
-			...formatHostForApi(formState, selectedInbound),
+			...formatHostForEditor(formState, selectedInbound),
 		}),
 		[formState, selectedInbound],
 	);
