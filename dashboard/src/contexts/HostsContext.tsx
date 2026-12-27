@@ -29,6 +29,7 @@ export type HostsSchema = Record<
 		fragment_setting: string | null;
 		noise_setting: string | null;
 		finalmask: Record<string, unknown> | null;
+		xray_json_template?: Record<string, unknown> | null;
 		client_settings?: Record<string, unknown> | null;
 		random_user_agent: boolean | null;
 		security: string;
