@@ -2,13 +2,18 @@ package user
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -1253,5 +1258,107 @@ func TestV2rayJSONSubscriptionFormatFollowsSettingAndClientType(t *testing.T) {
 	}
 	if body := render("v2ray-json-legacy"); !nested(body) {
 		t.Fatalf("legacy client type must keep the nested format: %s", body)
+	}
+}
+
+func TestSubscriptionMissingAndDeletedUsersReturn404NotFound(t *testing.T) {
+	service, _ := newSubscriptionClientTestService(t)
+	ctx := context.Background()
+	const secret = "deleted-user-secret"
+	const deletedKey = "99999999999949998999999999999999"
+
+	if _, err := service.repo.db.Exec(`DELETE FROM auth_secrets`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.repo.db.Exec(`INSERT INTO auth_secrets (id, subscription_secret_key) VALUES (1, ?)`, secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.repo.db.Exec(`DELETE FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	createdAt := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	deletedAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := service.repo.db.Exec(`INSERT INTO users (id, username, status, credential_key, created_at, last_status_change) VALUES
+		(50, 'ghost', 'deleted', ?, ?, ?)`, deletedKey, dbTime(createdAt), dbTime(deletedAt)); err != nil {
+		t.Fatal(err)
+	}
+
+	issuedAt := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
+	makeSignedV3 := func(userID int64) string {
+		body := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("v3,%d,%d", userID, issuedAt.Unix())))
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(body))
+		return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+
+	cases := []struct {
+		name string
+		req  SubscriptionRenderRequest
+	}{
+		{
+			name: "v4 token for missing user id",
+			req:  SubscriptionRenderRequest{Identifier: createIDSubscriptionToken(9999, 0, secret, issuedAt)},
+		},
+		{
+			name: "v4 token for soft-deleted user id",
+			req:  SubscriptionRenderRequest{Identifier: createIDSubscriptionToken(50, 0, secret, issuedAt)},
+		},
+		{
+			name: "v3 token for missing user id",
+			req:  SubscriptionRenderRequest{Identifier: makeSignedV3(9999)},
+		},
+		{
+			name: "v3 token for soft-deleted user id",
+			req:  SubscriptionRenderRequest{Identifier: makeSignedV3(50)},
+		},
+		{
+			name: "legacy v1 username token for missing user",
+			req:  SubscriptionRenderRequest{Identifier: createSubscriptionToken("missing", secret, issuedAt)},
+		},
+		{
+			name: "legacy v1 username token for soft-deleted user",
+			req:  SubscriptionRenderRequest{Identifier: createSubscriptionToken("ghost", secret, issuedAt)},
+		},
+		{
+			name: "username and key for soft-deleted user",
+			req:  SubscriptionRenderRequest{Username: "ghost", Key: deletedKey},
+		},
+		{
+			name: "standalone key for soft-deleted user",
+			req:  SubscriptionRenderRequest{Identifier: deletedKey},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := service.RenderSubscription(ctx, tc.req)
+			var mutationErr MutationError
+			if !errors.As(err, &mutationErr) || mutationErr.Status != 404 || mutationErr.Detail != "Not Found" {
+				t.Fatalf("got err=%v (%T), want MutationError{404, Not Found}", err, err)
+			}
+		})
+	}
+
+	if _, err := service.repo.db.Exec(`DROP TABLE users`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		req  SubscriptionRenderRequest
+	}{
+		{name: "v4 token db error", req: SubscriptionRenderRequest{Identifier: createIDSubscriptionToken(50, 0, secret, issuedAt)}},
+		{name: "standalone key db error", req: SubscriptionRenderRequest{Identifier: deletedKey}},
+		{name: "username and key db error", req: SubscriptionRenderRequest{Username: "ghost", Key: deletedKey}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := service.RenderSubscription(ctx, tc.req)
+			if err == nil {
+				t.Fatal("expected database error")
+			}
+			var mutationErr MutationError
+			if errors.As(err, &mutationErr) {
+				t.Fatalf("database error was unexpectedly converted into MutationError: %+v", mutationErr)
+			}
+		})
 	}
 }
