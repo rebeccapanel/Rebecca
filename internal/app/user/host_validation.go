@@ -34,7 +34,8 @@ func hostAllowsPlaintext(inbound ResolvedInbound) bool {
 // Host overrides belong to the client endpoint. The listener and other hosts
 // share the original inbound, including its nested Shadowsocks settings.
 func withHostEncryption(inbound ResolvedInbound, host Host) (ResolvedInbound, error) {
-	value := nonDefaultHostText(host.HostEncryption)
+	value, _ := host.ClientSettings["clientEncryption"].(string)
+	value = nonDefaultHostText(value)
 	if value == "" {
 		return inbound, nil
 	}
@@ -70,7 +71,7 @@ func withHostEncryption(inbound ResolvedInbound, host Host) (ResolvedInbound, er
 		effective["settings"] = overrides
 		return effective, nil
 	}
-	return inbound, nil
+	return inbound, fmt.Errorf("client_settings.clientEncryption requires VLESS or Shadowsocks")
 }
 
 // Match Xray's outbound syntax. Server decryption values use a lifetime
@@ -103,11 +104,26 @@ func ValidateHostForInbound(inbound ResolvedInbound, host Host) error {
 	if err := ValidateHostClientSettings(settings); err != nil {
 		return err
 	}
+	// Validate legacy writes against the original listener, never against a
+	// per-host override. Existing stored values are handled by the API.
+	encryption := nonDefaultHostText(host.HostEncryption)
+	protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
+	if encryption != "" {
+		switch protocol {
+		case "vless":
+			if encryption != jsonvalue.String(inbound["encryption"]) {
+				return fmt.Errorf("use client_settings.clientEncryption to override VLESS encryption")
+			}
+		case "shadowsocks":
+			if encryption != jsonvalue.String(mapValue(inbound["settings"])["method"]) {
+				return fmt.Errorf("use client_settings.clientEncryption to override the Shadowsocks method")
+			}
+		}
+	}
 	inbound, err := withHostEncryption(inbound, host)
 	if err != nil {
 		return err
 	}
-	protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
 	if normalizedHostSecurity(host.Security) == "none" {
 		if !hostAllowsPlaintext(inbound) {
 			return fmt.Errorf("this inbound does not allow disabling transport security")
@@ -166,7 +182,6 @@ func ValidateHostForInbound(inbound ResolvedInbound, host Host) error {
 	if mux := mapValue(settings["mux"]); vision && (jsonvalue.Int(mux["maxInnerConns"]) > 0 || jsonvalue.Int(mux["concurrency"]) > 0) {
 		return fmt.Errorf("Vision only supports UDP multiplexing")
 	}
-	encryption := nonDefaultHostText(host.HostEncryption)
 	switch protocol {
 	case "vless":
 		if jsonvalue.Bool(inbound["encrypted"]) && !vlessClientEncryptionConfigured(inbound) {

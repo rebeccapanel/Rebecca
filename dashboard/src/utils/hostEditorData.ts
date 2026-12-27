@@ -347,6 +347,7 @@ export const switchHostInbound = (
 				settings = setClientOption(settings, "realitySettings.shortId", undefined);
 			}
 		}
+		delete settings.clientEncryption;
 		if (inbound.protocol !== "vmess") delete settings.vmessSecurity;
 		if (inbound.protocol !== "masque") delete settings.remoteDNS;
 		if (!["vmess", "vless"].includes(inbound.protocol)) delete settings.mux;
@@ -520,10 +521,10 @@ export const formatHostForApi = (
 		fingerprint: data.fingerprint || "",
 		verify_peer_cert_by_name: data.verify_peer_cert_by_name.trim(),
 		pinned_peer_cert_sha256: data.pinned_peer_cert_sha256.trim(),
-		host_encryption:
-			inbound?.protocol === "vmess"
-				? data.host_encryption.trim()
-				: normalizeHostEncryption(data.host_encryption),
+		// The API preserves dormant legacy values when this field is omitted.
+		...(inbound?.protocol === "vless" || inbound?.protocol === "shadowsocks"
+			? {}
+			: { host_encryption: inbound?.protocol === "vmess" ? data.host_encryption.trim() : normalizeHostEncryption(data.host_encryption) }),
 		use_sni_as_host: data.use_sni_as_host,
 	};
 };

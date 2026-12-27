@@ -1,3 +1,4 @@
+import { hostEncryptionValid } from "./hostEncryption";
 import { effectiveXhttpMode, hostXhttpModes } from "./hostFormFields";
 
 export type HostClientSettings = Record<string, unknown>;
@@ -164,6 +165,9 @@ export const hostClientValidationError = (
 	const syntax = hostClientSettingsError(value);
 	if (syntax) return syntax;
 	const settings = parseHostClientSettings(value);
+	if (settings.clientEncryption !== undefined &&
+		(typeof settings.clientEncryption !== "string" || !hostEncryptionValid(settings.clientEncryption)))
+		return "hostsDialog.hostEncryptionInvalid";
 	const tls = settingsObject(settings.tlsSettings);
 	const xhttp = settingsObject(settings.xhttpSettings);
 	const download = settingsObject(xhttp.downloadSettings);

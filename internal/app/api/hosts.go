@@ -84,6 +84,8 @@ type hostPayload struct {
 	UseSNIAsHost         *bool           `json:"use_sni_as_host"`
 	DNSPrimary           string          `json:"dns_primary"`
 	DNSSecondary         string          `json:"dns_secondary"`
+
+	preserveHostEncryption bool
 }
 
 // Treat explicit null and {} as a reset, and omission as a partial update.
@@ -91,11 +93,16 @@ func (h *hostPayload) UnmarshalJSON(data []byte) error {
 	type payload hostPayload
 	var fields struct {
 		*payload
+		HostEncryption *string         `json:"host_encryption"`
 		ClientSettings json.RawMessage `json:"client_settings"`
 	}
 	fields.payload = (*payload)(h)
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
+	}
+	h.preserveHostEncryption = fields.HostEncryption == nil
+	if fields.HostEncryption != nil {
+		h.HostEncryption = *fields.HostEncryption
 	}
 	if fields.ClientSettings != nil {
 		if err := json.Unmarshal(fields.ClientSettings, &h.ClientSettings); err != nil {
@@ -588,15 +595,24 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 	}
 
 	for _, host := range payload {
-		if host.ID != nil && host.ClientSettings == nil && inboundProtocol != "openvpn" {
-			// A partial edit from an older client omits the entire group. Load it
-			// before validating, including when moving to a different inbound.
-			var stored sql.NullString
-			err := tx.QueryRowContext(r.Context(), "SELECT client_settings FROM hosts WHERE id = ?", *host.ID).Scan(&stored)
+		// Preserve legacy encryption only on edits to the same VLESS or
+		// Shadowsocks host. A move must not carry it to another protocol.
+		legacy := host.ID != nil && remaining[*host.ID] && (inboundProtocol == "vless" || inboundProtocol == "shadowsocks")
+		host.preserveHostEncryption = legacy && host.preserveHostEncryption
+		loadSettings := host.ID != nil && host.ClientSettings == nil && inboundProtocol != "openvpn"
+		if loadSettings || legacy && host.HostEncryption != "" {
+			var stored, oldEncryption sql.NullString
+			err := tx.QueryRowContext(r.Context(), "SELECT client_settings, host_encryption FROM hosts WHERE id = ?", *host.ID).Scan(&stored, &oldEncryption)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			host.ClientSettings = decodeHostFinalMask(stored)
+			if loadSettings {
+				host.ClientSettings = decodeHostFinalMask(stored)
+			}
+			if legacy && host.HostEncryption == oldEncryption.String {
+				host.preserveHostEncryption = true
+				host.HostEncryption = ""
+			}
 		}
 		host = normalizeHostPayload(host)
 		host = sanitizeHostPayloadForInboundProtocol(host, inboundProtocol)
@@ -684,6 +700,9 @@ func unchangedHostClientFields(previous hostResponse, proposed hostPayload) bool
 	var stored hostPayload
 	if json.Unmarshal(raw, &stored) != nil {
 		return false
+	}
+	if proposed.preserveHostEncryption {
+		stored.HostEncryption = proposed.HostEncryption
 	}
 	return reflect.DeepEqual(normalizeHostPayload(stored).clientHost(), proposed.clientHost())
 }
@@ -2712,7 +2731,7 @@ func updateHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload ho
 			remark = ?, address = ?, dns_primary = ?, dns_secondary = ?, address_options = ?, address_selection_mode = ?, address_ttl_seconds = ?,
 			port = ?, path = ?, sni = ?, sni_options = ?, sni_selection_mode = ?, sni_ttl_seconds = ?,
 			host = ?, host_options = ?, host_selection_mode = ?, host_ttl_seconds = ?,
-			security = ?, alpn = ?, fingerprint = ?, verify_peer_cert_by_name = ?, pinned_peer_cert_sha256 = ?, host_encryption = ?, inbound_tag = ?, allowinsecure = ?,
+			security = ?, alpn = ?, fingerprint = ?, verify_peer_cert_by_name = ?, pinned_peer_cert_sha256 = ?, host_encryption = CASE WHEN ? THEN host_encryption ELSE ? END, inbound_tag = ?, allowinsecure = ?,
 			is_disabled = ?, mux_enable = ?, fragment_setting = ?, noise_setting = ?, finalmask = ?,
 			random_user_agent = ?, use_sni_as_host = ?, client_settings = ?,
 			xray_json_template = CASE WHEN ? THEN xray_json_template ELSE ? END
@@ -2739,6 +2758,7 @@ func updateHostTx(ctx context.Context, tx *sql.Tx, inboundTag string, payload ho
 		normalizeHostFingerprint(payload.Fingerprint),
 		strings.TrimSpace(payload.VerifyPeerCertByName),
 		strings.TrimSpace(payload.PinnedPeerCertSHA256),
+		payload.preserveHostEncryption,
 		normalizeHostEncryption(payload.HostEncryption),
 		inboundTag,
 		nullableBoolInt(payload.AllowInsecure),

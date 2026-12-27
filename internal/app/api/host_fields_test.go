@@ -46,12 +46,26 @@ func TestHostFieldsAgainstStoredInbound(t *testing.T) {
 	if result.Path != nil || result.ClientSettings["wsSettings"].(map[string]any)["heartbeatPeriod"] != float64(0) || result.ClientSettings["sockopt"].(map[string]any)["tcpFastOpen"] != false {
 		t.Fatalf("omitted client_settings not preserved: %+v", result)
 	}
-	const clientEncryption = "mlkem768x25519plus.native.1rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	if got := put(partial+`,"host_encryption":"`+clientEncryption+`"}]}`, 200)["ws"][0]; got.HostEncryption != clientEncryption {
-		t.Fatal("host encryption override was not saved")
+	const legacy = "mlkem768x25519plus.native.0rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	const override = "mlkem768x25519plus.native.1rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if _, err := db.Exec("UPDATE hosts SET host_encryption = ? WHERE id = ?", legacy, first.ID); err != nil {
+		t.Fatal(err)
 	}
-	if got := put(partial+`,"host_encryption":""}]}`, 200)["ws"][0]; got.HostEncryption != "" {
-		t.Fatal("clearing the override should restore inheritance")
+	for _, change := range []string{`,"port":8443`, `,"host_encryption":"` + legacy + `","port":9443`} {
+		got := put(partial+change+`}]}`, 200)["ws"][0]
+		if got.HostEncryption != legacy || got.ClientSettings["clientEncryption"] != nil {
+			t.Fatal("unrelated edit changed or activated legacy encryption")
+		}
+	}
+	withOverride := partial + `,"client_settings":{"clientEncryption":"` + override + `"}}]}`
+	for _, body := range []string{withOverride, partial + `}]}`} {
+		got := put(body, 200)["ws"][0]
+		if got.HostEncryption != legacy || got.ClientSettings["clientEncryption"] != override {
+			t.Fatal("explicit override or dormant value was lost")
+		}
+	}
+	if got := put(partial+`,"client_settings":{}}]}`, 200)["ws"][0]; got.HostEncryption != legacy || got.ClientSettings["clientEncryption"] != nil {
+		t.Fatal("reset must remove only the explicit override")
 	}
 	for _, bad := range []string{
 		`"client_settings":{"grpcSettings":{"multiMode":true}}`,
@@ -59,6 +73,7 @@ func TestHostFieldsAgainstStoredInbound(t *testing.T) {
 		`"client_settings":{"tlsSettings":{"echServerKeys":"bad"}}`,
 		`"client_settings":{"flow":"xtls-rprx-vision"}`,
 		`"client_settings":{"visionUDP443":true}`,
+		`"client_settings":{"clientEncryption":false}`, `"client_settings":{"clientEncryption":"other"}`,
 		`"host_encryption":"other"`, `"alpn":"h2,fromMitm"`, `"fingerprint":"fake"`, `"allowinsecure":true`,
 	} {
 		put(partial+","+bad+`}]}`, 400)

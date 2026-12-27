@@ -43,11 +43,17 @@ describe("host edit and clone", () => {
 	])("round-trips and clears the %s client encryption override", (protocol, value) => {
 		const option = { ...inbound, protocol };
 		const [host] = mapHostsToState({ A: [{ ...wire, host_encryption: value }] });
-		expect(host.data.host_encryption).toBe(value);
-		expect(formatHostForApi(host.data, option).host_encryption).toBe(value);
-		const cleared = parseHostEditorJSON('{"host_encryption":""}', host.data, "mask");
-		expect(formatHostForApi(cleared.data, option).host_encryption).toBe("");
-		expect(switchHostInbound(host.data, { ...option, value: "B" }, option).host_encryption).toBe("");
+		const unchanged = formatHostForApi({ ...host.data, remark: "renamed" }, option);
+		expect(unchanged).not.toHaveProperty("host_encryption");
+		expect(unchanged.client_settings).toEqual(wire.client_settings);
+		const settings = { ...wire.client_settings, clientEncryption: value };
+		const edited = parseHostEditorJSON(JSON.stringify({ client_settings: settings }), host.data, "mask");
+		expect(formatHostForApi(edited.data, option).client_settings).toEqual(settings);
+		const cleared = parseHostEditorJSON(JSON.stringify({ client_settings: wire.client_settings }), edited.data, "mask");
+		expect(formatHostForApi(cleared.data, option).client_settings).toEqual(wire.client_settings);
+		expect(cleared.data.host_encryption).toBe(value);
+		const moved = switchHostInbound(edited.data, { ...option, value: "B" }, option);
+		expect(JSON.parse(moved.client_settings)).not.toHaveProperty("clientEncryption");
 	});
 	it("preserves rotation arrays and explicit client values through form, clone and JSON", () => {
 		const [host] = mapHostsToState({ A: [wire] });

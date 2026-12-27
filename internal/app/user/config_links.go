@@ -490,7 +490,7 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 		}
 	}
 	requestHost := applyWildcard(applyFormat(hostRaw, variables), wildcardSalt)
-	// Invalid legacy overrides fall back to the original inbound on read.
+	// Only explicit client settings override resolved encryption. Invalid values inherit on read.
 	inbound, _ = withHostEncryption(inbound, host)
 	security := normalizedHostSecurity(host.Security)
 	disableTLS := security == "none" && hostAllowsPlaintext(inbound)
@@ -553,9 +553,16 @@ func effectiveInboundForHost(wildcardSalt string, variables map[string]string, i
 		effective["allowinsecure"] = *host.AllowInsecure
 		effective["ais"] = *host.AllowInsecure
 	}
-	if value := strings.TrimSpace(host.HostEncryption); value != "" && value != "none" && normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) == "vmess" {
-		if _, configured := host.ClientSettings["vmessSecurity"]; !configured {
-			effective["vmess_security"] = value
+	if value := strings.TrimSpace(host.HostEncryption); value != "" && value != "none" {
+		switch normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) {
+		case "vless":
+			if inbound["encrypted"] == nil && jsonvalue.String(inbound["encryption"]) == "" {
+				effective["encryption"] = value
+			}
+		case "vmess":
+			if _, configured := host.ClientSettings["vmessSecurity"]; !configured {
+				effective["vmess_security"] = value
+			}
 		}
 	}
 	if len(host.FinalMask) > 0 {

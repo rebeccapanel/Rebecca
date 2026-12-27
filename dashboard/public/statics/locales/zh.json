@@ -559,6 +559,7 @@
 	"hostsDialog.visionMux": "Vision 仅支持 UDP 多路复用。TCP 连接数须为零，UDP 连接数须为正。",
 	"hostsDialog.rewriteHint": "Host 或路径与入站不同，可能需要反向代理重写请求。",
 	"hostsDialog.hostEncryption": "客户端加密",
+	"hostsDialog.hostEncryptionInvalid": "请输入单个值，不能包含空格、&、# 或 ?。",
 	"hostsDialog.hostEncryptionHint": "留空以继承默认值。自定义值仅影响客户端配置，必须与目标服务器匹配。",
 	"hostsDialog.hostEncryption2022": "Shadowsocks 2022 的加密方法和服务器密钥必须与入站配置匹配。",
 	"hostsPage.error.tlsVersions": "最低 TLS 版本高于最高版本。",

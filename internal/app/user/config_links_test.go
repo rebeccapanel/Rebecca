@@ -1798,7 +1798,7 @@ func TestHostOverridesHostEncryption(t *testing.T) {
 	inbound := ResolvedInbound{"protocol": "vless", "port": 443, "tls": "none", "network": "tcp", "encrypted": false, "encryption": "none"}
 	settings := map[string]any{"id": "11111111-2222-3333-4444-555555555555"}
 
-	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", HostEncryption: "  " + key + "  "})
+	_, address, effective, ok := effectiveInboundForHost("alice", nil, inbound, Host{ID: 1, Address: "edge.example.com", ClientSettings: map[string]any{"clientEncryption": key}})
 	if !ok || effective["encryption"] != key {
 		t.Fatalf("host VLESS encryption override was lost: %#v", effective)
 	}
