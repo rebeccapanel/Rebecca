@@ -2446,17 +2446,95 @@ func TestSubscriptionPageTemplateIncludesProfileTitle(t *testing.T) {
 	}
 }
 
-func TestSubscriptionBrowserRequestsRenderHTMLEvenWithWildcardAccept(t *testing.T) {
-	req := SubscriptionRenderRequest{
-		Accept:    "*/*",
-		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+func TestWantsSubscriptionHTMLUsesAcceptHeader(t *testing.T) {
+	const npvAndroidUA = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Mobile Safari/537.36"
+	const desktopChromeUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"
+
+	tests := []struct {
+		name string
+		req  SubscriptionRenderRequest
+		want bool
+	}{
+		{
+			name: "browser navigation with text/html accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+				UserAgent: desktopChromeUA,
+			},
+			want: true,
+		},
+		{
+			name: "xhtml accept header",
+			req: SubscriptionRenderRequest{
+				Accept:    "application/xhtml+xml",
+				UserAgent: desktopChromeUA,
+			},
+			want: true,
+		},
+		{
+			name: "case insensitive html accept header",
+			req: SubscriptionRenderRequest{
+				Accept:    "TEXT/HTML; charset=utf-8",
+				UserAgent: npvAndroidUA,
+			},
+			want: true,
+		},
+		{
+			name: "html accept header with empty user agent",
+			req: SubscriptionRenderRequest{
+				Accept: "text/html",
+			},
+			want: true,
+		},
+		{
+			name: "explicit client type overrides html accept",
+			req: SubscriptionRenderRequest{
+				Accept:     "text/html,application/xhtml+xml",
+				UserAgent:  desktopChromeUA,
+				ClientType: "v2ray",
+			},
+			want: false,
+		},
+		{
+			name: "android npv tunnel browser UA with wildcard accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "*/*",
+				UserAgent: npvAndroidUA,
+			},
+			want: false,
+		},
+		{
+			name: "android npv tunnel browser UA with empty accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "",
+				UserAgent: npvAndroidUA,
+			},
+			want: false,
+		},
+		{
+			name: "desktop browser UA with wildcard accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "*/*",
+				UserAgent: desktopChromeUA,
+			},
+			want: false,
+		},
+		{
+			name: "browser UA with json accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "application/json",
+				UserAgent: desktopChromeUA,
+			},
+			want: false,
+		},
 	}
-	if !wantsSubscriptionHTML(req) {
-		t.Fatal("expected browser subscription request to render HTML")
-	}
-	req.ClientType = "v2ray"
-	if wantsSubscriptionHTML(req) {
-		t.Fatal("explicit client type must not render HTML")
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WantsSubscriptionHTML(tc.req); got != tc.want {
+				t.Fatalf("WantsSubscriptionHTML(%+v) = %v, want %v", tc.req, got, tc.want)
+			}
+		})
 	}
 }
 

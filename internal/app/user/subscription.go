@@ -210,20 +210,11 @@ func WantsSubscriptionHTML(req SubscriptionRenderRequest) bool {
 }
 
 func wantsSubscriptionHTML(req SubscriptionRenderRequest) bool {
-	accept := strings.ToLower(req.Accept)
-	if strings.Contains(accept, "text/html") || strings.Contains(accept, "application/xhtml+xml") {
-		return true
-	}
 	if strings.TrimSpace(req.ClientType) != "" {
 		return false
 	}
-	ua := strings.ToLower(req.UserAgent)
-	for _, marker := range []string{"mozilla/", "chrome/", "safari/", "firefox/", "edg/", "opr/"} {
-		if strings.Contains(ua, marker) {
-			return true
-		}
-	}
-	return false
+	accept := strings.ToLower(req.Accept)
+	return strings.Contains(accept, "text/html") || strings.Contains(accept, "application/xhtml+xml")
 }
 
 func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderRequest) (map[string]any, error) {
