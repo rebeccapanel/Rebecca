@@ -244,6 +244,14 @@ export interface SubscriptionPlaceholderSetting {
 	expired_remark: string;
 	limited_remark: string;
 	disabled_remark: string;
+	warnings: SubscriptionWarnings;
+}
+
+export interface SubscriptionWarnings {
+	usage_percent: number;
+	usage_remark: string;
+	expiry_days: number;
+	expiry_remark: string;
 }
 
 export interface SubscriptionPlaceholderSettingsResponse {
@@ -263,6 +271,7 @@ export const updateSubscriptionPlaceholderSetting = async (
 		| "expired_remark"
 		| "limited_remark"
 		| "disabled_remark"
+		| "warnings"
 	> & { inherit_default?: boolean },
 ) =>
 	apiFetch<SubscriptionPlaceholderSetting>("/settings/placeholders", {

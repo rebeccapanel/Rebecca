@@ -196,6 +196,9 @@ func applyServicePlaceholderPolicy(settings SubscriptionSettings, servicePolicy 
 		return settings
 	}
 	if policy, ok := overrides.Placeholders[strconv.FormatInt(*serviceID, 10)]; ok {
+		if policy.Warnings == nil && settings.SubscriptionPlaceholderPolicy != nil {
+			policy.Warnings = settings.SubscriptionPlaceholderPolicy.Warnings
+		}
 		settings.SubscriptionPlaceholderPolicy = &policy
 	}
 	return settings

@@ -377,11 +377,20 @@ type SubscriptionSettings struct {
 	RawSubscriptionSettings        json.RawMessage                `json:"raw_subscription_settings,omitempty"`
 }
 
+type SubscriptionWarnings struct {
+	UsagePercent int    `json:"usage_percent"`
+	UsageRemark  string `json:"usage_remark"`
+	ExpiryDays   int    `json:"expiry_days"`
+	ExpiryRemark string `json:"expiry_remark"`
+}
+
 type SubscriptionPlaceholderPolicy struct {
 	Enabled        bool   `json:"enabled"`
 	ExpiredRemark  string `json:"expired_remark"`
 	LimitedRemark  string `json:"limited_remark"`
 	DisabledRemark string `json:"disabled_remark"`
+
+	Warnings *SubscriptionWarnings `json:"warnings,omitempty"`
 }
 
 type AdminLinkSettings struct {

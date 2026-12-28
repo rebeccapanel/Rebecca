@@ -25,7 +25,7 @@ const keyFor = (
 	item: Pick<SubscriptionPlaceholderSetting, "admin_id" | "service_id">,
 ) => `${item.admin_id ?? "default"}:${item.service_id}`;
 
-const VARIABLES = ["{USERNAME}", "{STATUS_TEXT}", "{DATA_USAGE}", "{DATA_LIMIT}", "{EXPIRE_DATE}"];
+const VARIABLES = ["{USERNAME}", "{STATUS_TEXT}", "{DATA_USAGE}", "{DATA_LIMIT}", "{DATA_LEFT}", "{DAYS_LEFT}", "{EXPIRE_DATE}"];
 
 const PlaceholderSettingsPage = () => {
 	const { t, i18n } = useTranslation();
@@ -114,6 +114,11 @@ const PlaceholderSettingsPage = () => {
 		value: SubscriptionPlaceholderSetting[K],
 	) =>
 		setDraft((current) => (current ? { ...current, [key]: value } : current));
+	const updateWarning = <K extends keyof SubscriptionPlaceholderSetting["warnings"]>(
+		key: K,
+		value: SubscriptionPlaceholderSetting["warnings"][K],
+	) =>
+		setDraft((current) => (current ? { ...current, warnings: { ...current.warnings, [key]: value } } : current));
 
 	if (query.isLoading) {
 		return <PageLoadingSkeleton />;
@@ -203,6 +208,27 @@ const PlaceholderSettingsPage = () => {
 						<PlaceholderField label={t("placeholders.expired")} hint={t("placeholders.expiredHint")} value={draft.expired_remark} disabled={draft.inherited} dotClass="text-orange-400" onChange={(value) => updateDraft("expired_remark", value)} />
 						<PlaceholderField label={t("placeholders.limited")} hint={t("placeholders.limitedHint")} value={draft.limited_remark} disabled={draft.inherited} dotClass="text-red-400" onChange={(value) => updateDraft("limited_remark", value)} />
 						<PlaceholderField label={t("placeholders.disabled")} hint={t("placeholders.disabledHint")} value={draft.disabled_remark} disabled={draft.inherited} dotClass="text-gray-400" onChange={(value) => updateDraft("disabled_remark", value)} />
+					</div>
+
+					<div className="flex flex-col gap-4">
+						<div>
+							<p className="text-sm font-semibold">{t("placeholders.warnings")}</p>
+							<p className="text-xs text-muted-foreground mt-0.5">{t("placeholders.warningsHint")}</p>
+						</div>
+						<div className="grid grid-cols-1 gap-4 md:grid-cols-[180px_1fr]">
+							<FormField label={t("placeholders.usagePercent")}>
+								<UiInput type="number" min={0} max={99} value={draft.warnings.usage_percent} disabled={draft.inherited} onChange={(event) => updateWarning("usage_percent", Number(event.target.value))} />
+							</FormField>
+							<FormField label={t("placeholders.usageMessage")}>
+								<UiInput value={draft.warnings.usage_remark} disabled={draft.inherited} maxLength={255} onChange={(event) => updateWarning("usage_remark", event.target.value)} />
+							</FormField>
+							<FormField label={t("placeholders.expiryDays")}>
+								<UiInput type="number" min={0} max={365} value={draft.warnings.expiry_days} disabled={draft.inherited} onChange={(event) => updateWarning("expiry_days", Number(event.target.value))} />
+							</FormField>
+							<FormField label={t("placeholders.expiryMessage")}>
+								<UiInput value={draft.warnings.expiry_remark} disabled={draft.inherited} maxLength={255} onChange={(event) => updateWarning("expiry_remark", event.target.value)} />
+							</FormField>
+						</div>
 					</div>
 
 					<div className="flex flex-col gap-2">

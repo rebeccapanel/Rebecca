@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"net/http/httptest"
 	"testing"
 
@@ -401,6 +402,20 @@ func TestSubscriptionPlaceholderSettingsRouteScopesAdminsAndServices(t *testing.
 	}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("owner update status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	for _, body := range []string{
+		`{"service_id":10,"enabled":true,"warnings":{"usage_percent":80,"expiry_days":3}}`,
+		`{"service_id":10,"enabled":true,"expired_remark":"Default expired","limited_remark":"Default limited","disabled_remark":"Default disabled"}`,
+	} {
+		rec = adminJSONRequest(t, server, http.MethodPut, "/api/settings/placeholders", ownerToken, body)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"usage_percent":80`) || !strings.Contains(rec.Body.String(), `"expiry_days":3`) {
+			t.Fatalf("warnings were not stored: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+	rec = adminJSONRequest(t, server, http.MethodPut, "/api/settings/placeholders", ownerToken, `{"service_id":10,"warnings":{"usage_percent":100}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid warning percent status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	sellerToken := adminBearerToken(t, server, "seller", "pass123")

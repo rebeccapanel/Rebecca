@@ -37,6 +37,8 @@ type SubscriptionClientConfig struct {
 	Dialect     string
 	JSONFormat  string
 	FlatJSON    bool
+
+	warningSettings SubscriptionSettings
 }
 
 const maxMKCPMTU int64 = 1<<32 - 1
@@ -193,6 +195,7 @@ func (s Service) RenderSubscription(ctx context.Context, req SubscriptionRenderR
 		return SubscriptionHTTPResponse{}, clientError(404, "Unsupported client type")
 	}
 	config.AutoCurrent = req.ClientType == "" && config.Format == "v2ray-json"
+	config.warningSettings = settings
 	config.FlatJSON = jsonvalue.FirstNonEmpty(config.JSONFormat, settings.XrayJSONFormat) != xrayJSONFormatLegacy
 	body, err := s.generateSubscriptionConfig(ctx, user, config, placeholderRemark)
 	if err != nil {
@@ -533,6 +536,13 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 			return "", err
 		}
 		connectable = links.forClient(target == targetXray)
+		for _, remark := range subscriptionWarningRemarks(user, config.warningSettings, time.Now()) {
+			for len(connectable.Metadata) < len(connectable.Links) {
+				connectable.Metadata = append(connectable.Metadata, ConfigLinkMetadata{})
+			}
+			connectable.Links = append(connectable.Links, subscriptionPlaceholderLink(remark, config.Format))
+			connectable.Metadata = append(connectable.Metadata, ConfigLinkMetadata{})
+		}
 	}
 	raw := connectable.Links
 	switch config.Format {
@@ -621,6 +631,26 @@ func subscriptionPlaceholderRemark(user UserDetail, settings SubscriptionSetting
 	}
 	remark := jsonvalue.FirstNonEmpty(strings.TrimSpace(settings.SubscriptionPlaceholderRemark), "disabled")
 	return formatSubscriptionPlaceholderRemark(user, remark)
+}
+
+func subscriptionWarningRemarks(user UserDetail, settings SubscriptionSettings, now time.Time) []string {
+	policy := settings.SubscriptionPlaceholderPolicy
+	if policy == nil || policy.Warnings == nil || !strings.EqualFold(strings.TrimSpace(user.Status), "active") {
+		return nil
+	}
+	warnings := policy.Warnings
+	remarks := []string{}
+	if warnings.UsagePercent > 0 && user.DataLimit != nil && *user.DataLimit > 0 &&
+		float64(user.UsedTraffic)*100 >= float64(*user.DataLimit)*float64(warnings.UsagePercent) {
+		remarks = append(remarks, formatSubscriptionPlaceholderRemark(user, jsonvalue.FirstNonEmpty(warnings.UsageRemark, "{DATA_LEFT} of traffic left")))
+	}
+	if warnings.ExpiryDays > 0 && user.Expire != nil && *user.Expire > 0 {
+		left := *user.Expire - now.Unix()
+		if left > 0 && left <= int64(warnings.ExpiryDays)*24*60*60 {
+			remarks = append(remarks, formatSubscriptionPlaceholderRemark(user, jsonvalue.FirstNonEmpty(warnings.ExpiryRemark, "{DAYS_LEFT} days left")))
+		}
+	}
+	return remarks
 }
 
 func formatSubscriptionPlaceholderRemark(user UserDetail, remark string) string {
@@ -1303,6 +1333,9 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 			return "", err
 		}
 		rawLinks = append(rawLinks, links.Links...)
+		for _, remark := range subscriptionWarningRemarks(user, settings, time.Now()) {
+			rawLinks = append(rawLinks, subscriptionPlaceholderLink(remark, "v2ray"))
+		}
 	}
 	path := req.URL
 	if parsed, err := url.Parse(req.URL); err == nil {
