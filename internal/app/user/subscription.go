@@ -578,7 +578,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		}
 		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "singbox_subscription_template")
 		return renderSingBoxSubscription(
-			raw,
+			withGeckoPacketSizes(raw, connectable.Metadata),
 			s.subscriptionTemplateContent(ctx, templateKey, user.AdminID),
 			s.subscriptionTemplateContent(ctx, "singbox_settings_template", user.AdminID),
 			connectable.hasGroups,
@@ -587,7 +587,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("Mihomo cannot safely represent Xray FinalMask; use xray-json output")
 		}
-		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", connectable.hasGroups)
+		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), withGeckoPacketSizes(raw, connectable.Metadata), config.Format == "clash-meta", connectable.hasGroups)
 	default:
 		return "", clientError(404, "Unsupported client type")
 	}
@@ -726,6 +726,45 @@ func configLinksHaveUnrepresentedFinalMask(response ConfigLinksResponse, scheme 
 	return false
 }
 
+func geckoPacketRange(value string) (int, int, bool) {
+	low, high, ranged := strings.Cut(strings.TrimSpace(value), "-")
+	if !ranged {
+		high = low
+	}
+	minimum, minErr := strconv.Atoi(strings.TrimSpace(low))
+	maximum, maxErr := strconv.Atoi(strings.TrimSpace(high))
+	if minErr != nil || maxErr != nil || minimum <= 0 || minimum > maximum || maximum > 2048 {
+		return 0, 0, false
+	}
+	return minimum, maximum, true
+}
+
+func withGeckoPacketSizes(links []string, metadata []ConfigLinkMetadata) []string {
+	result := append([]string(nil), links...)
+	for i, link := range result {
+		if i >= len(metadata) || !strings.Contains(link, "obfs=gecko") {
+			continue
+		}
+		for _, mask := range listOfMaps(metadata[i].FinalMask["udp"]) {
+			minimum, maximum, valid := geckoPacketRange(jsonvalue.String(mapValue(mask["settings"])["packetSize"]))
+			if !valid || !strings.EqualFold(jsonvalue.String(mask["type"]), "salamander") {
+				continue
+			}
+			base, fragment, _ := strings.Cut(link, "#")
+			result[i] = fmt.Sprintf("%s&obfs-min-packet-size=%d&obfs-max-packet-size=%d#%s", base, minimum, maximum, fragment)
+		}
+	}
+	return result
+}
+
+func geckoPacketSizes(query url.Values) (int, int) {
+	minimum, maximum, valid := geckoPacketRange(query.Get("obfs-min-packet-size") + "-" + query.Get("obfs-max-packet-size"))
+	if !valid {
+		return 512, 1200
+	}
+	return minimum, maximum
+}
+
 func hysteriaFinalMaskIsNative(link string, finalMask map[string]any) bool {
 	lower := strings.ToLower(strings.TrimSpace(link))
 	if !strings.HasPrefix(lower, "hysteria2://") && !strings.HasPrefix(lower, "hy2://") {
@@ -755,7 +794,12 @@ func hysteriaFinalMaskIsNative(link string, finalMask map[string]any) bool {
 				return false
 			}
 			for setting, value := range settings {
-				if setting != "password" && (setting != "packetSize" || (jsonvalue.String(value) != "" && jsonvalue.String(value) != "512-1200")) {
+				if setting == "packetSize" && jsonvalue.String(value) != "" {
+					if _, _, valid := geckoPacketRange(jsonvalue.String(value)); !valid {
+						return false
+					}
+				}
+				if setting != "password" && setting != "packetSize" {
 					return false
 				}
 			}
@@ -1974,8 +2018,7 @@ func singBoxHysteriaOutbound(parsed *url.URL, tag string) (map[string]any, bool)
 		if obfs := query.Get("obfs"); obfs != "" {
 			settings := map[string]any{"type": obfs, "password": query.Get("obfs-password")}
 			if strings.EqualFold(obfs, "gecko") {
-				settings["min_packet_size"] = 512
-				settings["max_packet_size"] = 1200
+				settings["min_packet_size"], settings["max_packet_size"] = geckoPacketSizes(query)
 			}
 			outbound["obfs"] = settings
 		}
@@ -4196,8 +4239,7 @@ func clashHysteriaProxy(name string, parsed *url.URL) (map[string]any, bool) {
 	if obfs := query.Get("obfs"); obfs != "" {
 		proxy["obfs"] = obfs
 		if version2 && strings.EqualFold(obfs, "gecko") {
-			proxy["obfs-min-packet-size"] = 512
-			proxy["obfs-max-packet-size"] = 1200
+			proxy["obfs-min-packet-size"], proxy["obfs-max-packet-size"] = geckoPacketSizes(query)
 		}
 	}
 	if password := query.Get("obfs-password"); password != "" {
