@@ -287,3 +287,76 @@ func TestRebeccaSellBotPublishedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExternalAppNodeCommandEnvIsolatesPanelSecrets(t *testing.T) {
+	root := "/var/lib/rebecca/external-apps/apps/0123456789ab"
+	env := externalAppNodeCommandEnv(root, []string{
+		"SQLALCHEMY_DATABASE_URL=mysql+pymysql://root:secret@127.0.0.1/rebecca",
+		"DATABASE_URL=postgres://wrong:wrong@127.0.0.1:5432/wrong",
+		"NODE_ENV=production",
+		"BOT_TOKEN=123456:panel-token",
+		"JWT_SECRET_KEY=supersecret",
+		"HTTPS_PROXY=http://127.0.0.1:8080",
+		"no_proxy=localhost,127.0.0.1",
+		"LANG=C.UTF-8",
+		"TZ=UTC",
+	})
+	values := map[string]string{}
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			t.Fatalf("malformed env entry %q", entry)
+		}
+		values[key] = value
+	}
+	if values["HOME"] != root {
+		t.Fatalf("HOME=%q want %q", values["HOME"], root)
+	}
+	if values["npm_config_cache"] != filepath.Join(root, ".npm") {
+		t.Fatalf("npm_config_cache=%q", values["npm_config_cache"])
+	}
+	if !strings.HasPrefix(values["PATH"], externalAppNodeBin+":") {
+		t.Fatalf("PATH=%q must prepend %s", values["PATH"], externalAppNodeBin)
+	}
+	for _, keep := range []string{"HTTPS_PROXY", "no_proxy", "LANG", "TZ"} {
+		if values[keep] == "" {
+			t.Fatalf("expected safe env %s to be preserved", keep)
+		}
+	}
+	for _, strip := range []string{"SQLALCHEMY_DATABASE_URL", "DATABASE_URL", "NODE_ENV", "BOT_TOKEN", "JWT_SECRET_KEY"} {
+		if _, leaked := values[strip]; leaked {
+			t.Fatalf("panel env %s leaked to isolated Node.js command", strip)
+		}
+	}
+}
+
+func TestPrepareExternalAppNodeHostingInstallsLibatomic(t *testing.T) {
+	extractFn := func(relPath string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(relPath)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		start := strings.Index(content, "prepare_external_app_node_hosting() {")
+		if start < 0 {
+			t.Fatalf("%s missing prepare_external_app_node_hosting", relPath)
+		}
+		end := strings.Index(content[start:], "\nprepare_external_app_postgres_hosting() {")
+		if end < 0 {
+			t.Fatalf("%s missing end marker after prepare_external_app_node_hosting", relPath)
+		}
+		return content[start : start+end]
+	}
+
+	mainFn := extractFn("scripts/rebecca/rebecca.sh")
+	binaryFn := extractFn("scripts/rebecca/rebecca-binary.sh")
+	if mainFn != binaryFn {
+		t.Fatal("prepare_external_app_node_hosting diverged between rebecca.sh and rebecca-binary.sh")
+	}
+	for _, want := range []string{"libatomic1", "libatomic", `"$target/bin/node" -v`} {
+		if !strings.Contains(mainFn, want) {
+			t.Fatalf("prepare_external_app_node_hosting missing %q", want)
+		}
+	}
+}

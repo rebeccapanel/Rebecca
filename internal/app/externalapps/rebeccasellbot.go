@@ -220,13 +220,20 @@ func pgString(value string) string {
 func postgresRoot(parent context.Context, query string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
+	var stdout, stderr bytes.Buffer
 	command := exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-tAq")
+	command.Dir = "/"
 	command.Stdin = strings.NewReader(query)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		return output, fmt.Errorf("PostgreSQL command failed: %s", limitedExternalAppCommandOutput(output, err))
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		detail := stderr.Bytes()
+		if len(bytes.TrimSpace(detail)) == 0 {
+			detail = stdout.Bytes()
+		}
+		return stdout.Bytes(), fmt.Errorf("PostgreSQL command failed: %s", limitedExternalAppCommandOutput(detail, err))
 	}
-	return output, nil
+	return stdout.Bytes(), nil
 }
 
 func ensureExternalAppPostgresFree(ctx context.Context, database, username string) error {
@@ -292,6 +299,7 @@ func dumpExternalAppPostgresDatabase(parent context.Context, database string) (*
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	command := exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "pg_dump", "--no-owner", "--no-privileges", "--clean", "--if-exists", database)
+	command.Dir = "/"
 	command.Stdout = dump
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
@@ -465,9 +473,6 @@ func (m *Manager) installRebeccaSellBot(ctx context.Context, request InstallRequ
 		if completed {
 			return
 		}
-		if webhookPossible {
-			_ = m.deleteTelegramWebhook(context.Background(), request.BotToken)
-		}
 		if rollbackRecord != nil {
 			rollbackRecord()
 		}
@@ -477,6 +482,9 @@ func (m *Manager) installRebeccaSellBot(ctx context.Context, request InstallRequ
 			_, _ = runExternalAppCommand(context.Background(), time.Minute, "systemctl", "disable", "--now", record.Service)
 			_ = os.Remove(record.UnitConfig)
 			_, _ = runExternalAppCommand(context.Background(), time.Minute, "systemctl", "daemon-reload")
+		}
+		if webhookPossible {
+			_ = m.deleteTelegramWebhook(context.Background(), request.BotToken)
 		}
 		if databaseCreated {
 			_ = dropExternalAppPostgresDatabase(context.Background(), record.Database, record.DatabaseUser)
@@ -593,7 +601,14 @@ func (m *Manager) updateRebeccaSellBot(ctx context.Context, identifier string) (
 	if err != nil {
 		return PublicRecord{}, err
 	}
+	postgresMinimum, err := release.manifest.postgresMinimumVersion()
+	if err != nil {
+		return PublicRecord{}, err
+	}
 	if err := prepareExternalAppNodeHostVersion(ctx, nodeMinimum); err != nil {
+		return PublicRecord{}, err
+	}
+	if err := prepareExternalAppPostgresHost(ctx, postgresMinimum); err != nil {
 		return PublicRecord{}, err
 	}
 	envPath := filepath.Join(record.Root, ".env")

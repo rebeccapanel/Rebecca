@@ -1627,16 +1627,38 @@ prepare_external_app_node_hosting() {
 
     local install_root="/opt/rebecca/node"
     local current="$install_root/current"
-    if [ -x "$current/bin/node" ] && [ "$($current/bin/node -p 'Number(process.versions.node.split(".")[0])')" -ge "$min_major" ]; then
+    local installed_major=""
+    if [ -x "$current/bin/node" ]; then
+        installed_major=$("$current/bin/node" -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || true)
+    fi
+    if [[ "$installed_major" =~ ^[0-9]+$ ]] && [ "$installed_major" -ge "$min_major" ]; then
         colorized_echo green "Node.js application hosting prerequisites are ready."
         return 0
     fi
 
     detect_os
+    local packages=(curl jq tar)
+    if [[ "$OS" == "Ubuntu"* ]] || [[ "$OS" == "Debian"* ]]; then
+        packages+=(xz-utils libatomic1)
+    elif [[ "$OS" == "openSUSE"* ]]; then
+        packages+=(xz libatomic1)
+    elif [[ "$OS" == "Arch" ]]; then
+        packages+=(xz)
+    else
+        packages+=(xz libatomic)
+    fi
     local package
-    for package in curl jq tar xz-utils; do
-        install_package "$package"
+    for package in "${packages[@]}"; do
+        install_package "$package" || return 1
     done
+
+    if [ -x "$current/bin/node" ]; then
+        installed_major=$("$current/bin/node" -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || true)
+        if [[ "$installed_major" =~ ^[0-9]+$ ]] && [ "$installed_major" -ge "$min_major" ]; then
+            colorized_echo green "Node.js application hosting prerequisites are ready."
+            return 0
+        fi
+    fi
 
     local node_arch
     case "$(uname -m)" in
@@ -1658,7 +1680,8 @@ prepare_external_app_node_hosting() {
         || ! curl -fsSL "https://nodejs.org/dist/${version}/SHASUMS256.txt" -o "$tmp_dir/SHASUMS256.txt" \
         || ! (cd "$tmp_dir" && grep " ${archive}$" SHASUMS256.txt | sha256sum -c -) \
         || ! mkdir -p "$target" \
-        || ! tar -xJf "$tmp_dir/$archive" --strip-components=1 -C "$target"; then
+        || ! tar -xJf "$tmp_dir/$archive" --strip-components=1 -C "$target" \
+        || ! "$target/bin/node" -v >/dev/null; then
         rm -rf "$tmp_dir" "$target"
         colorized_echo red "Could not install the verified Node.js LTS runtime."
         return 1
