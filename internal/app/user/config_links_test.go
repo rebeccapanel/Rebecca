@@ -1663,7 +1663,7 @@ func TestCustomGeckoPacketSizeReachesStructuredOutputs(t *testing.T) {
 	if !strings.Contains(clash, "obfs-max-packet-size: 2048") {
 		t.Fatalf("Mihomo lost the packet size: %s", clash)
 	}
-	body, err := renderXrayJSONSubscriptionWithMetadata(response.Links, response.Metadata, false, "", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata(response.Links, response.Metadata, false, "", true)
 	if err != nil || !strings.Contains(body, `"packetSize": "512-2048"`) {
 		t.Fatalf("Xray JSON lost the packet size: body=%s err=%v", body, err)
 	}
