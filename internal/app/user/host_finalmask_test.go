@@ -143,7 +143,7 @@ func checkCurrentFinalMaskWithCore(t *testing.T, mask map[string]any) {
 		return
 	}
 	link := "ss://YWVzLTI1Ni1nY206c2VjcmV0@ss.example.com:8388#mask"
-	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: mask}}, false, "", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: mask}}, false, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -284,9 +284,6 @@ func applySubscriptionDefaults(settings *SubscriptionSettings) {
 	if settings.V2RaySubscriptionTemplate == "" {
 		settings.V2RaySubscriptionTemplate = defaultV2RaySubscriptionTemplate
 	}
-	if settings.V2RaySettingsTemplate == "" {
-		settings.V2RaySettingsTemplate = defaultV2RaySettingsTemplate
-	}
 	if settings.HappSubscriptionTemplate == "" {
 		settings.HappSubscriptionTemplate = defaultHappSubscriptionTemplate
 	}
@@ -298,9 +295,6 @@ func applySubscriptionDefaults(settings *SubscriptionSettings) {
 	}
 	if settings.SingBoxSettingsTemplate == "" {
 		settings.SingBoxSettingsTemplate = defaultSingBoxSettingsTemplate
-	}
-	if settings.MuxTemplate == "" {
-		settings.MuxTemplate = defaultMuxTemplate
 	}
 	if settings.SubscriptionPath == "" {
 		settings.SubscriptionPath = defaultSubscriptionPath

@@ -164,12 +164,10 @@ export interface SubscriptionTemplateSettings {
 	subscription_page_template: string;
 	home_page_template: string;
 	v2ray_subscription_template: string;
-	v2ray_settings_template: string;
 	happ_subscription_template: string;
 	incy_subscription_template: string;
 	singbox_subscription_template: string;
 	singbox_settings_template: string;
-	mux_template: string;
 	template_defaults?: Record<string, boolean>;
 	subscription_announce?: string;
 	subscription_announce_url?: string;
