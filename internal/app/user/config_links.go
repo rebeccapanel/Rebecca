@@ -1641,9 +1641,6 @@ func hysteriaShareLink(target configLinkTarget, remark, address string, inbound 
 		return "", fmt.Errorf("Hysteria share links require version 2; persisted version %d cannot be converted safely", version)
 	}
 	geckoPacketSize := jsonvalue.String(inbound["hysteria_gecko_packet_size"])
-	if geckoPacketSize != "" && geckoPacketSize != "512-1200" {
-		return "", fmt.Errorf("Hysteria Gecko packet size %q cannot be represented safely in the standard Hysteria 2 URI", geckoPacketSize)
-	}
 	params := make([]queryParam, 0, 12)
 	// fp, alpn, vcn and pcs are Rebecca/Xray TLS extensions, not native
 	// Hysteria 2 URI parameters. Keep them for Xray-aware consumers only.

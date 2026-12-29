@@ -570,12 +570,10 @@ const SUBSCRIPTION_TEMPLATE_FIELDS: {
 	{ key: "clash_subscription_template", label: "settings.subscriptions.clashTemplate" },
 	{ key: "clash_settings_template", label: "settings.subscriptions.clashSettingsTemplate" },
 	{ key: "v2ray_subscription_template", label: "settings.subscriptions.v2rayTemplate" },
-	{ key: "v2ray_settings_template", label: "settings.subscriptions.v2raySettingsTemplate" },
 	{ key: "happ_subscription_template", label: "settings.subscriptions.happTemplate" },
 	{ key: "incy_subscription_template", label: "settings.subscriptions.incyTemplate" },
 	{ key: "singbox_subscription_template", label: "settings.subscriptions.singboxTemplate" },
 	{ key: "singbox_settings_template", label: "settings.subscriptions.singboxSettingsTemplate" },
-	{ key: "mux_template", label: "settings.subscriptions.muxTemplate" },
 ];
 
 type TemplateFieldRowProps = {
@@ -617,12 +615,10 @@ const buildSubscriptionDefaults = (
 	subscription_page_template: settings?.subscription_page_template ?? "",
 	home_page_template: settings?.home_page_template ?? "",
 	v2ray_subscription_template: settings?.v2ray_subscription_template ?? "",
-	v2ray_settings_template: settings?.v2ray_settings_template ?? "",
 	happ_subscription_template: settings?.happ_subscription_template ?? "",
 	incy_subscription_template: settings?.incy_subscription_template ?? "",
 	singbox_subscription_template: settings?.singbox_subscription_template ?? "",
 	singbox_settings_template: settings?.singbox_settings_template ?? "",
-	mux_template: settings?.mux_template ?? "",
 	template_defaults: settings?.template_defaults ?? {},
 	subscription_announce: settings?.subscription_announce ?? "",
 	subscription_announce_url: settings?.subscription_announce_url ?? "",
@@ -749,12 +745,10 @@ const buildSubscriptionPayload = (
 	subscription_page_template: values.subscription_page_template.trim(),
 	home_page_template: values.home_page_template.trim(),
 	v2ray_subscription_template: values.v2ray_subscription_template.trim(),
-	v2ray_settings_template: values.v2ray_settings_template.trim(),
 	happ_subscription_template: values.happ_subscription_template.trim(),
 	incy_subscription_template: values.incy_subscription_template.trim(),
 	singbox_subscription_template: values.singbox_subscription_template.trim(),
 	singbox_settings_template: values.singbox_settings_template.trim(),
-	mux_template: values.mux_template.trim(),
 	template_defaults: values.template_defaults,
 	subscription_announce: values.subscription_announce?.trim() ?? "",
 	subscription_announce_url: values.subscription_announce_url?.trim() ?? "",
@@ -2000,7 +1994,7 @@ export const IntegrationSettingsPage = () => {
 															field.onChange({ ...(field.value || {}), [key]: checked })
 														}
 													>
-														<UiInput disabled={useDefault} {...subscriptionRegister(key as "mux_template")} />
+														<UiInput disabled={useDefault} {...subscriptionRegister(key)} />
 													</TemplateFieldRow>
 												);
 											}}

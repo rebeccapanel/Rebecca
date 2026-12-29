@@ -201,12 +201,10 @@ Rebecca تمپلیت‌های پیش‌فرض را داخل باینری پنل 
 | **Clash subscription template** («تمپلیت کلش») | خروجی اشتراک Clash/Mihomo | `clash/default.yml` |
 | **Clash settings template** («تمپلیت تنظیمات کلش») | خروجی تنظیمات Clash | `clash/settings.yml` |
 | **V2Ray subscription template** («تمپلیت V2Ray») | خروجی اشتراک V2Ray | `v2ray/default.json` |
-| **V2Ray settings template** («تمپلیت تنظیمات V2Ray») | خروجی تنظیمات V2Ray | `v2ray/settings.json` |
 | **Happ subscription template** («تمپلیت Happ») | خروجی اشتراک Happ | `v2ray/default.json` |
 | **Incy subscription template** («تمپلیت Incy») | خروجی اشتراک Incy | `v2ray/default.json` |
 | **Sing-box subscription template** («تمپلیت sing-box») | خروجی اشتراک Sing-box | `singbox/default.json` |
 | **Sing-box settings template** («تمپلیت تنظیمات sing-box») | خروجی تنظیمات Sing-box | `singbox/settings.json` |
-| **Mux template** («تمپلیت MUX») | خروجی پیکربندی Mux | `mux/default.json` |
 
 - سوییچ **روشن** (حالت پیش‌فرض همه تمپلیت‌ها): فیلد فایل غیرفعال است، پنل تمپلیت را از خود باینری می‌دهد و چیزی از دیسک نمی‌خواند. با هر آپدیت پنل، جدیدترین تمپلیت پیش‌فرض، از جمله تغییرات صفحه سابسکریپشن، بدون هیچ کار دستی اعمال می‌شود.
 - سوییچ **خاموش**: فیلد فایل قابل ویرایش می‌شود و پنل فایلی را که در فیلد تمپلیت نوشته‌اید از **Custom templates directory** می‌خواند. اگر آن فایل وجود نداشت، به تمپلیت داخل باینری برمی‌گردد.

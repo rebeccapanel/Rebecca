@@ -16,7 +16,37 @@ func defaultSubscriptionPlaceholderPolicy() SubscriptionPlaceholderPolicy {
 		ExpiredRemark:  "Subscription expired",
 		LimitedRemark:  "Traffic limit reached",
 		DisabledRemark: "Subscription disabled",
+		Warnings:       defaultSubscriptionWarnings(),
 	}
+}
+
+func defaultSubscriptionWarnings() *SubscriptionWarnings {
+	return &SubscriptionWarnings{
+		UsageRemark:  "{DATA_LEFT} of traffic left",
+		ExpiryRemark: "{DAYS_LEFT} days left",
+	}
+}
+
+func normalizeSubscriptionWarnings(warnings SubscriptionWarnings) (*SubscriptionWarnings, error) {
+	defaults := defaultSubscriptionWarnings()
+	warnings.UsageRemark = strings.TrimSpace(warnings.UsageRemark)
+	warnings.ExpiryRemark = strings.TrimSpace(warnings.ExpiryRemark)
+	if warnings.UsageRemark == "" {
+		warnings.UsageRemark = defaults.UsageRemark
+	}
+	if warnings.ExpiryRemark == "" {
+		warnings.ExpiryRemark = defaults.ExpiryRemark
+	}
+	if warnings.UsagePercent < 0 || warnings.UsagePercent > 99 {
+		return nil, fmt.Errorf("usage warning percent must be between 0 and 99")
+	}
+	if warnings.ExpiryDays < 0 || warnings.ExpiryDays > 365 {
+		return nil, fmt.Errorf("expiry warning days must be between 0 and 365")
+	}
+	if len(warnings.UsageRemark) > 255 || len(warnings.ExpiryRemark) > 255 {
+		return nil, fmt.Errorf("placeholder messages must be 255 characters or fewer")
+	}
+	return &warnings, nil
 }
 
 func normalizeSubscriptionPlaceholderPolicy(policy SubscriptionPlaceholderPolicy) (SubscriptionPlaceholderPolicy, error) {
@@ -36,7 +66,21 @@ func normalizeSubscriptionPlaceholderPolicy(policy SubscriptionPlaceholderPolicy
 	if len(policy.ExpiredRemark) > 255 || len(policy.LimitedRemark) > 255 || len(policy.DisabledRemark) > 255 {
 		return policy, fmt.Errorf("placeholder messages must be 255 characters or fewer")
 	}
+	if policy.Warnings != nil {
+		warnings, err := normalizeSubscriptionWarnings(*policy.Warnings)
+		if err != nil {
+			return policy, err
+		}
+		policy.Warnings = warnings
+	}
 	return policy, nil
+}
+
+func withSubscriptionWarnings(policy SubscriptionPlaceholderPolicy, fallback *SubscriptionWarnings) SubscriptionPlaceholderPolicy {
+	if policy.Warnings == nil {
+		policy.Warnings = fallback
+	}
+	return policy
 }
 
 func decodeSubscriptionPlaceholderPolicy(raw string) (SubscriptionPlaceholderPolicy, bool) {
@@ -75,7 +119,7 @@ func (r Repository) SubscriptionPlaceholderSettings(ctx context.Context, adminID
 			item.IsDefault = true
 			item.SubscriptionPlaceholderPolicy = defaultSubscriptionPlaceholderPolicy()
 			if policy, ok := decodeSubscriptionPlaceholderPolicy(raw); ok {
-				item.SubscriptionPlaceholderPolicy = policy
+				item.SubscriptionPlaceholderPolicy = withSubscriptionWarnings(policy, item.Warnings)
 			}
 			result = append(result, item)
 		}
@@ -110,10 +154,12 @@ WHERE COALESCE(a.status, '') != 'deleted'`
 		item.AdminID = &id
 		policy := defaultSubscriptionPlaceholderPolicy()
 		if configured, ok := decodeSubscriptionPlaceholderPolicy(serviceRaw); ok {
-			policy = configured
+			policy = withSubscriptionWarnings(configured, policy.Warnings)
 		}
 		if configured, ok := decodeSubscriptionPlaceholderPolicies(adminRaw)[strconv.FormatInt(item.ServiceID, 10)]; ok {
+			inherited := policy.Warnings
 			policy, _ = normalizeSubscriptionPlaceholderPolicy(configured)
+			policy = withSubscriptionWarnings(policy, inherited)
 		} else {
 			item.Inherited = true
 		}
@@ -128,6 +174,16 @@ func (r Repository) UpdateServiceSubscriptionPlaceholderSetting(ctx context.Cont
 	if err != nil {
 		return SubscriptionPlaceholderSetting{}, err
 	}
+	if policy.Warnings == nil {
+		var raw string
+		err := r.db.QueryRowContext(ctx, `SELECT COALESCE(subscription_placeholder_settings, '{}') FROM services WHERE id = ?`, serviceID).Scan(&raw)
+		if err != nil && err != sql.ErrNoRows {
+			return SubscriptionPlaceholderSetting{}, err
+		}
+		if stored, ok := decodeSubscriptionPlaceholderPolicy(raw); ok {
+			policy.Warnings = stored.Warnings
+		}
+	}
 	encoded, _ := json.Marshal(policy)
 	result, err := r.db.ExecContext(ctx, `UPDATE services SET subscription_placeholder_settings = ? WHERE id = ?`, string(encoded), serviceID)
 	if err != nil {
@@ -140,6 +196,7 @@ func (r Repository) UpdateServiceSubscriptionPlaceholderSetting(ctx context.Cont
 	if err := r.db.QueryRowContext(ctx, `SELECT name FROM services WHERE id = ?`, serviceID).Scan(&serviceName); err != nil {
 		return SubscriptionPlaceholderSetting{}, err
 	}
+	policy = withSubscriptionWarnings(policy, defaultSubscriptionWarnings())
 	return SubscriptionPlaceholderSetting{ServiceID: serviceID, ServiceName: serviceName, IsDefault: true, SubscriptionPlaceholderPolicy: policy}, nil
 }
 
@@ -184,6 +241,9 @@ WHERE a.id = ? AND s.id = ? AND COALESCE(a.status, '') != 'deleted'`
 			policy = defaultSubscriptionPlaceholderPolicy()
 		}
 	} else {
+		if policy.Warnings == nil {
+			policy.Warnings = policies[key].Warnings
+		}
 		policies[key] = policy
 	}
 	encodedPolicies, _ := json.Marshal(policies)
@@ -195,6 +255,11 @@ WHERE a.id = ? AND s.id = ? AND COALESCE(a.status, '') != 'deleted'`
 	if err := tx.Commit(); err != nil {
 		return SubscriptionPlaceholderSetting{}, err
 	}
+	inheritedWarnings := defaultSubscriptionWarnings()
+	if configured, ok := decodeSubscriptionPlaceholderPolicy(serviceRaw); ok && configured.Warnings != nil {
+		inheritedWarnings = configured.Warnings
+	}
+	policy = withSubscriptionWarnings(policy, inheritedWarnings)
 	return SubscriptionPlaceholderSetting{
 		AdminID: &adminID, AdminUsername: username, ServiceID: serviceID, ServiceName: serviceName, Inherited: inherit,
 		SubscriptionPlaceholderPolicy: policy,

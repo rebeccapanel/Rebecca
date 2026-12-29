@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"net/http/httptest"
 	"testing"
 
@@ -55,12 +56,10 @@ id INTEGER PRIMARY KEY AUTOINCREMENT,
 			subscription_page_template TEXT NOT NULL DEFAULT 'subscription/index.html',
 			home_page_template TEXT NOT NULL DEFAULT 'home/index.html',
 			v2ray_subscription_template TEXT NOT NULL DEFAULT 'v2ray/default.json',
-			v2ray_settings_template TEXT NOT NULL DEFAULT 'v2ray/settings.json',
 			happ_subscription_template TEXT NOT NULL DEFAULT 'v2ray/default.json',
 			incy_subscription_template TEXT NOT NULL DEFAULT 'v2ray/default.json',
 			singbox_subscription_template TEXT NOT NULL DEFAULT 'singbox/default.json',
 			singbox_settings_template TEXT NOT NULL DEFAULT 'singbox/settings.json',
-			mux_template TEXT NOT NULL DEFAULT 'mux/default.json',
 			client_routing_rules TEXT NOT NULL DEFAULT '[]',
 			subscription_placeholder_enabled INTEGER NOT NULL DEFAULT 0,
 			subscription_placeholder_remark TEXT NOT NULL DEFAULT 'disabled',
@@ -401,6 +400,20 @@ func TestSubscriptionPlaceholderSettingsRouteScopesAdminsAndServices(t *testing.
 	}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("owner update status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	for _, body := range []string{
+		`{"service_id":10,"enabled":true,"warnings":{"usage_percent":80,"expiry_days":3}}`,
+		`{"service_id":10,"enabled":true,"expired_remark":"Default expired","limited_remark":"Default limited","disabled_remark":"Default disabled"}`,
+	} {
+		rec = adminJSONRequest(t, server, http.MethodPut, "/api/settings/placeholders", ownerToken, body)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"usage_percent":80`) || !strings.Contains(rec.Body.String(), `"expiry_days":3`) {
+			t.Fatalf("warnings were not stored: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+	rec = adminJSONRequest(t, server, http.MethodPut, "/api/settings/placeholders", ownerToken, `{"service_id":10,"warnings":{"usage_percent":100}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid warning percent status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	sellerToken := adminBearerToken(t, server, "seller", "pass123")

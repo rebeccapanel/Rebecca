@@ -21,7 +21,7 @@ type usernameQuerier interface {
 const reassignedUsername = "Username has been reassigned. Use the user ID."
 
 // Legacy targets can use an old name until a different account claims it.
-// Deleted accounts still count as former owners, even after their name is reused.
+// The live account currently holding a name wins over deleted former owners.
 func legacyUserID(ctx context.Context, db usernameQuerier, username string) (int64, error) {
 	ids, err := legacyUserIDs(ctx, db, []string{username})
 	if err != nil {
@@ -41,29 +41,31 @@ func legacyUserIDs(ctx context.Context, db usernameQuerier, usernames []string) 
 	marks := placeholders(len(names))
 	args := append(stringArgs(names), stringArgs(names)...)
 	rows, err := db.QueryContext(ctx, `
-SELECT LOWER(u.username), u.id, u.status FROM users u WHERE LOWER(u.username) IN (`+marks+`)
+SELECT LOWER(u.username), u.id, u.status, 1 FROM users u WHERE LOWER(u.username) IN (`+marks+`)
 UNION ALL
-SELECT h.username, h.user_id, COALESCE(u.status, 'deleted') FROM user_username_history h
+SELECT h.username, h.user_id, COALESCE(u.status, 'deleted'), 0 FROM user_username_history h
 LEFT JOIN users u ON u.id = h.user_id WHERE h.username IN (`+marks+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	owners := make(map[string]int64, len(names))
-	active := make(map[string]int64, len(names))
+	owners := make(map[string]map[int64]bool, len(names))
+	current := make(map[string]int64, len(names))
 	for rows.Next() {
 		var name, status string
 		var id int64
-		if err := rows.Scan(&name, &id, &status); err != nil {
+		var holds int
+		if err := rows.Scan(&name, &id, &status, &holds); err != nil {
 			return nil, err
 		}
-		if owner := owners[name]; owner != 0 && owner != id {
-			return nil, clientError(http.StatusConflict, reassignedUsername)
+		live := status != string(UserStatusDeleted)
+		if owners[name] == nil {
+			owners[name] = map[int64]bool{}
 		}
-		owners[name] = id
-		if status != string(UserStatusDeleted) {
-			active[name] = id
+		owners[name][id] = live
+		if live && holds == 1 {
+			current[name] = id
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -72,9 +74,31 @@ LEFT JOIN users u ON u.id = h.user_id WHERE h.username IN (`+marks+`)`, args...)
 	// Include zero for missing names so an explicit filter never becomes all users.
 	ids := make([]int64, 0, len(names))
 	for _, name := range names {
-		ids = append(ids, active[name])
+		id, err := resolveUsernameOwner(owners[name], current[name])
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+func resolveUsernameOwner(owners map[int64]bool, current int64) (int64, error) {
+	var only int64
+	live := 0
+	for id, alive := range owners {
+		if alive {
+			live++
+			only = id
+		}
+	}
+	switch {
+	case live == 0:
+		return 0, nil
+	case live == 1 && (len(owners) == 1 || only == current):
+		return only, nil
+	}
+	return 0, clientError(http.StatusConflict, reassignedUsername)
 }
 
 func (r Repository) beginUsernameMutation(ctx context.Context) (*sql.Tx, error) {
