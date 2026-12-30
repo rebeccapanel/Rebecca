@@ -61,7 +61,7 @@ import {
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { SiMullvad, SiNordvpn, SiTorproject } from "react-icons/si";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { fetch as apiFetch, getAPIErrorMessage } from "service/http";
 import psiphonIconUrl from "../assets/brands/psiphon.png";
@@ -656,6 +656,7 @@ export const CoreSettingsPage: FC = () => {
 	const onEditingCore = useDashboard((state) => state.onEditingCore);
 	const canManageXraySettings =
 		getUserIsSuccess && Boolean(userData.permissions?.sections.xray);
+	const queryClient = useQueryClient();
 	const [selectedTarget, setSelectedTarget] = useState(requestedTarget);
 	useEffect(() => setSelectedTarget(requestedTarget), [requestedTarget]);
 	const [pendingPropagations, setPendingPropagations] = useState<
@@ -1203,7 +1204,7 @@ export const CoreSettingsPage: FC = () => {
 		);
 	};
 
-	const handleOnSave = form.handleSubmit(({ config: submittedConfig }: any) => {
+	const handleOnSave = form.handleSubmit(async ({ config: submittedConfig }: any) => {
 		const nextConfig = JSON.parse(JSON.stringify(submittedConfig || {}));
 		if (!dnsEnabledState) {
 			delete nextConfig.dns;
@@ -1211,13 +1212,31 @@ export const CoreSettingsPage: FC = () => {
 		} else if (!nextConfig.dns) {
 			nextConfig.dns = createDefaultDnsConfig();
 		}
-		updateConfig(nextConfig, selectedTarget)
+		const operations = pendingPropagations.filter(op => op.source === selectedTarget);
+		if (initialConfigStringRef.current.includes('"vlessRoute"') || operations.length) {
+			try {
+				const changes = await apiFetch<Array<{host: string; target: string; id: number; missing: boolean}>>(
+					"/core/config/vless-impact",
+					{ method: "POST", body: {target: selectedTarget, config: nextConfig, operations} },
+				);
+				if (changes.length) {
+					const lines = changes.map(row =>
+						[row.target, row.host, row.id, t(row.missing ? "vr.missing" : "vr.changed")].join(" · "),
+					);
+					if (!window.confirm([t("vr.confirm"), ...lines].join("\n"))) return;
+				}
+			} catch {
+				if (!window.confirm(t("vr.previewFailed"))) return;
+			}
+		}
+		return updateConfig(nextConfig, selectedTarget)
 			.then(async () => {
 				form.reset({ config: nextConfig });
 				initialConfigStringRef.current = serializeConfig(nextConfig);
 				setDnsEnabledState(Boolean(nextConfig.dns));
 				toast.success(t("core.successMessage"), { duration: 3000 });
 				const summary = await applyPendingPropagations();
+				void queryClient.invalidateQueries({queryKey: ["vless-routes"]});
 				if (summary.applied + summary.skipped + summary.failed > 0) {
 					toast(t("pages.xray.propagate.summary", summary), { duration: 5000 });
 				}

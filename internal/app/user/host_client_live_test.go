@@ -181,8 +181,8 @@ func testHostClientLoopback(t *testing.T, binary, transport string) {
 			inbound,
 		},
 		"outbounds": []any{outbound, map[string]any{"tag": "local", "protocol": "freedom", "settings": map[string]any{
-			"redirect": target.String(),
-			"firewall": []any{map[string]any{"action": "allow", "ip": []string{target.IP.String()}, "port": target.Port}},
+			"redirect":   target.String(),
+			"finalRules": []any{map[string]any{"action": "allow", "ip": []string{target.IP.String()}, "port": target.Port}},
 		}}},
 		"routing": map[string]any{"rules": []any{map[string]any{"inboundTag": []string{"receiver"}, "outboundTag": "local"}}},
 	}
@@ -261,8 +261,8 @@ func configureVisionDatagramTest(t *testing.T, config map[string]any) func() {
 	})
 	config["outbounds"] = append(config["outbounds"].([]any), map[string]any{
 		"tag": "udp-local", "protocol": "freedom", "settings": map[string]any{
-			"redirect": target.String(),
-			"firewall": []any{map[string]any{"action": "allow", "ip": []string{target.IP.String()}, "port": target.Port}},
+			"redirect":   target.String(),
+			"finalRules": []any{map[string]any{"action": "allow", "ip": []string{target.IP.String()}, "port": target.Port}},
 		},
 	})
 	routing := mapValue(config["routing"])

@@ -21,6 +21,8 @@ func TestRoutesMatchProtectedGroups(t *testing.T) {
 		"/api/inbounds/vless-in",
 		"/api/inbounds/vless-in/usage/reset",
 		"/api/hosts/certificate-fingerprint",
+		"/api/hosts/vless-routes",
+		"/api/core/config/vless-impact",
 		"/api/hosts/1/status",
 		"/api/settings",
 		"/api/settings/telegram",

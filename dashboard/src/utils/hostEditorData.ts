@@ -350,6 +350,7 @@ export const switchHostInbound = (
 			}
 		}
 		delete settings.clientEncryption;
+		if (inbound.protocol !== "vless") delete settings.vlessRoutes;
 		if (inbound.protocol !== "vmess") delete settings.vmessSecurity;
 		if (inbound.protocol !== "masque") delete settings.remoteDNS;
 		if (!["vmess", "vless"].includes(inbound.protocol)) delete settings.mux;

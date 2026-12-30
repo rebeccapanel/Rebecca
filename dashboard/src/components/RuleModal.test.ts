@@ -34,3 +34,8 @@ describe("routing rule form", () => {
 		expect(formValuesToRule(values)).toEqual({ type: "field", outboundTag: "direct" });
 	});
 });
+
+it("preserves numeric VLESS route zero when editing JSON rules", () => {
+	const values = ruleToFormValues({ vlessRoute: 0, outboundTag: "local" });
+	expect(formValuesToRule(values).vlessRoute).toBe("0");
+});

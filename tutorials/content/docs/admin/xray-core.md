@@ -276,6 +276,21 @@ The Domains, IP Addresses, Source, and Local IP fields offer a ready-made sugges
 
 The panel's ready-made `geosite:` suggestions: `category-ads` (common advertising domains), `category-ads-all` (advertising domains and their trackers), `category-ai-!cn`, `category-ai-cn`, `cn`, `apple`, `google`, `google@cn`, `microsoft`, `facebook`, `twitter`, `telegram`, `geolocation-cn`, `geolocation-!cn`, `tld-cn`, `tld-!cn`. For `geoip:`: `cn` and `private` (private and loopback addresses), plus both negated with `!geoip:`. These are only suggestions; any category present in your node's geo files (for example `geoip:ir`, if it exists in the geoip file) can be typed, and a category missing from the file makes the core error at runtime. `ext:` files must also exist on the node itself at the path the core expects; the panel does not upload them.
 
+### VLESS route IDs
+
+For a VLESS inbound tagged `entry`, place these rules before any general rule that would already match. Replace both destination tags with existing outbounds. A rule can use `balancerTag` instead of `outboundTag`.
+
+```json
+[
+  {"inboundTag":["entry"],"vlessRoute":"1","outboundTag":"de-out"},
+  {"inboundTag":["entry"],"vlessRoute":"14","outboundTag":"fi-out"}
+]
+```
+
+Select 1 and 14 on the host. Xray reads the third UUID group in hexadecimal, so decimal 14 becomes `000e`. Users can change these bytes. Do not rely on route IDs for access control. Existing UUIDs also have a third group, so global or broad rules may catch older links.
+
+Before saving, the dashboard warns about affected hosts. Removing a rule keeps their IDs and links. Traffic may use another rule or the default exit. Review the order and additional conditions on each target. See [Xray routing](https://github.com/XTLS/Xray-docs-next/blob/main/docs/en/config/routing.md#ruleobject).
+
 ### Managing rules
 
 | Task | How |

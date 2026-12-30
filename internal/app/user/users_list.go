@@ -402,8 +402,16 @@ func (r Repository) usersRows(ctx context.Context, filter usersFilter, req Users
 	u.subscription_token,
 	u.subscription_revision,
 	u.flow,
-	u.on_hold_expire_duration` + usersRowsFromSQL() + filter.whereSQL() + " ORDER BY " + usersOrderSQL(req.Sort)
+	u.on_hold_expire_duration` + usersRowsFromSQL() + filter.whereSQL() + " ORDER BY "
 	args := append([]any{cutoff, cutoff, cutoff, cutoff, cutoff, cutoff}, filter.args...)
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Search)), "vless://") {
+		ids, _ := extractConfigIdentifiers(req.Search)
+		for id := range ids {
+			query += "CASE WHEN u.credential_key=? OR EXISTS (SELECT 1 FROM user_credentials p WHERE p.user_id=u.id AND p.type='vless' AND LOWER(p.settings) LIKE ?) THEN 0 ELSE 1 END, "
+			args = append(args, strings.ReplaceAll(id, "-", ""), "%"+id+"%")
+		}
+	}
+	query += usersOrderSQL(req.Sort)
 	if req.Offset != nil {
 		limit := int64(9223372036854775807)
 		if req.Limit != nil {
@@ -669,6 +677,18 @@ func (r Repository) addUsersSearchFilter(filter *usersFilter, search string, opt
 		}
 	}
 
+	// VLESS route IDs replace the third UUID group after masking. Keep
+	// this fuzzy match scoped to VLESS links and return all ambiguous hits.
+	if err == nil && strings.HasPrefix(strings.ToLower(strings.TrimSpace(search)), "vless://") {
+		for id := range configUUIDs {
+			key, e := uuidToKey(id, masks["vless"])
+			if e != nil || len(key) != 32 {
+				continue
+			}
+			clauses = append(clauses, "EXISTS (SELECT 1 FROM user_credentials p WHERE p.user_id=u.id AND p.type='vless' AND (u.credential_key LIKE ? OR LOWER(p.settings) LIKE ?))")
+			args = append(args, key[:12]+"____"+key[16:], "%"+id[:14]+"____"+id[18:]+"%")
+		}
+	}
 	if len(keyCandidates) > 0 {
 		values := mapKeys(keyCandidates)
 		clauses = append(clauses, "u.credential_key IN ("+placeholders(len(values))+")")
@@ -765,6 +785,13 @@ func extractConfigIdentifiers(value string) (map[string]struct{}, map[string]str
 		return uuids, passwords
 	}
 	if lowerHasScheme(lower, "vless") {
+		// Shadowrocket encodes encryption:uuid@host:port as the entire authority.
+		if userInfo == "" {
+			if decoded, err := base64.RawURLEncoding.DecodeString(parsed.Host); err == nil {
+				credentials, _, _ := strings.Cut(string(decoded), "@")
+				_, userInfo, _ = strings.Cut(credentials, ":")
+			}
+		}
 		if id, ok := sanitizeUUID(userInfo); ok {
 			uuids[id] = struct{}{}
 		}

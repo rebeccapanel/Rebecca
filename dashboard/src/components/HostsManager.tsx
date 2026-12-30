@@ -1,3 +1,4 @@
+import { VlessRoutesEditor } from "./VlessRoutesEditor";
 import { TagChips } from "components/labels/TagChips";
 import { TagFilterButton } from "components/labels/TagFilterButton";
 import {
@@ -740,6 +741,18 @@ const HostForm: FC<HostFormProps> = ({
 							) : null}
 						</div>
 					</FormField>
+					{inboundProtocol === "vless" && validSettings && (
+						<VlessRoutesEditor
+							key={inboundTag}
+							inboundTag={inboundTag}
+							value={clientSettings.vlessRoutes}
+							remark={data.remark || data.address}
+							ports={String(data.port || selectedInbound?.port || "")}
+							onChange={(routes) => onChange("client_settings", JSON.stringify(
+								setClientOption(clientSettings, "vlessRoutes", routes.length ? routes : undefined), null, 2,
+							))}
+						/>
+					)}
 					<FormField label={t("tags.title")} className="md:col-span-2">
 						<TagsSelect
 							value={data.tags ?? []}
