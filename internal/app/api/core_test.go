@@ -343,6 +343,9 @@ func TestOutboundAddressDetection(t *testing.T) {
 		outbound map[string]any
 		want     bool
 	}{
+		"masque":   {outbound: map[string]any{"protocol": "masque", "settings": map[string]any{"address": "localhost"}}, want: true},
+		"hysteria": {outbound: map[string]any{"protocol": "hysteria", "settings": map[string]any{"address": "localhost"}}, want: true},
+		"dns":      {outbound: map[string]any{"protocol": "dns", "settings": map[string]any{"rewriteAddress": "localhost"}}, want: true},
 		"freedom": {
 			outbound: map[string]any{"protocol": "freedom", "settings": map[string]any{}},
 			want:     false,

@@ -63,6 +63,10 @@ class ObjectUtil {
 
 export const Protocols = Object.freeze({
 	Freedom: "freedom",
+	Direct: "direct",
+	Block: "block",
+	Loopback: "loopback",
+	Masque: "masque",
 	Blackhole: "blackhole",
 	DNS: "dns",
 	VMess: "vmess",
@@ -387,8 +391,8 @@ export class XHTTPStreamSettings extends CommonClass {
 	scMinPostsIntervalMs: string;
 	xmux: {
 		maxConcurrency: string;
-		maxConnections: number;
-		cMaxReuseTimes: number;
+		maxConnections: number | string;
+		cMaxReuseTimes: number | string;
 		hMaxRequestTimes: string;
 		hMaxReusableSecs: string;
 		hKeepAlivePeriod: number;
@@ -400,7 +404,7 @@ export class XHTTPStreamSettings extends CommonClass {
 		mode = "",
 		noGRPCHeader = false,
 		scMinPostsIntervalMs = "30",
-		xmux = {
+		xmux: XHTTPStreamSettings["xmux"] = {
 			maxConcurrency: "16-32",
 			maxConnections: 0,
 			cMaxReuseTimes: 0,
@@ -416,7 +420,8 @@ export class XHTTPStreamSettings extends CommonClass {
 		this.noGRPCHeader = Boolean(noGRPCHeader);
 		this.scMinPostsIntervalMs = scMinPostsIntervalMs ?? "30";
 		this.xmux = {
-			maxConcurrency: xmux?.maxConcurrency ?? "16-32",
+			maxConcurrency:
+				xmux?.maxConcurrency ?? (xmux?.maxConnections ? "0" : "16-32"),
 			maxConnections: xmux?.maxConnections ?? 0,
 			cMaxReuseTimes: xmux?.cMaxReuseTimes ?? 0,
 			hMaxRequestTimes: xmux?.hMaxRequestTimes ?? "600-900",
@@ -530,7 +535,7 @@ export class RealityStreamSettings extends CommonClass {
 
 	static override fromJson(json: any = {}): RealityStreamSettings {
 		return new RealityStreamSettings(
-			json?.publicKey ?? "",
+			json?.password ?? json?.publicKey ?? "",
 			json?.fingerprint ?? "",
 			json?.serverName ?? "",
 			json?.shortId ?? "",
@@ -618,7 +623,7 @@ export class HysteriaStreamSettings extends CommonClass {
 		super();
 		this.version = Number(version) || 2;
 		this.auth = auth ?? "";
-		this.udpIdleTimeout = Number(udpIdleTimeout) || 60;
+		this.udpIdleTimeout = Number(udpIdleTimeout ?? 60);
 		this.masquerade = masquerade;
 	}
 
@@ -635,7 +640,7 @@ export class HysteriaStreamSettings extends CommonClass {
 		return {
 			version: this.version || 2,
 			auth: ObjectUtil.isEmpty(this.auth) ? undefined : this.auth,
-			udpIdleTimeout: this.udpIdleTimeout || 60,
+			udpIdleTimeout: this.udpIdleTimeout ?? 60,
 			masquerade:
 				this.masquerade && Object.keys(this.masquerade).length
 					? this.masquerade
@@ -644,6 +649,20 @@ export class HysteriaStreamSettings extends CommonClass {
 	}
 }
 
+export function normalizeNetwork(value = "tcp"): string {
+	switch (value.toLowerCase()) {
+		case "raw":
+			return "tcp";
+		case "mkcp":
+			return "kcp";
+		case "websocket":
+			return "ws";
+		case "splithttp":
+			return "xhttp";
+		default:
+			return value.toLowerCase();
+	}
+}
 export class StreamSettings extends CommonClass {
 	network: string;
 	security: string;
@@ -705,16 +724,18 @@ export class StreamSettings extends CommonClass {
 
 	static override fromJson(json: any = {}): StreamSettings {
 		return new StreamSettings(
-			json?.method ?? json?.network ?? "tcp",
+			normalizeNetwork(json?.method ?? json?.network),
 			json?.security ?? "none",
 			TlsStreamSettings.fromJson(json?.tlsSettings),
 			RealityStreamSettings.fromJson(json?.realitySettings),
-			TcpStreamSettings.fromJson(json?.tcpSettings),
+			TcpStreamSettings.fromJson(json?.rawSettings ?? json?.tcpSettings),
 			KcpStreamSettings.fromJson(json?.kcpSettings),
 			WsStreamSettings.fromJson(json?.wsSettings),
 			GrpcStreamSettings.fromJson(json?.grpcSettings),
 			HttpUpgradeStreamSettings.fromJson(json?.httpupgradeSettings),
-			XHTTPStreamSettings.fromJson(json?.xhttpSettings),
+			XHTTPStreamSettings.fromJson(
+				json?.xhttpSettings ?? json?.splithttpSettings,
+			),
 			HysteriaStreamSettings.fromJson(json?.hysteriaSettings),
 			SockoptStreamSettings.fromJson(json?.sockopt),
 		);
@@ -819,76 +840,39 @@ export class Outbound extends CommonClass {
 	}
 
 	canEnableTls(): boolean {
-		if (
-			![
-				Protocols.VMess,
-				Protocols.VLESS,
-				Protocols.Trojan,
-				Protocols.Shadowsocks,
-				Protocols.Hysteria,
-			].includes(this.protocol as any)
-		) {
-			return false;
-		}
-		if (this.protocol === Protocols.Hysteria) {
-			return this.stream.network === "hysteria";
-		}
-		return ["tcp", "ws", "http", "grpc", "httpupgrade", "xhttp"].includes(
-			this.stream.network,
+		return this.canEnableStream();
+	}
+	canEnableTlsFlow(): boolean {
+		return this.protocol === Protocols.VLESS && this.stream.network === "tcp";
+	}
+	canEnableReality(): boolean {
+		return (
+			this.canEnableStream() &&
+			["tcp", "grpc", "xhttp"].includes(this.stream.network)
 		);
 	}
-
-	canEnableTlsFlow(): boolean {
-		if (this.stream.security !== "none" && this.stream.network === "tcp") {
-			return this.protocol === Protocols.VLESS;
-		}
-		return false;
-	}
-
-	canEnableReality(): boolean {
-		if (![Protocols.VLESS, Protocols.Trojan].includes(this.protocol as any))
-			return false;
-		return ["tcp", "http", "grpc", "xhttp"].includes(this.stream.network);
-	}
-
 	canEnableStream(): boolean {
 		return [
-			Protocols.VMess,
-			Protocols.VLESS,
-			Protocols.Trojan,
-			Protocols.Shadowsocks,
-			Protocols.Hysteria,
-		].includes(this.protocol as any);
+			"vmess",
+			"vless",
+			"trojan",
+			"shadowsocks",
+			"hysteria",
+			"http",
+			"socks",
+			"masque",
+		].includes(this.protocol);
 	}
-
 	canEnableMux(): boolean {
-		if (
-			this.settings &&
-			typeof this.settings === "object" &&
-			"flow" in (this.settings as Record<string, unknown>)
-		) {
-			const flow = (this.settings as Record<string, unknown>).flow as
-				| string
-				| undefined;
-			if (flow && flow.length > 0) {
-				if (this.mux) this.mux.enabled = false;
-				return false;
-			}
-		}
-		if (this.stream.network === "xhttp") {
-			if (this.mux) this.mux.enabled = false;
-			return false;
-		}
 		return [
-			Protocols.VMess,
-			Protocols.VLESS,
-			Protocols.Trojan,
-			Protocols.Shadowsocks,
-			Protocols.HTTP,
-			Protocols.Socks,
-		].includes(this.protocol as any);
+			"vmess",
+			"vless",
+			"trojan",
+			"shadowsocks",
+			"http",
+			"socks",
+		].includes(this.protocol);
 	}
-
 	hasVnext(): boolean {
 		return [Protocols.VMess, Protocols.VLESS].includes(this.protocol as any);
 	}
@@ -1222,8 +1206,10 @@ export class Outbound extends CommonClass {
 
 		static getSettings(protocol: string): CommonClass | null {
 			switch (protocol) {
+				case Protocols.Direct:
 				case Protocols.Freedom:
 					return new Outbound.FreedomSettings();
+				case Protocols.Block:
 				case Protocols.Blackhole:
 					return new Outbound.BlackholeSettings();
 				case Protocols.DNS:
@@ -1251,8 +1237,10 @@ export class Outbound extends CommonClass {
 
 		static fromProtocol(protocol: string, json: any): CommonClass | null {
 			switch (protocol) {
+				case Protocols.Direct:
 				case Protocols.Freedom:
 					return Outbound.FreedomSettings.fromJson(json);
+				case Protocols.Block:
 				case Protocols.Blackhole:
 					return Outbound.BlackholeSettings.fromJson(json);
 				case Protocols.DNS:
@@ -1475,6 +1463,13 @@ export class Outbound extends CommonClass {
 		}
 
 		static override fromJson(json: any = {}) {
+			if (json?.address != null)
+				return new Outbound.VmessSettings(
+					json.address,
+					json.port,
+					json.id,
+					json.security,
+				);
 			if (ObjectUtil.isArrEmpty(json?.vnext))
 				return new Outbound.VmessSettings();
 			const server = json.vnext[0];
@@ -1569,6 +1564,12 @@ export class Outbound extends CommonClass {
 		}
 
 		static override fromJson(json: any = {}) {
+			if (json?.address != null)
+				return new Outbound.TrojanSettings(
+					json.address,
+					json.port,
+					json.password,
+				);
 			if (ObjectUtil.isArrEmpty(json?.servers))
 				return new Outbound.TrojanSettings();
 			const server = json.servers[0];
@@ -1621,6 +1622,16 @@ export class Outbound extends CommonClass {
 		}
 
 		static override fromJson(json: any = {}) {
+			if (json?.address != null)
+				return new Outbound.ShadowsocksSettings(
+					json.address,
+					json.port,
+					json.password,
+					json.method,
+					json.ivCheck,
+					json.uot,
+					json.UoTVersion,
+				);
 			let servers = json?.servers;
 			if (ObjectUtil.isArrEmpty(servers)) servers = [{}];
 			const server = servers[0];
@@ -1696,6 +1707,13 @@ export class Outbound extends CommonClass {
 		}
 
 		static override fromJson(json: any = {}) {
+			if (json?.address != null)
+				return new Outbound.SocksSettings(
+					json.address,
+					json.port,
+					json.user,
+					json.pass,
+				);
 			let servers = json?.servers;
 			if (ObjectUtil.isArrEmpty(servers)) servers = [{ users: [{}] }];
 			const server = servers[0];
@@ -1739,6 +1757,13 @@ export class Outbound extends CommonClass {
 		}
 
 		static override fromJson(json: any = {}) {
+			if (json?.address != null)
+				return new Outbound.HttpSettings(
+					json.address,
+					json.port,
+					json.user,
+					json.pass,
+				);
 			let servers = json?.servers;
 			if (ObjectUtil.isArrEmpty(servers)) servers = [{ users: [{}] }];
 			const server = servers[0];

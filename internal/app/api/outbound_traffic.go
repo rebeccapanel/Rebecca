@@ -420,7 +420,7 @@ func outboundConfigID(outbound map[string]any) string {
 
 func outboundAddressPort(protocol string, outbound map[string]any) (string, *int64) {
 	switch strings.ToLower(strings.TrimSpace(protocol)) {
-	case "vmess", "vless", "trojan", "shadowsocks", "socks", "http", "hysteria":
+	case "vmess", "vless", "trojan", "shadowsocks", "socks", "http", "hysteria", "masque":
 		server := xrayconfig.OutboundServerSettings(outbound)
 		return stringFromAny(server["address"]), int64PtrFromAny(server["port"])
 	default:
