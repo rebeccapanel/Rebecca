@@ -52,9 +52,10 @@ type Pair struct {
 // HostOptions contains raw choices before wildcard or variable substitution.
 // No SNIs means that explicit routes select only an address.
 type HostOptions struct {
-	Addresses []string
-	SNIs      []string
-	PortCount int
+	Addresses  []string
+	SNIs       []string
+	PortCount  int
+	RouteCount int
 }
 
 // Normalize validates an explicit replacement list in input order. An omitted

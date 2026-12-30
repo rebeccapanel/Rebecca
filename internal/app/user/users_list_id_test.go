@@ -31,6 +31,10 @@ func TestUsersListSearchMatchesDatabaseUserID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := db.Exec(`CREATE TABLE user_credentials (user_id INTEGER,type TEXT,settings TEXT);
+ INSERT INTO user_credentials VALUES(7,'vless','{"id":"11111111-1111-4111-8111-111111111111"}'),(3558,'vmess','{"id":"11111111-1111-4111-8111-111111111111"}')`); err != nil {
+		t.Fatal(err)
+	}
 	repo := NewRepository(db, "sqlite")
 	usernames := func(search string) []string {
 		req := UsersListRequest{Search: search}
@@ -47,6 +51,9 @@ func TestUsersListSearchMatchesDatabaseUserID(t *testing.T) {
 			names = append(names, row.item.Username)
 		}
 		return names
+	}
+	if got := usernames("vless://11111111-1111-000e-8111-111111111111@example.org:443"); len(got) != 1 || got[0] != "beta" {
+		t.Fatalf("routed link returned %v", got)
 	}
 	if got := usernames("3558"); len(got) != 1 || got[0] != "alpha" {
 		t.Fatalf("numeric search should match the database user ID, got %v", got)

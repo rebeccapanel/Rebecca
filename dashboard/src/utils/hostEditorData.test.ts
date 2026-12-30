@@ -199,3 +199,11 @@ describe("changing inbound and applying defaults", () => {
 		expect(buildInboundPayload(hosts, ["A"], [inbound]).A).toEqual([wire]);
 	});
 });
+
+it("retains route choices between VLESS inbounds and clears them for VMess", () => {
+	const data = { ...EMPTY_HOST_DATA, client_settings: '{"vlessRoutes":[{"id":0}]}' };
+	const next = switchHostInbound(data, { ...inbound, value: "B" }, inbound);
+	expect(JSON.parse(next.client_settings).vlessRoutes).toEqual([{id:0}]);
+	const vmess = switchHostInbound(data, { ...inbound, value: "C", protocol: "vmess" }, inbound);
+	expect(JSON.parse(vmess.client_settings).vlessRoutes).toBeUndefined();
+});

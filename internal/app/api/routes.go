@@ -165,6 +165,7 @@ func (s *Server) registerCoreRoutes(r chi.Router) {
 func (s *Server) registerConfigRoutes(r chi.Router) {
 	r.HandleFunc("/core/config/targets/*", s.requireSudo(s.handleCoreConfigTargetPath))
 	r.HandleFunc("/core/config/targets", s.requireSudo(s.handleCoreConfigTargets))
+	r.HandleFunc("/core/config/vless-impact", s.requireSudo(s.handleVLESSImpact))
 	r.HandleFunc("/core/config/propagate/preview", s.requireSudo(s.handleCoreConfigPropagatePreview))
 	r.HandleFunc("/core/config/propagate", s.requireSudo(s.handleCoreConfigPropagate))
 	r.HandleFunc("/core/config", s.requireSudo(s.handleCoreConfig))
@@ -177,6 +178,7 @@ func (s *Server) registerInboundHostRoutes(r chi.Router) {
 	r.HandleFunc("/inbounds/*", s.requireSudo(s.handleInboundPath))
 	r.HandleFunc("/inbounds", s.handleInboundsRootEntry)
 	r.HandleFunc("/hosts/certificate-fingerprint", s.requireAdmin(s.handleHostCertificateFingerprint))
+	r.HandleFunc("/hosts/vless-routes", s.requireAdmin(s.handleHostVLESSRoutes))
 	r.HandleFunc("/hosts/*", s.requireAdmin(s.handleHostStatusPath))
 	r.HandleFunc("/hosts", s.requireAdmin(s.handleHostsRoot))
 }

@@ -34,6 +34,13 @@ func CompositeHostOptions(host Host, inbound ResolvedInbound) (compositehost.Hos
 		Addresses: normalizeHostOptionList(append([]string{host.Address}, host.AddressOptions...)),
 		PortCount: len(ports),
 	}
+	if protocol == "vless" {
+		routes, err := parseVLESSRoutes(host.ClientSettings["vlessRoutes"])
+		if err != nil {
+			return options, err
+		}
+		options.RouteCount = len(routes)
+	}
 	security := jsonvalue.FirstNonEmpty(normalizedHostSecurity(host.Security), inbound["tls"])
 	if security == "tls" || security == "reality" || protocol == "hysteria" {
 		base := hostOverrideList(host.SNI, joinStringList(inbound["sni"]))

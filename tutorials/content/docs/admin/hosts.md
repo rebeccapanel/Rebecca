@@ -5,7 +5,7 @@ description: "Create host entries that turn an inbound into the address, port, S
 adminOnly: true
 ---
 
-A **host** is the client-facing view of one inbound. The inbound owns the server side — protocol, transport, listening port, TLS/REALITY keys and certificates, and the credentials a user authenticates with. The host owns what the client is told to connect to: the public **Address** and **Port**, the display name (**Remark**), and optional per-host overrides such as **SNI**, **Request Host**, **Path**, **ALPN**, **Fingerprint**, FinalMask, and client tuning. One inbound can have many hosts — for example one per domain, CDN, entry server, or forwarded port — and each host becomes at most one config per user in a subscription.
+A **host** is the client-facing view of one inbound. The inbound owns the server side — protocol, transport, listening port, TLS/REALITY keys and certificates, and the credentials a user authenticates with. The host owns what the client is told to connect to: the public **Address** and **Port**, the display name (**Remark**), and optional per-host overrides such as **SNI**, **Request Host**, **Path**, **ALPN**, **Fingerprint**, FinalMask, and client tuning. One inbound can have many hosts — for example one per domain, CDN, entry server, or forwarded port — and each host can produce several links for one account.
 
 Creating a host alone gives it to nobody. A user receives a host only when all of these are true:
 
@@ -206,6 +206,22 @@ For VMess, **VMess Client Encryption** offers Inherit / `auto` / `aes-128-gcm` /
 
 Header names must be valid HTTP field names and cannot be `Host` (use **Request Host**); header values cannot contain line breaks. Most tuning requires Xray JSON output — ordinary share links cannot carry it; the exceptions exported in supported links are ECH, cipher suites, VMess encryption, and gRPC mode. TLS fingerprint emulation may override cipher suites, curves, and version preferences in the client. Optional features such as Happy Eyeballs need client-core support.
 
+## VLESS Routing
+
+Create rules in Xray Routing Rules first. For example, send ID 1 to `de-out` and 14 to `fi-out`. Select the matching VLESS inbound on the host. Find a rule by ID or destination, or type the desired number and choose **Add**. For a range such as 10–20, add a specific number. Use the arrows to reorder entries. Removing every entry restores the original UUID.
+
+Set Remark to `{ROUTE_NAME} · {ROUTE_ID}`. An optional display name overrides the automatic outbound or balancer tag. Clear the name to restore automatic naming. If several destinations match or none is known, the automatic name is `Route 14` for ID 14. `{ROUTE_TAG}` is the unambiguous tag or an empty string. These variables apply to routed links. Tags used in remarks are visible to subscribers.
+
+For the host entry in `PUT /api/hosts`, merge the following object with its other client settings.
+
+```json
+{"client_settings":{"vlessRoutes":[{"id":1},{"id":14,"name":"🇫🇮 Finland"}]}}
+```
+
+IDs are unique integers from 0 to 65535. ID 0 explicitly writes `0000`. An empty list leaves the UUID unchanged. Each selected route produces a link per effective port, all sharing the account quota and expiration. Two routes on ports 443 and 8443 produce four links. A composite group can have at most 32 expanded outbounds including address and SNI choices.
+
+Confirm support on every participating node before rollout. Local tests covered Xray 26.9.9 and 26.11.9. To revert, remove the host selections and refresh subscriptions. Previously imported links remain on devices until refreshed.
+
 ## Remark variables
 
 The remark can contain variables that are substituted for each user when the subscription is generated; the info button beside **Remark**, **Address**, and **Request Host** lists them. The same variables also work in **Address**, **SNI**, **Request Host**, and **Path**. Fifteen variables are offered:
@@ -242,7 +258,7 @@ For example, `Germany — {DATA_LEFT} left` shows each user their own remaining 
 
 ## How a host becomes subscription links
 
-When a subscription (or the user's link list) is generated, Rebecca takes the user's service, collects that service's hosts, drops disabled hosts and hosts whose inbound no longer exists, applies the service order and then the owning admin's MyHosts rename/reorder/hide choices, and emits one config per remaining host, in that order. A user with no service receives no host configs. If the inbound listens on several ports (a comma-separated port list) and the host does not override the port, one link per inbound port is emitted for that host.
+When a subscription (or the user's link list) is generated, Rebecca takes the user's service, collects that service's hosts, drops disabled hosts and hosts whose inbound no longer exists, applies the service order and then the owning admin's MyHosts rename/reorder/hide choices, and emits links for the remaining hosts in that order. A user with no service receives no host configs. If the inbound listens on several ports (a comma-separated port list) and the host does not override the port, one link per inbound port is emitted for that host.
 
 For each host, the effective client config is merged in this order: inbound values first, then host overrides (address, port, security, SNI, request host, path, ALPN, fingerprint, verify name, pin, allow-insecure, encryption, FinalMask, mux, client settings), then per-user substitution (credentials, remark variables, rotation choice, wildcard). The result is rendered per protocol — `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `wireguard://`, and so on — with the remark as the config name, and then converted to the requested subscription format (raw links, Clash/Mihomo, sing-box, Xray/V2Ray JSON, Outline, profile downloads). Formats that cannot represent a host option either convert it or fail explicitly; they never silently weaken security settings such as pins. Expired, limited, or disabled users may instead receive a [placeholder](../subscription-placeholders/) dummy config, in which case no host data is included at all.
 

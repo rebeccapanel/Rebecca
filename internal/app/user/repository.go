@@ -439,6 +439,15 @@ func resolvedInboundsByTag(ctx context.Context, db inboundQuerier) (map[string]R
 			if err != nil {
 				return nil, nil, err
 			}
+			if protocol == "vless" {
+				routes := xrayconfig.VLESSRoutes(raw, tag)
+				if existing := result[tag]; existing != nil {
+					previous, _ := existing["_vlessRoutes"].([]xrayconfig.VLESSRoute)
+					existing["_vlessRoutes"] = append(previous, routes...)
+				} else if len(routes) > 0 {
+					resolved["_vlessRoutes"] = routes
+				}
+			}
 			if existing, exists := result[tag]; exists {
 				mergeResolvedInboundMetadata(existing, resolved)
 				continue

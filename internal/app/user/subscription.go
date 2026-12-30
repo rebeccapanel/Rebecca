@@ -590,7 +590,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("Mihomo cannot safely represent Xray FinalMask; use xray-json output")
 		}
-		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", connectable.hasGroups)
+		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", connectable.hasGroups, connectable.Metadata)
 	default:
 		return "", clientError(404, "Unsupported client type")
 	}
@@ -1300,10 +1300,10 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 }
 
 func renderClashLikeYAML(username string, links []string, meta bool) (string, error) {
-	return renderClashSubscription(username, links, meta, false)
+	return renderClashSubscription(username, links, meta, false, nil)
 }
 
-func renderClashSubscription(username string, links []string, meta, grouped bool) (string, error) {
+func renderClashSubscription(username string, links []string, meta, grouped bool, metadata []ConfigLinkMetadata) (string, error) {
 	var b strings.Builder
 	proxyNames := make([]string, 0, len(links))
 	b.WriteString("proxies:\n")
@@ -1338,6 +1338,9 @@ func renderClashSubscription(username string, links []string, meta, grouped bool
 			}
 		}
 		name := fmt.Sprintf("%s-%d", username, i+1)
+		if i < len(metadata) && metadata[i].routedVLESS && parsed != nil && parsed.Fragment != "" {
+			name += " · " + parsed.Fragment
+		}
 		proxy, ok := clashProxyFromShareLink(name, link)
 		if !ok {
 			if knownScheme {

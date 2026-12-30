@@ -108,6 +108,9 @@ func ValidateHostForInbound(inbound ResolvedInbound, host Host) error {
 	// per-host override. Existing stored values are handled by the API.
 	encryption := nonDefaultHostText(host.HostEncryption)
 	protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
+	if settings["vlessRoutes"] != nil && protocol != "vless" {
+		return fmt.Errorf("client_settings.vlessRoutes requires VLESS")
+	}
 	if encryption != "" {
 		switch protocol {
 		case "vless":
