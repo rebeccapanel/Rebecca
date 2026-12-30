@@ -173,3 +173,14 @@ If saving is rejected with a length error, the message is over 255 bytes. Shorte
 ### A variable appears literally in the message
 
 Compare the variable character by character with the table above: the braces are required and case matters. `{SERVER_IP}`, `{PROTOCOL}`, and `{TRANSPORT}` are never substituted in a message, and `{data_limit}` and `{expire}` stay literal when no traffic limit or expiry date is set.
+
+## Low traffic and expiry warnings
+
+An active user can get one extra entry next to the real configs before the subscription ends:
+
+- **Warn at used traffic (%)** adds the low traffic message once that share of the data limit is used.
+- **Warn when days left** adds the expiry message once that many days or fewer remain.
+
+`0` turns a warning off. The messages accept the same variables as the other placeholders, including `{DATA_LEFT}` and `{DAYS_LEFT}`. These warnings work even when placeholders for inactive users are turned off.
+
+In the API they are the `warnings` object of `/api/settings/placeholders`. A request without it keeps the stored values.

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	randv2 "math/rand/v2"
 	"net"
 	"net/url"
 	"slices"
@@ -151,6 +152,8 @@ func BuildConfigLinks(
 		}
 	}
 
+	// Pick once per inbound for this response. Host overrides apply later.
+	realityInbounds := make(map[string]ResolvedInbound)
 	// Walk the personalized host order once. Only hosts with a usable binding
 	// can supply a composite route, even when several hosts share a tag.
 	for _, selected := range selectedHosts {
@@ -181,6 +184,15 @@ func BuildConfigLinks(
 		binding, ok := bindings[host.InboundTag]
 		if !ok {
 			continue
+		}
+		if inbound["tls"] == "reality" {
+			if selected, ok := realityInbounds[host.InboundTag]; ok {
+				inbound = selected
+			} else if ids := shortIDsForHost(inbound); len(ids) > 1 {
+				inbound = copyInbound(inbound)
+				inbound["sid"] = ids[randv2.IntN(len(ids))]
+				realityInbounds[host.InboundTag] = inbound
+			}
 		}
 		source := hostLinkSource{
 			target: item.target, host: host, inbound: inbound, settings: binding.settings, wildcardSalt: wildcardSalt,
@@ -1630,9 +1642,6 @@ func hysteriaShareLink(target configLinkTarget, remark, address string, inbound 
 		return "", fmt.Errorf("Hysteria share links require version 2; persisted version %d cannot be converted safely", version)
 	}
 	geckoPacketSize := jsonvalue.String(inbound["hysteria_gecko_packet_size"])
-	if geckoPacketSize != "" && geckoPacketSize != "512-1200" {
-		return "", fmt.Errorf("Hysteria Gecko packet size %q cannot be represented safely in the standard Hysteria 2 URI", geckoPacketSize)
-	}
 	params := make([]queryParam, 0, 12)
 	// fp, alpn, vcn and pcs are Rebecca/Xray TLS extensions, not native
 	// Hysteria 2 URI parameters. Keep them for Xray-aware consumers only.

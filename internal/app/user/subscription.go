@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -36,6 +37,8 @@ type SubscriptionClientConfig struct {
 	Dialect     string
 	JSONFormat  string
 	FlatJSON    bool
+
+	warningSettings SubscriptionSettings
 }
 
 const maxMKCPMTU int64 = 1<<32 - 1
@@ -192,6 +195,7 @@ func (s Service) RenderSubscription(ctx context.Context, req SubscriptionRenderR
 		return SubscriptionHTTPResponse{}, clientError(404, "Unsupported client type")
 	}
 	config.AutoCurrent = req.ClientType == "" && config.Format == "v2ray-json"
+	config.warningSettings = settings
 	config.FlatJSON = jsonvalue.FirstNonEmpty(config.JSONFormat, settings.XrayJSONFormat) != xrayJSONFormatLegacy
 	body, err := s.generateSubscriptionConfig(ctx, user, config, placeholderRemark)
 	if err != nil {
@@ -210,20 +214,11 @@ func WantsSubscriptionHTML(req SubscriptionRenderRequest) bool {
 }
 
 func wantsSubscriptionHTML(req SubscriptionRenderRequest) bool {
-	accept := strings.ToLower(req.Accept)
-	if strings.Contains(accept, "text/html") || strings.Contains(accept, "application/xhtml+xml") {
-		return true
-	}
 	if strings.TrimSpace(req.ClientType) != "" {
 		return false
 	}
-	ua := strings.ToLower(req.UserAgent)
-	for _, marker := range []string{"mozilla/", "chrome/", "safari/", "firefox/", "edg/", "opr/"} {
-		if strings.Contains(ua, marker) {
-			return true
-		}
-	}
-	return false
+	accept := strings.ToLower(req.Accept)
+	return strings.Contains(accept, "text/html") || strings.Contains(accept, "application/xhtml+xml")
 }
 
 func (s Service) SubscriptionInfo(ctx context.Context, req SubscriptionRenderRequest) (map[string]any, error) {
@@ -461,8 +456,13 @@ func (s Service) resolveSubscriptionUser(ctx context.Context, req SubscriptionRe
 		if payload, ok := parseSubscriptionToken(candidate, secret); ok {
 			return s.subscriptionTokenUser(ctx, payload)
 		}
-		if user, err := s.repo.subscriptionUserByKey(ctx, "", candidate); err == nil {
+		user, err := s.repo.subscriptionUserByKey(ctx, "", candidate)
+		if err == nil {
 			return user, nil
+		}
+		var mutationErr MutationError
+		if !errors.As(err, &mutationErr) || mutationErr.Status != 404 {
+			return UserDetail{}, err
 		}
 	}
 	return UserDetail{}, clientError(404, "Not Found")
@@ -536,6 +536,13 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 			return "", err
 		}
 		connectable = links.forClient(target == targetXray)
+		for _, remark := range subscriptionWarningRemarks(user, config.warningSettings, time.Now()) {
+			for len(connectable.Metadata) < len(connectable.Links) {
+				connectable.Metadata = append(connectable.Metadata, ConfigLinkMetadata{})
+			}
+			connectable.Links = append(connectable.Links, subscriptionPlaceholderLink(remark, config.Format))
+			connectable.Metadata = append(connectable.Metadata, ConfigLinkMetadata{})
+		}
 	}
 	raw := connectable.Links
 	switch config.Format {
@@ -581,7 +588,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		}
 		templateKey := jsonvalue.FirstNonEmpty(config.TemplateKey, "singbox_subscription_template")
 		return renderSingBoxSubscription(
-			raw,
+			withGeckoPacketSizes(raw, connectable.Metadata),
 			s.subscriptionTemplateContent(ctx, templateKey, user.AdminID),
 			s.subscriptionTemplateContent(ctx, "singbox_settings_template", user.AdminID),
 			connectable.hasGroups,
@@ -590,7 +597,7 @@ func (s Service) generateSubscriptionConfig(ctx context.Context, user UserDetail
 		if configLinksHaveUnrepresentedFinalMask(connectable, "") {
 			return "", fmt.Errorf("Mihomo cannot safely represent Xray FinalMask; use xray-json output")
 		}
-		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), raw, config.Format == "clash-meta", connectable.hasGroups, connectable.Metadata)
+		return renderClashSubscription(jsonvalue.FirstNonEmpty(placeholderRemark, user.Username), withGeckoPacketSizes(raw, connectable.Metadata), config.Format == "clash-meta", connectable.hasGroups, connectable.Metadata)
 	default:
 		return "", clientError(404, "Unsupported client type")
 	}
@@ -624,6 +631,26 @@ func subscriptionPlaceholderRemark(user UserDetail, settings SubscriptionSetting
 	}
 	remark := jsonvalue.FirstNonEmpty(strings.TrimSpace(settings.SubscriptionPlaceholderRemark), "disabled")
 	return formatSubscriptionPlaceholderRemark(user, remark)
+}
+
+func subscriptionWarningRemarks(user UserDetail, settings SubscriptionSettings, now time.Time) []string {
+	policy := settings.SubscriptionPlaceholderPolicy
+	if policy == nil || policy.Warnings == nil || !strings.EqualFold(strings.TrimSpace(user.Status), "active") {
+		return nil
+	}
+	warnings := policy.Warnings
+	remarks := []string{}
+	if warnings.UsagePercent > 0 && user.DataLimit != nil && *user.DataLimit > 0 &&
+		float64(user.UsedTraffic)*100 >= float64(*user.DataLimit)*float64(warnings.UsagePercent) {
+		remarks = append(remarks, formatSubscriptionPlaceholderRemark(user, jsonvalue.FirstNonEmpty(warnings.UsageRemark, "{DATA_LEFT} of traffic left")))
+	}
+	if warnings.ExpiryDays > 0 && user.Expire != nil && *user.Expire > 0 {
+		left := *user.Expire - now.Unix()
+		if left > 0 && left <= int64(warnings.ExpiryDays)*24*60*60 {
+			remarks = append(remarks, formatSubscriptionPlaceholderRemark(user, jsonvalue.FirstNonEmpty(warnings.ExpiryRemark, "{DAYS_LEFT} days left")))
+		}
+	}
+	return remarks
 }
 
 func formatSubscriptionPlaceholderRemark(user UserDetail, remark string) string {
@@ -729,6 +756,45 @@ func configLinksHaveUnrepresentedFinalMask(response ConfigLinksResponse, scheme 
 	return false
 }
 
+func geckoPacketRange(value string) (int, int, bool) {
+	low, high, ranged := strings.Cut(strings.TrimSpace(value), "-")
+	if !ranged {
+		high = low
+	}
+	minimum, minErr := strconv.Atoi(strings.TrimSpace(low))
+	maximum, maxErr := strconv.Atoi(strings.TrimSpace(high))
+	if minErr != nil || maxErr != nil || minimum <= 0 || minimum > maximum || maximum > 2048 {
+		return 0, 0, false
+	}
+	return minimum, maximum, true
+}
+
+func withGeckoPacketSizes(links []string, metadata []ConfigLinkMetadata) []string {
+	result := append([]string(nil), links...)
+	for i, link := range result {
+		if i >= len(metadata) || !strings.Contains(link, "obfs=gecko") {
+			continue
+		}
+		for _, mask := range listOfMaps(metadata[i].FinalMask["udp"]) {
+			minimum, maximum, valid := geckoPacketRange(jsonvalue.String(mapValue(mask["settings"])["packetSize"]))
+			if !valid || !strings.EqualFold(jsonvalue.String(mask["type"]), "salamander") {
+				continue
+			}
+			base, fragment, _ := strings.Cut(link, "#")
+			result[i] = fmt.Sprintf("%s&obfs-min-packet-size=%d&obfs-max-packet-size=%d#%s", base, minimum, maximum, fragment)
+		}
+	}
+	return result
+}
+
+func geckoPacketSizes(query url.Values) (int, int) {
+	minimum, maximum, valid := geckoPacketRange(query.Get("obfs-min-packet-size") + "-" + query.Get("obfs-max-packet-size"))
+	if !valid {
+		return 512, 1200
+	}
+	return minimum, maximum
+}
+
 func hysteriaFinalMaskIsNative(link string, finalMask map[string]any) bool {
 	lower := strings.ToLower(strings.TrimSpace(link))
 	if !strings.HasPrefix(lower, "hysteria2://") && !strings.HasPrefix(lower, "hy2://") {
@@ -758,7 +824,12 @@ func hysteriaFinalMaskIsNative(link string, finalMask map[string]any) bool {
 				return false
 			}
 			for setting, value := range settings {
-				if setting != "password" && (setting != "packetSize" || (jsonvalue.String(value) != "" && jsonvalue.String(value) != "512-1200")) {
+				if setting == "packetSize" && jsonvalue.String(value) != "" {
+					if _, _, valid := geckoPacketRange(jsonvalue.String(value)); !valid {
+						return false
+					}
+				}
+				if setting != "password" && setting != "packetSize" {
 					return false
 				}
 			}
@@ -816,10 +887,21 @@ func (s Service) subscriptionTemplateContent(ctx context.Context, templateKey st
 }
 
 func (r Repository) subscriptionUserByID(ctx context.Context, id int64) (UserDetail, error) {
-	return r.userGet(ctx, UserGetRequest{
+	if id <= 0 {
+		return UserDetail{}, clientError(404, "Not Found")
+	}
+	user, err := r.userGet(ctx, UserGetRequest{
 		UserID: id,
 		Admin:  AdminContext{Username: "__subscription__", Role: "sudo", CanViewTraffic: true, CanSortTraffic: true},
 	}, false)
+	if err != nil {
+		var mutationErr MutationError
+		if errors.As(err, &mutationErr) && mutationErr.Status == 404 {
+			return UserDetail{}, clientError(404, "Not Found")
+		}
+		return UserDetail{}, err
+	}
+	return user, nil
 }
 
 func (r Repository) legacyTokenUsername(ctx context.Context, tokenUsername string) (string, error) {
@@ -936,7 +1018,11 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 			return subscriptionTokenPayload{}, false
 		}
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(body)
+	encoding := base64.RawURLEncoding
+	if !signed && strings.HasSuffix(body, "=") {
+		encoding = base64.URLEncoding
+	}
+	decoded, err := encoding.DecodeString(body)
 	if err != nil {
 		return subscriptionTokenPayload{}, false
 	}
@@ -950,7 +1036,7 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 		}
 		return subscriptionTokenPayload{UserID: userID, CreatedAt: time.Unix(issuedAt, 0).UTC(), Revision: &revision}, true
 	}
-	if signed && len(parts) == 3 && (parts[0] == "v3" || parts[0] == "v2") {
+	if len(parts) == 3 && (parts[0] == "v3" || parts[0] == "v2") {
 		userID, idErr := strconv.ParseInt(parts[1], 10, 64)
 		issuedAt, timeErr := strconv.ParseInt(parts[2], 10, 64)
 		if idErr != nil || userID <= 0 || timeErr != nil || issuedAt <= 0 {
@@ -958,7 +1044,7 @@ func parseSubscriptionToken(token string, secret string) (subscriptionTokenPaylo
 		}
 		return subscriptionTokenPayload{UserID: userID, CreatedAt: time.Unix(issuedAt, 0).UTC()}, true
 	}
-	if len(parts) < 2 || (signed && len(parts) != 2) {
+	if len(parts) != 2 {
 		return subscriptionTokenPayload{}, false
 	}
 	createdUnix, err := strconv.ParseInt(parts[1], 10, 64)
@@ -1247,6 +1333,9 @@ func (s Service) renderSubscriptionHTML(ctx context.Context, user UserDetail, re
 			return "", err
 		}
 		rawLinks = append(rawLinks, links.Links...)
+		for _, remark := range subscriptionWarningRemarks(user, settings, time.Now()) {
+			rawLinks = append(rawLinks, subscriptionPlaceholderLink(remark, "v2ray"))
+		}
 	}
 	path := req.URL
 	if parsed, err := url.Parse(req.URL); err == nil {
@@ -1965,8 +2054,7 @@ func singBoxHysteriaOutbound(parsed *url.URL, tag string) (map[string]any, bool)
 		if obfs := query.Get("obfs"); obfs != "" {
 			settings := map[string]any{"type": obfs, "password": query.Get("obfs-password")}
 			if strings.EqualFold(obfs, "gecko") {
-				settings["min_packet_size"] = 512
-				settings["max_packet_size"] = 1200
+				settings["min_packet_size"], settings["max_packet_size"] = geckoPacketSizes(query)
 			}
 			outbound["obfs"] = settings
 		}
@@ -2337,20 +2425,20 @@ func renderV2RayJSONSubscription(links []string, reverse bool) (string, error) {
 }
 
 func renderV2RayJSONSubscriptionWithTemplate(links []string, reverse bool, templateContent string) (string, error) {
-	return renderV2RayJSONSubscriptionWithMetadata(links, nil, reverse, templateContent, "")
+	return renderV2RayJSONSubscriptionWithMetadata(links, nil, reverse, templateContent)
 }
 
-func renderV2RayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent, muxTemplateContent string) (string, error) {
-	return renderXrayJSONSubscriptionWithMetadata(links, metadata, reverse, templateContent, muxTemplateContent, false)
+func renderV2RayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent string) (string, error) {
+	return renderXrayJSONSubscriptionWithMetadata(links, metadata, reverse, templateContent, false)
 }
 
 func renderXrayJSONSubscription(links []string, reverse bool) (string, error) {
-	return renderXrayJSONSubscriptionWithMetadata(links, nil, reverse, "", "", true)
+	return renderXrayJSONSubscriptionWithMetadata(links, nil, reverse, "", true)
 }
 
-func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent, muxTemplateContent string, current bool) (string, error) {
+func renderXrayJSONSubscriptionWithMetadata(links []string, metadata []ConfigLinkMetadata, reverse bool, templateContent string, current bool) (string, error) {
 	renderer := xraySubscriptionRenderer{
-		current: current, hostTemplates: current, muxTemplate: muxTemplateContent,
+		current: current, hostTemplates: current,
 		readTemplate: func() (settingsapp.TemplateContent, error) {
 			return settingsapp.TemplateContent{Content: templateContent}, nil
 		},
@@ -2373,7 +2461,7 @@ func flattenXrayJSONSubscription(body string) (string, error) {
 	return marshalPretty(configs)
 }
 
-func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMetadata, muxTemplateContent string, finalMaskInLink, current bool) error {
+func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMetadata, finalMaskInLink, current bool) error {
 	if metadata.hysteriaPort > 0 && outbound["protocol"] == "hysteria" {
 		// Keep the full udpHop port set while restoring this route's primary port.
 		mapValue(outbound["settings"])["port"] = metadata.hysteriaPort
@@ -2415,13 +2503,13 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 		}
 		stream["finalmask"] = finalMask
 	}
-	if metadata.usesMuxTemplate(outbound) {
-		mux, err := v2rayMuxTemplate(muxTemplateContent)
-		if err != nil {
-			return err
+	if metadata.shouldEnableMux(outbound) {
+		outbound["mux"] = map[string]any{
+			"enabled":         true,
+			"concurrency":     8,
+			"xudpConcurrency": 8,
+			"xudpProxyUDP443": "reject",
 		}
-		mux["enabled"] = true
-		outbound["mux"] = mux
 	}
 	settings := outboundHostSettings(outbound, metadata.ClientSettings)
 	if err := (hostSettingsValidator{stored: true}).validate(settings); err != nil {
@@ -2431,7 +2519,7 @@ func applyV2RayConfigLinkMetadata(outbound map[string]any, metadata ConfigLinkMe
 	return nil
 }
 
-func (m ConfigLinkMetadata) usesMuxTemplate(outbound map[string]any) bool {
+func (m ConfigLinkMetadata) shouldEnableMux(outbound map[string]any) bool {
 	// Legacy Vision hosts remain unchanged. An explicit XUDP pool can
 	// opt in to UDP multiplexing, but the server never accepts TCP mux.
 	return m.MuxEnabled && (!v2rayOutboundUsesVision(outbound) || hostVisionUDPMux(mapValue(m.ClientSettings["mux"])))
@@ -2452,26 +2540,6 @@ func v2rayOutboundUsesVision(outbound map[string]any) bool {
 		}
 	}
 	return false
-}
-
-func v2rayMuxTemplate(content string) (map[string]any, error) {
-	if strings.TrimSpace(content) == "" {
-		return map[string]any{
-			"enabled":         true,
-			"concurrency":     8,
-			"xudpConcurrency": 8,
-			"xudpProxyUDP443": "reject",
-		}, nil
-	}
-	template := map[string]any{}
-	if err := json.Unmarshal([]byte(content), &template); err != nil {
-		return nil, fmt.Errorf("invalid mux template: %w", err)
-	}
-	mux, ok := template["v2ray"].(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("invalid mux template: v2ray must be an object")
-	}
-	return cloneJSONMap(mux), nil
 }
 
 func xrayJSONTLSCompatibilityError(link string, parsed *url.URL) error {
@@ -4187,8 +4255,7 @@ func clashHysteriaProxy(name string, parsed *url.URL) (map[string]any, bool) {
 	if obfs := query.Get("obfs"); obfs != "" {
 		proxy["obfs"] = obfs
 		if version2 && strings.EqualFold(obfs, "gecko") {
-			proxy["obfs-min-packet-size"] = 512
-			proxy["obfs-max-packet-size"] = 1200
+			proxy["obfs-min-packet-size"], proxy["obfs-max-packet-size"] = geckoPacketSizes(query)
 		}
 	}
 	if password := query.Get("obfs-password"); password != "" {

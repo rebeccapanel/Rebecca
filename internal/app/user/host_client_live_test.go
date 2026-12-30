@@ -141,7 +141,7 @@ func testHostClientLoopback(t *testing.T, binary, transport string) {
 	if err != nil || len(links.Links) != 1 {
 		t.Fatalf("expected one host link, got %d: %v", len(links.Links), err)
 	}
-	body, err := renderXrayJSONSubscriptionWithMetadata(links.Links, links.Metadata, false, "", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata(links.Links, links.Metadata, false, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

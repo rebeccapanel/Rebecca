@@ -1580,7 +1580,14 @@ func (m *Manager) setEnabled(ctx context.Context, identifier string, enabled boo
 				if err := startExternalAppNode(ctx, record); err != nil {
 					return err
 				}
-				return waitForRebeccaSellBotReady(ctx, record.Port)
+				if err := waitForRebeccaSellBotReady(ctx, record.Port); err != nil {
+					_ = stopExternalAppNode(context.Background(), record)
+					if stored, secretErr := m.readSecrets(record); secretErr == nil && stored.BotToken != "" {
+						_ = m.deleteTelegramWebhook(context.Background(), stored.BotToken)
+					}
+					return err
+				}
+				return nil
 			})
 			if err != nil {
 				return PublicRecord{}, err
@@ -1652,11 +1659,6 @@ func (m *Manager) delete(ctx context.Context, identifier string, keepDatabase bo
 		return err
 	}
 	m.setRecord(record)
-	if isHostedBot(record.Template) {
-		if secrets, err := m.readSecrets(record); err == nil {
-			_ = m.deleteTelegramWebhook(ctx, secrets.BotToken)
-		}
-	}
 	if record.CronConfig != "" {
 		if err := os.Remove(record.CronConfig); err != nil && !os.IsNotExist(err) {
 			return err
@@ -1679,6 +1681,11 @@ func (m *Manager) delete(ctx context.Context, identifier string, keepDatabase bo
 		}
 		if _, err := runExternalAppCommand(ctx, time.Minute, "systemctl", "daemon-reload"); err != nil {
 			return fmt.Errorf("reload systemd: %w", err)
+		}
+	}
+	if isHostedBot(record.Template) {
+		if secrets, err := m.readSecrets(record); err == nil {
+			_ = m.deleteTelegramWebhook(ctx, secrets.BotToken)
 		}
 	}
 	if record.Database != "" && !keepDatabase {

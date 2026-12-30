@@ -164,12 +164,10 @@ export interface SubscriptionTemplateSettings {
 	subscription_page_template: string;
 	home_page_template: string;
 	v2ray_subscription_template: string;
-	v2ray_settings_template: string;
 	happ_subscription_template: string;
 	incy_subscription_template: string;
 	singbox_subscription_template: string;
 	singbox_settings_template: string;
-	mux_template: string;
 	template_defaults?: Record<string, boolean>;
 	subscription_announce?: string;
 	subscription_announce_url?: string;
@@ -244,6 +242,14 @@ export interface SubscriptionPlaceholderSetting {
 	expired_remark: string;
 	limited_remark: string;
 	disabled_remark: string;
+	warnings: SubscriptionWarnings;
+}
+
+export interface SubscriptionWarnings {
+	usage_percent: number;
+	usage_remark: string;
+	expiry_days: number;
+	expiry_remark: string;
 }
 
 export interface SubscriptionPlaceholderSettingsResponse {
@@ -263,6 +269,7 @@ export const updateSubscriptionPlaceholderSetting = async (
 		| "expired_remark"
 		| "limited_remark"
 		| "disabled_remark"
+		| "warnings"
 	> & { inherit_default?: boolean },
 ) =>
 	apiFetch<SubscriptionPlaceholderSetting>("/settings/placeholders", {

@@ -132,7 +132,7 @@ All of these live in Settings → **Subscriptions** (see [Settings](../settings/
 | **Announcement** / **Announcement link** | Banner text (max 128 characters, user variables supported) and the `announce` / `announce-url` headers. |
 | **Profile update interval** | `profile-update-interval` header telling clients how often to refresh. |
 | **Subscription page template** | Replaces this whole page with your own `subscription/index.html`; turn off **Use built-in default** and point at a file in the custom templates directory. |
-| **Client templates** (Clash, V2Ray, Happ, Incy, Sing-box, settings, mux) | Shape the JSON/YAML each format suffix returns. |
+| **Client templates** (Clash, V2Ray, Happ, Incy, Sing-box, settings) | Shape the JSON/YAML each format suffix returns. |
 | **Subscription Rules** | Decide what **Auto** returns per client user agent, including `blocked` (empty response). |
 | **Subscription web push alerts** | Adds the **Alerts** opt-in (80%/95% usage, 24h expiry, limited, expired notifications). Off by default. |
 | **Subscription URL prefix / ports / aliases / path** | Change the base the page and its `/info`, `/usage`, and format suffixes hang from. |

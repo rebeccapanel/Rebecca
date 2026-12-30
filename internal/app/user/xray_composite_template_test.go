@@ -87,9 +87,6 @@ func TestXrayCompositeTemplatePartiallyShadowedDefault(t *testing.T) {
 func TestXrayCompositeTemplateCaseInsensitiveFields(t *testing.T) {
 	service, req := newCompositeSubscriptionTestService(t)
 	service.templates = compositeTemplateReader(func(key string, _ *int64) (settingsapp.TemplateContent, error) {
-		if key == "mux_template" {
-			return settingsapp.TemplateContent{}, nil
-		}
 		return settingsapp.TemplateContent{Content: `{
 			"Outbounds":[{"Tag":"direct","protocol":"freedom"}],
 			"Routing":{"Rules":[

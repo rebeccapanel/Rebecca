@@ -128,13 +128,32 @@ func installExternalAppNode(ctx context.Context, record Record) error {
 	return nil
 }
 
+func externalAppNodeCommandEnv(root string, environ []string) []string {
+	env := []string{
+		"HOME=" + root,
+		"PATH=" + externalAppNodeBin + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"npm_config_cache=" + filepath.Join(root, ".npm"),
+	}
+	for _, entry := range environ {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "LANG", "LC_ALL", "TZ", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy":
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
 func runExternalAppNodeCommand(ctx context.Context, record Record, timeout time.Duration, args ...string) error {
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	commandArgs := append([]string{"-u", record.SystemUser, "--", filepath.Join(externalAppNodeBin, "npm")}, args...)
 	command := exec.CommandContext(commandCtx, "runuser", commandArgs...)
 	command.Dir = record.Root
-	command.Env = append(os.Environ(), "HOME="+record.Root, "PATH="+externalAppNodeBin+":"+os.Getenv("PATH"), "npm_config_cache="+filepath.Join(record.Root, ".npm"))
+	command.Env = externalAppNodeCommandEnv(record.Root, os.Environ())
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("npm %s: %s", strings.Join(args, " "), limitedExternalAppCommandOutput(output, err))

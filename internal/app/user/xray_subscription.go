@@ -17,8 +17,6 @@ type xraySubscriptionRenderer struct {
 	readTemplate  func() (settingsapp.TemplateContent, error)
 	templateName  string
 	template      map[string]any
-	muxTemplate   string
-	muxReadFailed bool
 	current       bool
 	hostTemplates bool
 }
@@ -38,11 +36,6 @@ func (s Service) xraySubscription(ctx context.Context, adminID *int64, client Su
 	if s.templates != nil {
 		renderer.readTemplate = func() (settingsapp.TemplateContent, error) {
 			return s.templates.ReadTemplateContent(ctx, key, adminID)
-		}
-		mux, err := s.templates.ReadTemplateContent(ctx, "mux_template", adminID)
-		renderer.muxReadFailed = err != nil
-		if err == nil {
-			renderer.muxTemplate = mux.Content
 		}
 	}
 	// The service has already applied the display order, including reverse.
@@ -162,11 +155,6 @@ func (r xraySubscriptionRenderer) composite(profile compositeConfigLinks) (map[s
 		if outbound == nil {
 			return nil, fmt.Errorf("member %d has no Xray outbound", route.metadata.hostID)
 		}
-		// Vision ignores the host's mux flag. Only fail if this member
-		// actually needs the template, leaving standalone defaults intact.
-		if r.muxReadFailed && route.metadata.usesMuxTemplate(outbound) {
-			return nil, fmt.Errorf("member %d: cannot read mux_template", route.metadata.hostID)
-		}
 		routes = append(routes, xrayCompositeRoute{hostID: route.metadata.hostID, outbound: outbound})
 	}
 	config := cloneJSONMap(r.template)
@@ -212,7 +200,7 @@ func (r xraySubscriptionRenderer) outbound(i int, link string, metadata *ConfigL
 		return "", nil, nil
 	}
 	if metadata != nil {
-		if err := applyV2RayConfigLinkMetadata(outbound, *metadata, r.muxTemplate, parseErr == nil && shareLinkHasFinalMask(link, parsed), current); err != nil {
+		if err := applyV2RayConfigLinkMetadata(outbound, *metadata, parseErr == nil && shareLinkHasFinalMask(link, parsed), current); err != nil {
 			return "", nil, err
 		}
 	}

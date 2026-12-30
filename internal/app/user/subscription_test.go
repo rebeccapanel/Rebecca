@@ -1,6 +1,8 @@
 package user
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 	"github.com/rebeccapanel/rebecca/internal/app/outboundsub"
@@ -194,7 +197,7 @@ func TestShadowsocksMuxKeepsStandardShareLink(t *testing.T) {
 	if err != nil || shadowsocksHasNativeStreamSettings(parsed) {
 		t.Fatalf("Shadowsocks mux link is not a plain SIP002 link: parsed=%#v err=%v", parsed, err)
 	}
-	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "", true)
 	if err != nil || !strings.Contains(body, `"mux"`) || !strings.Contains(body, `"enabled": true`) {
 		t.Fatalf("xray-json lost standalone Shadowsocks mux: body=%s err=%v", body, err)
 	}
@@ -610,7 +613,6 @@ func TestV2RayJSONMetadataAppliesFinalMaskAndMuxWithoutChangingRawLinks(t *testi
 		metadata,
 		false,
 		"",
-		`{"v2ray":{"enabled":false,"concurrency":23,"xudpProxyUDP443":"allow"},"sing-box":{"enabled":true}}`,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -629,8 +631,8 @@ func TestV2RayJSONMetadataAppliesFinalMaskAndMuxWithoutChangingRawLinks(t *testi
 		t.Fatalf("legacy single fragment ranges were not normalized: %#v", fragment)
 	}
 	mux := ssOutbound["mux"].(map[string]any)
-	if mux["enabled"] != true || mux["concurrency"] != float64(23) || mux["xudpProxyUDP443"] != "allow" {
-		t.Fatalf("v2ray mux template was not applied at outbound level: %#v", mux)
+	if mux["enabled"] != true || mux["concurrency"] != float64(8) || mux["xudpConcurrency"] != float64(8) || mux["xudpProxyUDP443"] != "reject" {
+		t.Fatalf("default mux configuration was not applied at outbound level: %#v", mux)
 	}
 	hyOutbound := configs[1]["outbounds"].([]any)[0].(map[string]any)
 	hyMask := hyOutbound["streamSettings"].(map[string]any)["finalmask"].(map[string]any)
@@ -654,7 +656,7 @@ func TestXrayJSONPreservesTLSCipherSuites(t *testing.T) {
 		vmessShareLink("vmess", "example.com", "", inbound, map[string]any{"id": "11111111-1111-4111-8111-111111111111"}),
 	}
 	for _, current := range []bool{false, true} {
-		body, err := renderXrayJSONSubscriptionWithMetadata(links, nil, false, "", "", current)
+		body, err := renderXrayJSONSubscriptionWithMetadata(links, nil, false, "", current)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -715,7 +717,7 @@ func TestV2RayJSONMetadataSkipsMuxForVLESSVision(t *testing.T) {
 		"port": 443, "network": "tcp", "tls": "reality",
 	}, map[string]any{"id": "11111111-1111-4111-8111-111111111111", "flow": "xtls-rprx-vision"})
 	body, err := renderV2RayJSONSubscriptionWithMetadata(
-		[]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "", "",
+		[]string{link}, []ConfigLinkMetadata{{MuxEnabled: true}}, false, "",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -739,7 +741,7 @@ func TestV2RayJSONMetadataPreservesMKCPMasksDerivedFromShareLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := "vless://11111111-1111-4111-8111-111111111111@example.com:443?encryption=none&type=kcp&seed=secret&headerType=dns&host=dns.example.com&fm=" + url.QueryEscape(string(raw)) + "#kcp"
-	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: finalMask}}, false, "", "")
+	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: finalMask}}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +781,7 @@ func TestV2RayJSONMetadataPreservesLegacyMKCPTransport(t *testing.T) {
 		"fragment_setting": "10-20,30-40,tlshello",
 		"noise_setting":    "rand:10-20,30-40",
 	})
-	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{metadata}, false, "", "")
+	body, err := renderV2RayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{metadata}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,7 +816,6 @@ func TestV2RayJSONMetadataUsesStableFinalMaskCompatibilityGate(t *testing.T) {
 				[]string{item.link},
 				[]ConfigLinkMetadata{{FinalMask: item.mask}},
 				false,
-				"",
 				"",
 			)
 			if err == nil || body != "" || !strings.Contains(err.Error(), "stable v26.3.27") {
@@ -862,7 +863,7 @@ func TestXrayJSONPreservesCompleteCurrentFinalMaskAndMux(t *testing.T) {
 	link := "ss://YWVzLTI1Ni1nY206c2VjcmV0@ss.example.com:8388#ss"
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {
-			body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: fixture.mask, MuxEnabled: fixture.mux}}, false, "", "", true)
+			body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: fixture.mask, MuxEnabled: fixture.mux}}, false, "", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2134,7 +2135,7 @@ func TestXrayJSONCurrentKCPDialectAndLayerAnchors(t *testing.T) {
 		"URI": {render: func() (string, error) { return renderXrayJSONSubscription([]string{headerLink}, false) }},
 		"metadata": {render: func() (string, error) {
 			link := "vless://11111111-1111-4111-8111-111111111111@example.com:443?type=kcp&security=none&encryption=none&seed=seed-value"
-			return renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: headerOnly}}, false, "", "", true)
+			return renderXrayJSONSubscriptionWithMetadata([]string{link}, []ConfigLinkMetadata{{FinalMask: headerOnly}}, false, "", true)
 		}, transportValue: "seed-value"},
 	} {
 		body, err := item.render()
@@ -2446,17 +2447,95 @@ func TestSubscriptionPageTemplateIncludesProfileTitle(t *testing.T) {
 	}
 }
 
-func TestSubscriptionBrowserRequestsRenderHTMLEvenWithWildcardAccept(t *testing.T) {
-	req := SubscriptionRenderRequest{
-		Accept:    "*/*",
-		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+func TestWantsSubscriptionHTMLUsesAcceptHeader(t *testing.T) {
+	const npvAndroidUA = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Mobile Safari/537.36"
+	const desktopChromeUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"
+
+	tests := []struct {
+		name string
+		req  SubscriptionRenderRequest
+		want bool
+	}{
+		{
+			name: "browser navigation with text/html accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+				UserAgent: desktopChromeUA,
+			},
+			want: true,
+		},
+		{
+			name: "xhtml accept header",
+			req: SubscriptionRenderRequest{
+				Accept:    "application/xhtml+xml",
+				UserAgent: desktopChromeUA,
+			},
+			want: true,
+		},
+		{
+			name: "case insensitive html accept header",
+			req: SubscriptionRenderRequest{
+				Accept:    "TEXT/HTML; charset=utf-8",
+				UserAgent: npvAndroidUA,
+			},
+			want: true,
+		},
+		{
+			name: "html accept header with empty user agent",
+			req: SubscriptionRenderRequest{
+				Accept: "text/html",
+			},
+			want: true,
+		},
+		{
+			name: "explicit client type overrides html accept",
+			req: SubscriptionRenderRequest{
+				Accept:     "text/html,application/xhtml+xml",
+				UserAgent:  desktopChromeUA,
+				ClientType: "v2ray",
+			},
+			want: false,
+		},
+		{
+			name: "android npv tunnel browser UA with wildcard accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "*/*",
+				UserAgent: npvAndroidUA,
+			},
+			want: false,
+		},
+		{
+			name: "android npv tunnel browser UA with empty accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "",
+				UserAgent: npvAndroidUA,
+			},
+			want: false,
+		},
+		{
+			name: "desktop browser UA with wildcard accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "*/*",
+				UserAgent: desktopChromeUA,
+			},
+			want: false,
+		},
+		{
+			name: "browser UA with json accept",
+			req: SubscriptionRenderRequest{
+				Accept:    "application/json",
+				UserAgent: desktopChromeUA,
+			},
+			want: false,
+		},
 	}
-	if !wantsSubscriptionHTML(req) {
-		t.Fatal("expected browser subscription request to render HTML")
-	}
-	req.ClientType = "v2ray"
-	if wantsSubscriptionHTML(req) {
-		t.Fatal("explicit client type must not render HTML")
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WantsSubscriptionHTML(tc.req); got != tc.want {
+				t.Fatalf("WantsSubscriptionHTML(%+v) = %v, want %v", tc.req, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -2633,6 +2712,170 @@ func TestSubscriptionTokenAcceptsSignedUserID(t *testing.T) {
 	}
 }
 
+func TestSubscriptionTokenSupportsLegacyPasarGuardFormats(t *testing.T) {
+	const secret = "subscription-secret"
+	const issuedAt int64 = 1700000000
+
+	signDotted := func(body string) string {
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(body))
+		return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+
+	rawV2 := base64.RawURLEncoding.EncodeToString([]byte("v2,42,1700000000"))
+	paddedTwoV2 := base64.URLEncoding.EncodeToString([]byte("v2,42,1700000000"))
+	paddedOneV2 := base64.URLEncoding.EncodeToString([]byte("v2,100,1700000000"))
+	rawV3 := base64.RawURLEncoding.EncodeToString([]byte("v3,77,1700000000"))
+	rawV1 := base64.RawURLEncoding.EncodeToString([]byte("alice,1700000000"))
+	paddedV1 := base64.URLEncoding.EncodeToString([]byte("alice,1700000000"))
+	rawV2Username := base64.RawURLEncoding.EncodeToString([]byte("v2,1700000000"))
+
+	validCases := []struct {
+		name     string
+		token    string
+		wantID   int64
+		wantUser string
+		wantRev  *int64
+	}{
+		{
+			name:   "v2 10-char base64 signature",
+			token:  rawV2 + createSubscriptionTokenSignature(rawV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 10-char hex signature",
+			token:  rawV2 + createSubscriptionTokenHexSignature(rawV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 10-char double-padded body with hex signature",
+			token:  paddedTwoV2 + createSubscriptionTokenHexSignature(paddedTwoV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 10-char single-padded body with hex signature",
+			token:  paddedOneV2 + createSubscriptionTokenHexSignature(paddedOneV2, secret),
+			wantID: 100,
+		},
+		{
+			name:   "v2 10-char padded body with base64 signature",
+			token:  paddedTwoV2 + createSubscriptionTokenSignature(paddedTwoV2, secret),
+			wantID: 42,
+		},
+		{
+			name:   "v2 dotted hmac token remains supported",
+			token:  signDotted(rawV2),
+			wantID: 42,
+		},
+		{
+			name:   "v3 10-char base64 signature",
+			token:  rawV3 + createSubscriptionTokenSignature(rawV3, secret),
+			wantID: 77,
+		},
+		{
+			name:   "v3 10-char hex signature",
+			token:  rawV3 + createSubscriptionTokenHexSignature(rawV3, secret),
+			wantID: 77,
+		},
+		{
+			name:   "v3 10-char hmac signature",
+			token:  rawV3 + createSubscriptionTokenHMACSignature(rawV3, secret),
+			wantID: 77,
+		},
+		{
+			name:     "v1 10-char hex signature",
+			token:    rawV1 + createSubscriptionTokenHexSignature(rawV1, secret),
+			wantUser: "alice",
+		},
+		{
+			name:     "v1 10-char padded body with hex signature",
+			token:    paddedV1 + createSubscriptionTokenHexSignature(paddedV1, secret),
+			wantUser: "alice",
+		},
+		{
+			name:     "v1 literal username v2 keeps 2-part semantics",
+			token:    rawV2Username + createSubscriptionTokenHexSignature(rawV2Username, secret),
+			wantUser: "v2",
+		},
+		{
+			name:   "v4 dotted hmac token remains supported",
+			token:  createIDSubscriptionToken(42, 3, secret, time.Unix(issuedAt, 0).UTC()),
+			wantID: 42,
+			wantRev: func() *int64 {
+				rev := int64(3)
+				return &rev
+			}(),
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, ok := parseSubscriptionToken(tc.token, secret)
+			if !ok {
+				t.Fatalf("expected token %q to parse", tc.token)
+			}
+			if payload.UserID != tc.wantID || payload.Username != tc.wantUser || payload.CreatedAt.Unix() != issuedAt {
+				t.Fatalf("parsed payload = %+v, want id=%d user=%q created=%d", payload, tc.wantID, tc.wantUser, issuedAt)
+			}
+			if tc.wantRev == nil && payload.Revision != nil {
+				t.Fatalf("unexpected revision %d", *payload.Revision)
+			}
+			if tc.wantRev != nil && (payload.Revision == nil || *payload.Revision != *tc.wantRev) {
+				t.Fatalf("revision = %v, want %d", payload.Revision, *tc.wantRev)
+			}
+			if _, ok := parseSubscriptionToken(tc.token, "wrong-secret"); ok {
+				t.Fatalf("token %q unexpectedly accepted with wrong secret", tc.token)
+			}
+			if _, ok := parseSubscriptionToken(tc.token, ""); ok {
+				t.Fatalf("token %q unexpectedly accepted with empty secret", tc.token)
+			}
+		})
+	}
+
+	hexSig := createSubscriptionTokenHexSignature(rawV2, secret)
+	tamperedHex := "a" + hexSig[1:]
+	if hexSig[0] == 'a' {
+		tamperedHex = "b" + hexSig[1:]
+	}
+	zeroID := base64.RawURLEncoding.EncodeToString([]byte("v2,0,1700000000"))
+	negID := base64.RawURLEncoding.EncodeToString([]byte("v2,-5,1700000000"))
+	zeroTS := base64.RawURLEncoding.EncodeToString([]byte("v3,42,0"))
+	nonNumericID := base64.RawURLEncoding.EncodeToString([]byte("v3,abc,1700000000"))
+	excessPadV2 := rawV2 + "======"
+	truncatedPadV2 := rawV2 + "="
+	unsignedV4Body := base64.RawURLEncoding.EncodeToString([]byte("v4,42,1700000000,1"))
+	extraPartV2 := base64.RawURLEncoding.EncodeToString([]byte("v2,42,1700000000,extra"))
+	unknownPrefix := base64.RawURLEncoding.EncodeToString([]byte("v9,42,1700000000"))
+
+	invalidCases := []struct {
+		name  string
+		token string
+	}{
+		{name: "short token", token: "shorttoken"},
+		{name: "tampered hex signature", token: rawV2 + tamperedHex},
+		{name: "uppercase hex signature", token: rawV2 + strings.ToUpper(hexSig)},
+		{name: "padded body signed over unpadded body", token: paddedTwoV2 + hexSig},
+		{name: "dotted token with padded body", token: signDotted(paddedTwoV2)},
+		{name: "excess base64 padding", token: excessPadV2 + createSubscriptionTokenHexSignature(excessPadV2, secret)},
+		{name: "truncated base64 padding", token: truncatedPadV2 + createSubscriptionTokenHexSignature(truncatedPadV2, secret)},
+		{name: "unsigned v4 token", token: unsignedV4Body + createSubscriptionTokenHexSignature(unsignedV4Body, secret)},
+		{name: "extra comma field in legacy token", token: extraPartV2 + createSubscriptionTokenHexSignature(extraPartV2, secret)},
+		{name: "unknown 3-part prefix", token: unknownPrefix + createSubscriptionTokenHexSignature(unknownPrefix, secret)},
+		{name: "v2 zero user id", token: zeroID + createSubscriptionTokenHexSignature(zeroID, secret)},
+		{name: "v2 negative user id", token: negID + createSubscriptionTokenHexSignature(negID, secret)},
+		{name: "v3 zero issued timestamp", token: zeroTS + createSubscriptionTokenSignature(zeroTS, secret)},
+		{name: "v3 non-numeric user id", token: nonNumericID + createSubscriptionTokenSignature(nonNumericID, secret)},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if payload, ok := parseSubscriptionToken(tc.token, secret); ok {
+				t.Fatalf("expected invalid token %q to fail, got %+v", tc.token, payload)
+			}
+		})
+	}
+}
+
 func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
 	const raw = `{
  "remarks":"overwritten","dns":{"servers":["1.1.1.1"]},
@@ -2642,7 +2885,7 @@ func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
  }`
 	const link = "vless://11111111-1111-4111-8111-111111111111@127.0.0.1:443?type=tcp&security=none&encryption=none#edge"
 	meta := []ConfigLinkMetadata{{XrayJSONTemplate: raw, MuxEnabled: true}}
-	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "broken", "", true)
+	body, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "broken", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2658,7 +2901,7 @@ func TestXrayHostTemplateProxyAndFallback(t *testing.T) {
 		assertOfficialXraySubscription(t, binary, body)
 	}
 	meta[0].XrayJSONTemplate = "broken"
-	if _, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "", "", true); err == nil {
+	if _, err := renderXrayJSONSubscriptionWithMetadata([]string{link}, meta, false, "", true); err == nil {
 		t.Fatal("corrupt host template silently ignored")
 	}
 	// A v2ray-json client may use current FinalMask syntax without opting into host templates.

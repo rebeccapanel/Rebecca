@@ -49,7 +49,7 @@ func TestHostClientLoopbackVLESSRoutes(t *testing.T) {
 	if e != nil || len(links.Links) != 2 {
 		t.Fatalf("links: %d %v", len(links.Links), e)
 	}
-	body, e := renderXrayJSONSubscriptionWithMetadata(links.Links, links.Metadata, false, "", "", true)
+	body, e := renderXrayJSONSubscriptionWithMetadata(links.Links, links.Metadata, false, "", true)
 	if e != nil {
 		t.Fatal(e)
 	}

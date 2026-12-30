@@ -852,27 +852,18 @@ func (r Repository) extractSubscriptionIdentifiers(value string) (string, string
 }
 
 func (r Repository) subscriptionUsernameFromToken(token string) string {
-	if len(token) < 15 || strings.HasPrefix(token, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.") {
+	if len(strings.TrimSpace(token)) < 15 {
 		return ""
 	}
 	secret, err := r.subscriptionSecretKey(context.Background())
 	if err != nil {
 		return ""
 	}
-	body := token[:len(token)-10]
-	signature := token[len(token)-10:]
-	if !subscriptionTokenSignatureMatches(body, signature, secret) {
+	payload, ok := parseSubscriptionToken(token, secret)
+	if !ok {
 		return ""
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(body)
-	if err != nil {
-		return ""
-	}
-	parts := strings.Split(string(decoded), ",")
-	if len(parts) == 0 {
-		return ""
-	}
-	return parts[0]
+	return payload.Username
 }
 
 func uuidToKey(uuidValue string, mask []byte) (string, error) {

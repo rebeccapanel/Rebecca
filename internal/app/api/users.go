@@ -423,7 +423,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.userService.CreateUser(r.Context(), principal.Context.Admin, raw)
 	if err != nil {
-		writeUserMutationError(w, err)
+		writeUserMutationError(w, err, "create")
 		return
 	}
 	s.applyUserLabels(r.Context(), result.UserID, assignment)
@@ -463,7 +463,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, target
 	}
 	result, err := s.userService.UpdateUserTarget(r.Context(), principal.Context.Admin, target, raw)
 	if err != nil {
-		writeUserMutationError(w, err)
+		writeUserMutationError(w, err, "update")
 		return
 	}
 	s.applyUserLabels(r.Context(), result.UserID, assignment)
@@ -491,7 +491,7 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, target
 	}
 	result, err := s.userService.DeleteUserTarget(r.Context(), principal.Context.Admin, target)
 	if err != nil {
-		writeUserMutationError(w, err)
+		writeUserMutationError(w, err, "delete")
 		return
 	}
 	s.kickUserNodeOperationsSoon(result.UserID)
@@ -538,7 +538,7 @@ func (s *Server) handleUserMutationAction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err != nil {
-		writeUserMutationError(w, err)
+		writeUserMutationError(w, err, suffix)
 		return
 	}
 	s.kickUserNodeOperationsSoon(result.UserID)
@@ -610,7 +610,7 @@ func (s *Server) handleBulkUsersAction(w http.ResponseWriter, r *http.Request, s
 	}
 	targetAdmin, err := s.bulkTargetAdmin(r.Context(), principal.Context.Admin, payload, serviceRouteID)
 	if err != nil {
-		writeUserMutationError(w, err)
+		writeUserMutationError(w, err, "bulk action")
 		return
 	}
 	// TODO: emit bulk users action report through the Go Telegram notifier.
@@ -619,7 +619,7 @@ func (s *Server) handleBulkUsersAction(w http.ResponseWriter, r *http.Request, s
 		ServiceRouteID: serviceRouteID,
 	})
 	if err != nil {
-		writeUserMutationError(w, err)
+		writeUserMutationError(w, err, "bulk action")
 		return
 	}
 	s.kickUserNodeOperationsSoon(result.UserIDs...)
@@ -1055,7 +1055,7 @@ func writeUserReadError(w http.ResponseWriter, err error) {
 	}
 }
 
-func writeUserMutationError(w http.ResponseWriter, err error) {
+func writeUserMutationError(w http.ResponseWriter, err error, operation string) {
 	var mutationErr userapp.MutationError
 	if errors.As(err, &mutationErr) {
 		writeError(w, mutationErr.Status, mutationErr.Detail)
@@ -1066,5 +1066,6 @@ func writeUserMutationError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	logging.Errorf(logging.ComponentDatabase, "user %s failed: %v", operation, err)
 	writeError(w, http.StatusBadGateway, err.Error())
 }

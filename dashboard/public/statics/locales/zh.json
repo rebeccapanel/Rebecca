@@ -539,6 +539,7 @@
 	"hostsDialog.useSniAsHost": "Use sni as host",
 	"hostsDialog.username": "用户的用户名",
 	"hostsDialog.userId": "用户的数字 ID",
+	"hostsPage.refreshRequired": "请先刷新主机列表再保存更改。",
 	"hostsPage.active": "Active",
 	"hostsPage.activeToggle": "Active host",
 	"hostsPage.addHost": "Add host",

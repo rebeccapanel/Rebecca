@@ -27,6 +27,8 @@ import {
 } from "./hostFormFields";
 
 export type HostData = {
+	// Carry the source template through clone drafts without adding it to editable fields.
+	xray_json_template?: Record<string, unknown> | null;
 	id: number | null;
 	tags: string[];
 	remark: string;
@@ -72,7 +74,7 @@ export const parseHostEditorJSON = (text: string, current: HostData, maskMessage
 	}
 	const data = { ...current };
 	for (const key of Object.keys(EMPTY_HOST_DATA) as Array<keyof HostData>) {
-		if (!Object.hasOwn(parsed, key) || key === "id") continue;
+		if (!Object.hasOwn(parsed, key) || key === "id" || key === "xray_json_template") continue;
 		const value = parsed[key];
 		if (key === "finalmask") {
 			if (value !== null && !isFinalMaskObject(value)) throw new Error(maskMessage);
@@ -402,6 +404,7 @@ const normalizeBoolean = (value: boolean | null | undefined, fallback = false) =
 
 const normalizeHostData = (host: HostsSchema[string][number]): HostData => ({
 	id: host.id ?? null,
+	xray_json_template: host.xray_json_template,
 	tags: host.tags ?? [],
 	remark: host.remark ?? "",
 	address: normalizeString(host.address),
@@ -444,6 +447,7 @@ const normalizeHostData = (host: HostsSchema[string][number]): HostData => ({
 export const cloneHostData = (data: HostData): HostData => ({
 	...data,
 	tags: [...data.tags],
+	...(data.xray_json_template && { xray_json_template: structuredClone(data.xray_json_template) }),
 	finalmask: cloneFinalMask(data.finalmask),
 });
 
@@ -489,6 +493,8 @@ export const formatHostForApi = (
 	const data = fitToInbound ? fitHostToInbound(hostSecurityForSave(rawData, inbound, original), inbound) : rawData;
 	return {
 		id: data.id ?? null,
+		// The API preserves omitted templates on updates. Only inserts need the copy.
+		...(data.id == null && data.xray_json_template && { xray_json_template: data.xray_json_template }),
 		tags: data.tags ?? [],
 		remark: data.remark.trim(),
 		address: rotationTextToOptions(data.address).join(", "),
@@ -566,7 +572,7 @@ export const mapHostsToState = (hosts: HostsSchema): HostState[] => {
 					original: cloneHostData(normalized),
 				});
 			} catch (error) {
-				console.error(`Failed to normalize host at index ${index} for tag ${tag}:`, error, host);
+				throw new Error(`Invalid host at index ${index} for tag ${tag}`, { cause: error });
 			}
 		});
 	});
