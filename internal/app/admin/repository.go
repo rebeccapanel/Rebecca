@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"strings"
 	"time"
 )
@@ -229,7 +230,11 @@ FROM admins ` + where + ` LIMIT 1`
 	admin.ShowUserTraffic = showUserTraffic != 0
 	admin.DeleteUserUsageLimitEnabled = deleteUserUsageLimitEnabled != 0
 	admin.DeleteUserUsageLimit = nullInt64Ptr(deleteUserUsageLimit)
-	admin.Expire = nullInt64Ptr(expire)
+	frozen, err := freeze.Load(ctx, r.db)
+	if err != nil {
+		return Admin{}, false, err
+	}
+	admin.Expire = frozen.AdminExpire(admin.ID, nullInt64Ptr(expire), time.Now().UTC().Unix())
 	admin.UsersLimit = nullInt64Ptr(usersLimit)
 	admin.Require2FA = require2FA != 0
 	admin.TOTPEnabled = parseOptionalDBTime(totpEnabledRaw) != nil && admin.TOTPSecret != ""

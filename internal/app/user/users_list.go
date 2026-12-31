@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"net/url"
 	"sort"
 	"strconv"
@@ -140,9 +141,15 @@ func (r Repository) UsersList(ctx context.Context, req UsersListRequest) (UsersR
 		return UsersResponse{}, err
 	}
 
+	frozen, err := freeze.Load(ctx, r.db)
+	if err != nil {
+		return UsersResponse{}, err
+	}
+	frozenNow := time.Now().UTC().Unix()
 	items := make([]UserListItem, 0, len(rows))
 	for _, row := range rows {
 		item := row.item
+		item.Expire = frozen.UserExpire(item.ID, item.ServiceID, item.Expire, frozenNow)
 		item.Links = []string{}
 		item.Group = userLabels[row.id].Group
 		item.Tags = userLabels[row.id].Tags

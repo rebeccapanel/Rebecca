@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"net/http"
 	"strings"
 	"sync"
@@ -121,6 +122,7 @@ type userAlertStateRow struct {
 	usedTraffic     int64
 	dataLimit       int64
 	expire          int64
+	serviceID       sql.NullInt64
 	revokedAt       int64
 }
 
@@ -390,12 +392,18 @@ func (s Service) ensureUserAlertState(ctx context.Context, userID int64, alerts 
 func (s Service) seedUserAlertMaskFromDB(ctx context.Context, userID int64, now int64) int64 {
 	var status string
 	var usedTraffic, dataLimit, expire int64
+	var serviceID sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(status, ''), COALESCE(used_traffic, 0), COALESCE(data_limit, 0), COALESCE(expire, 0) FROM users WHERE id = ? LIMIT 1`,
-		userID).Scan(&status, &usedTraffic, &dataLimit, &expire)
+		`SELECT COALESCE(status, ''), COALESCE(used_traffic, 0), COALESCE(data_limit, 0), COALESCE(expire, 0), service_id FROM users WHERE id = ? LIMIT 1`,
+		userID).Scan(&status, &usedTraffic, &dataLimit, &expire, &serviceID)
 	if err != nil {
 		return 0
 	}
+	frozen, err := freeze.Load(ctx, s.db)
+	if err != nil {
+		return 0
+	}
+	expire = presentedExpire(frozen, userID, serviceID, expire, now)
 	return seedUserAlertMask(status, usedTraffic, dataLimit, expire, now)
 }
 
@@ -500,8 +508,13 @@ func (s Service) processUserAlertBatch(
 	result *UserPushEvalResult,
 ) error {
 	var jobs []userPushJob
+	frozen, err := freeze.Load(ctx, s.db)
+	if err != nil {
+		return err
+	}
 	for _, row := range batch {
 		result.Checked++
+		row.expire = presentedExpire(frozen, row.userID, row.serviceID, row.expire, nowUnix)
 		if !row.userExists || strings.EqualFold(row.status, "deleted") {
 			_ = s.ClearUserPushSubscriptions(ctx, row.userID)
 			result.Pruned++
@@ -580,6 +593,7 @@ const userAlertStateSelectColumns = `SELECT
 	COALESCE(u.used_traffic, 0),
 	COALESCE(u.data_limit, 0),
 	COALESCE(u.expire, 0),
+	u.service_id,
 	u.sub_revoked_at
 FROM user_push_alert_states s
 LEFT JOIN users u ON u.id = s.user_id`
@@ -630,6 +644,7 @@ func scanUserAlertStateRows(rows *sql.Rows, capacity int) ([]userAlertStateRow, 
 			&row.usedTraffic,
 			&row.dataLimit,
 			&row.expire,
+			&row.serviceID,
 			&revokedRaw,
 		); err != nil {
 			return nil, err
@@ -1284,4 +1299,12 @@ func isMissingTableError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "no such table") || strings.Contains(msg, "doesn't exist")
+}
+
+func presentedExpire(frozen freeze.State, userID int64, serviceID sql.NullInt64, expire int64, now int64) int64 {
+	var service *int64
+	if serviceID.Valid {
+		service = &serviceID.Int64
+	}
+	return *frozen.UserExpire(userID, service, &expire, now)
 }

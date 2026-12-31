@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -60,7 +61,12 @@ func (s *Server) handleAdminsList(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := parseOptionalNonNegativeInt(r.URL.Query().Get("offset"), 0)
 	limit := parseOptionalNonNegativeInt(r.URL.Query().Get("limit"), 0)
-	now := time.Now()
+	frozen, err := freeze.Load(r.Context(), s.db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list admins")
+		return
+	}
+	now := time.Unix(frozen.AdminCutoff(time.Now().Unix()), 0)
 	filterPredicate, filterArgs, filterOK := adminListFilterSQL(strings.TrimSpace(r.URL.Query().Get("role")), strings.TrimSpace(r.URL.Query().Get("status")), now)
 	if !filterOK {
 		writeError(w, http.StatusBadRequest, "invalid role or status")

@@ -166,6 +166,8 @@ func (s *Server) registerConfigRoutes(r chi.Router) {
 	r.HandleFunc("/core/config/targets/*", s.requireSudo(s.handleCoreConfigTargetPath))
 	r.HandleFunc("/core/config/targets", s.requireSudo(s.handleCoreConfigTargets))
 	r.HandleFunc("/core/abuse-blocker", s.requireSudo(s.handleAbuseBlocker))
+	r.HandleFunc("/freeze", s.requireAdmin(s.handleFreeze))
+	r.HandleFunc("/freeze/end", s.requireAdmin(s.handleFreezeEnd))
 	r.HandleFunc("/core/config/vless-impact", s.requireSudo(s.handleVLESSImpact))
 	r.HandleFunc("/core/config/propagate/preview", s.requireSudo(s.handleCoreConfigPropagatePreview))
 	r.HandleFunc("/core/config/propagate", s.requireSudo(s.handleCoreConfigPropagate))

@@ -198,7 +198,7 @@ ORDER BY id`, args...)
 	for i := range users {
 		users[i].IPv4Address = addresses[users[i].UserID]
 	}
-	return users, nil
+	return applyFreeze(ctx, r.db, users, func(u *OVRuntimeUser) int64 { return u.UserID }, func(u *OVRuntimeUser) **int64 { return &u.Expire })
 }
 
 func nullableOVInt64(value sql.NullInt64) *int64 {

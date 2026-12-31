@@ -21,7 +21,7 @@ import { Input as UiInput } from "components/ui/input";
 import { EmojiShortcodeInput } from "components/common/EmojiShortcodeInput";
 import { NumberField } from "components/ui/number-field";
 import { CheckRow } from "components/ui/check-row";
-import { Layers, ArrowDown, RefreshCw, ArrowUp, ChevronsUp, Eye, SquarePen, Plus, Trash2 } from "lucide-react";
+import { Layers, ArrowDown, RefreshCw, ArrowUp, ChevronsUp, Eye, SquarePen, Plus, Snowflake, Trash2 } from "lucide-react";
 
 import { cn } from "lib/cn";
 import { AppleEmojiText } from "components/common/AppleEmojiText";
@@ -30,6 +30,7 @@ import { SearchInput } from "components/common/SearchInput";
 import { OverviewBand } from "components/ui/overview-band";
 import { Input } from "components/Input";
 import { AppDialog } from "components/dialogs/AppDialog";
+import { FreezeDialog } from "components/FreezeDialog";
 import { ConfirmDialog } from "components/dialogs/ConfirmDialog";
 import {
 	DataTable,
@@ -699,11 +700,13 @@ const ServiceDialog: FC<ServiceDialogProps> = ({
 	);
 };
 const ServicesPage: FC = () => {
+	const [freezeOpen, setFreezeOpen] = useState(false);
 	const { t, i18n } = useTranslation();
 	const locale = i18n.language || "en";
 	const labelColor = "text-gray-500 dark:text-gray-400";
 	
 	const { userData, getUserIsSuccess } = useGetUser();
+	const canFreeze = userData?.role === "full_access";
 	const canManageServices =
 		getUserIsSuccess && Boolean(userData.permissions?.sections.services);
 	const services = useServicesStore((state) => state.services);
@@ -1791,6 +1794,12 @@ const ServicesPage: FC = () => {
 						</div>
 						<div className="flex shrink-0 items-center justify-end gap-1.5">
 							<Button aria-label={t("refresh")} onClick={() => void fetchServices(listFilters)} variant="ghost" size="sm" loading={isServicesLoading} className="size-8 p-0">{<RefreshCw className="w-[16px]" />}</Button>
+							{canFreeze && (
+								<Button onClick={() => setFreezeOpen(true)} variant="outline" size="sm" className="h-[36px] px-3 rounded-[4px]">
+									<Snowflake className="w-[16px]" />
+									{t("freeze.title")}
+								</Button>
+							)}
 							<Button onClick={openCreateDialog} size="sm" className="h-[36px] px-3 rounded-[4px]">
 								<Plus className="w-[18px]" />
 								{t("services.addService")}
@@ -2133,6 +2142,9 @@ const ServicesPage: FC = () => {
 					refreshInbounds={fetchInbounds}
 						refreshHosts={fetchHosts}
 				/>
+			)}
+			{freezeOpen && (
+				<FreezeDialog open={freezeOpen} onClose={() => setFreezeOpen(false)} />
 			)}
 		</div>
 	);

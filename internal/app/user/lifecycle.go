@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"database/sql"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"time"
 )
 
@@ -62,6 +63,7 @@ type lifecycleUserRow struct {
 	EditAt               *time.Time
 	CreatedAt            *time.Time
 	LastStatusChange     *time.Time
+	ServiceID            *int64
 }
 
 type resetCandidateRow struct {
@@ -113,14 +115,18 @@ func (r Repository) reviewUserLifecycle(ctx context.Context, opts LifecycleOptio
 	defer rollbackQuiet(tx)
 
 	result := LifecycleResult{}
-	activeRows, err := r.lifecycleActiveRowsTx(ctx, tx, now, batchSize)
+	frozen, err := freeze.Load(ctx, tx)
+	if err != nil {
+		return result, err
+	}
+	activeRows, err := r.lifecycleActiveRowsTx(ctx, tx, frozen, now, batchSize)
 	if err != nil {
 		return result, err
 	}
 	for _, row := range activeRows {
 		result.CheckedActive++
 		limited := row.DataLimit != nil && *row.DataLimit > 0 && row.UsedTraffic >= *row.DataLimit
-		expired := row.Expire != nil && *row.Expire > 0 && *row.Expire <= now.Unix()
+		expired := row.Expire != nil && *row.Expire > 0 && *row.Expire <= frozen.Cutoff(row.ServiceID, now.Unix())
 		if !limited && !expired {
 			continue
 		}
@@ -167,7 +173,7 @@ func (r Repository) reviewUserLifecycle(ctx context.Context, opts LifecycleOptio
 	for _, row := range inactiveRows {
 		result.CheckedInactive++
 		limited := row.DataLimit != nil && *row.DataLimit > 0 && row.UsedTraffic >= *row.DataLimit
-		expired := row.Expire != nil && *row.Expire > 0 && *row.Expire <= now.Unix()
+		expired := row.Expire != nil && *row.Expire > 0 && *row.Expire <= frozen.Cutoff(row.ServiceID, now.Unix())
 		targetStatus := UserStatusActive
 		if limited {
 			targetStatus = UserStatusLimited
@@ -202,7 +208,7 @@ func (r Repository) reviewUserLifecycle(ctx context.Context, opts LifecycleOptio
 	}
 	for _, row := range onHoldRows {
 		result.CheckedOnHold++
-		if !shouldActivateOnHold(row, now) {
+		if !shouldActivateOnHold(row, time.Unix(frozen.Cutoff(row.ServiceID, now.Unix()), 0).UTC()) {
 			continue
 		}
 		expire := row.Expire
@@ -220,6 +226,9 @@ WHERE id = ?`,
 			dbTime(now),
 			row.ID,
 		); err != nil {
+			return result, err
+		}
+		if err := freeze.MarkUser(ctx, tx, row.ID, now); err != nil {
 			return result, err
 		}
 		if err := r.enqueueUserOperationForNodesTx(ctx, tx, NodeOperationEnableUser, row.ID, now); err != nil {
@@ -318,7 +327,10 @@ func (r Repository) autodeleteCandidateRowsTx(ctx context.Context, tx *sql.Tx, o
 	return result, rows.Err()
 }
 
-func (r Repository) lifecycleActiveRowsTx(ctx context.Context, tx *sql.Tx, now time.Time, limit int) ([]lifecycleUserRow, error) {
+func (r Repository) lifecycleActiveRowsTx(ctx context.Context, tx *sql.Tx, frozen freeze.State, now time.Time, limit int) ([]lifecycleUserRow, error) {
+	due, dueArgs := frozen.DueClause("expire", "service_id", now.Unix())
+	args := append([]any{string(UserStatusActive)}, dueArgs...)
+	args = append(args, limit)
 	rows, err := tx.QueryContext(
 		ctx,
 		`SELECT id,
@@ -331,18 +343,17 @@ func (r Repository) lifecycleActiveRowsTx(ctx context.Context, tx *sql.Tx, now t
 		        on_hold_timeout,
 		        edit_at,
 		        created_at,
-		        last_status_change
+		        last_status_change,
+		        service_id
 		   FROM users
 		  WHERE status = ?
 		    AND (
 		      (data_limit IS NOT NULL AND data_limit > 0 AND COALESCE(used_traffic, 0) >= data_limit)
-		      OR (expire IS NOT NULL AND expire > 0 AND expire <= ?)
+		      OR (expire IS NOT NULL AND expire > 0 AND `+due+`)
 		    )
 		  ORDER BY id
 		  LIMIT ?`,
-		string(UserStatusActive),
-		now.Unix(),
-		limit,
+		args...,
 	)
 	if err != nil {
 		return nil, err
@@ -364,7 +375,8 @@ func (r Repository) lifecycleInactiveRowsTx(ctx context.Context, tx *sql.Tx, now
 		        on_hold_timeout,
 		        edit_at,
 		        created_at,
-		        last_status_change
+		        last_status_change,
+		        service_id
 		   FROM users
 		  WHERE (
 		      status = ?
@@ -406,7 +418,8 @@ func (r Repository) lifecycleOnHoldRowsTx(ctx context.Context, tx *sql.Tx, limit
 		        on_hold_timeout,
 		        edit_at,
 		        created_at,
-		        last_status_change
+		        last_status_change,
+		        service_id
 		   FROM users
 		  WHERE status = ?
 		  ORDER BY id
@@ -425,7 +438,7 @@ func scanLifecycleRows(rows *sql.Rows) ([]lifecycleUserRow, error) {
 	result := []lifecycleUserRow{}
 	for rows.Next() {
 		var row lifecycleUserRow
-		var dataLimit, expire, holdDuration sql.NullInt64
+		var dataLimit, expire, holdDuration, serviceID sql.NullInt64
 		var onlineAt, holdTimeout, editAt, createdAt, lastStatus any
 		if err := rows.Scan(
 			&row.ID,
@@ -439,11 +452,13 @@ func scanLifecycleRows(rows *sql.Rows) ([]lifecycleUserRow, error) {
 			&editAt,
 			&createdAt,
 			&lastStatus,
+			&serviceID,
 		); err != nil {
 			return nil, err
 		}
 		row.DataLimit = int64Ptr(dataLimit)
 		row.Expire = int64Ptr(expire)
+		row.ServiceID = int64Ptr(serviceID)
 		row.OnHoldExpireDuration = int64Ptr(holdDuration)
 		row.OnlineAt = optionalDBTime(onlineAt)
 		row.OnHoldTimeout = optionalDBTime(holdTimeout)
@@ -513,6 +528,11 @@ func (r Repository) applyNextPlanTx(ctx context.Context, tx *sql.Tx, user lifecy
 		user.ID,
 	); err != nil {
 		return err
+	}
+	if plan.Expire != nil {
+		if err := freeze.MarkUser(ctx, tx, user.ID, now); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM next_plans WHERE id = ?`, plan.ID); err != nil {
 		return err

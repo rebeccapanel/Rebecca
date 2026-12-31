@@ -143,5 +143,5 @@ func (r Repository) remoteAccessUsers(ctx context.Context, inboundTag string, se
 	for i := range result {
 		result[i].IPv4Address = addresses[result[i].UserID]
 	}
-	return result, nil
+	return applyFreeze(ctx, r.db, result, func(u *RemoteAccessRuntimeUser) int64 { return u.UserID }, func(u *RemoteAccessRuntimeUser) **int64 { return &u.Expire })
 }
