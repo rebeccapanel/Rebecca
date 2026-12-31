@@ -83,6 +83,7 @@ import {
 	type RebeccaJsonContext,
 	stringifyRebeccaJson,
 } from "../utils/jsonFormatting";
+import { findOutboundAddress } from "../utils/outboundAddress";
 import { SizeFormatter } from "../utils/outbound";
 import { computeOutboundIds } from "../utils/outboundId";
 import { sumOutboundTraffic } from "../utils/outboundTraffic";
@@ -215,12 +216,7 @@ const normalizeSearchValue = (value: unknown): string => {
 	if (value && typeof value === "object") return JSON.stringify(value);
 	return String(value ?? "");
 };
-const formatOutboundEndpoint = (address: unknown, port?: unknown) => {
-	const host = String(address ?? "").trim();
-	if (!host) return "";
-	const portValue = String(port ?? "").trim();
-	return portValue ? `${host}:${portValue}` : host;
-};
+
 const DNS_STRATEGY_OPTIONS = ["UseSystem", "UseIP", "UseIPv4", "UseIPv6"];
 const isNonEmptyArray = (value: unknown) =>
 	Array.isArray(value) && value.length > 0;
@@ -1347,7 +1343,7 @@ export const CoreSettingsPage: FC = () => {
 		const protocol = String(outbound.protocol ?? "")
 			.trim()
 			.toLowerCase();
-		if (protocol === "blackhole" || outboundTag.toLowerCase() === "blocked") {
+		if (["blackhole", "block"].includes(protocol) || outboundTag.toLowerCase() === "blocked") {
 			toast.warning(t("pages.xray.outbound.testBlocked"), { duration: 3000 });
 			return;
 		}
@@ -2262,55 +2258,6 @@ export const CoreSettingsPage: FC = () => {
 		setFakeDns(newFakeDns);
 	};
 
-	const findOutboundAddress = (outbound: any) => {
-		switch (outbound.protocol) {
-			case "vmess":
-				return (
-					outbound.settings.vnext?.map((obj: any) =>
-						formatOutboundEndpoint(obj.address, obj.port),
-					) || []
-				).filter(Boolean);
-			case "vless":
-				if (outbound.settings?.address) {
-					return [
-						formatOutboundEndpoint(
-							outbound.settings.address,
-							outbound.settings.port,
-						),
-					].filter(Boolean);
-				}
-				return (
-					outbound.settings.vnext?.map((obj: any) =>
-						formatOutboundEndpoint(obj.address, obj.port),
-					) || []
-				).filter(Boolean);
-			case "http":
-			case "socks":
-			case "shadowsocks":
-			case "trojan":
-				return (
-					outbound.settings.servers?.map((obj: any) =>
-						formatOutboundEndpoint(obj.address, obj.port),
-					) || []
-				).filter(Boolean);
-			case "dns":
-				return [
-					formatOutboundEndpoint(
-						outbound.settings?.address,
-						outbound.settings?.port,
-					),
-				].filter(Boolean);
-			case "wireguard":
-				return (
-					outbound.settings.peers?.map((peer: any) =>
-						String(peer.endpoint ?? "").trim(),
-					) || []
-				).filter(Boolean);
-			default:
-				return [];
-		}
-	};
-
 	const testSubscriptionOutbound = async (
 		outbound: OutboundJson,
 		index: number,
@@ -2325,7 +2272,7 @@ export const CoreSettingsPage: FC = () => {
 		const protocol = String(outbound.protocol ?? "")
 			.trim()
 			.toLowerCase();
-		if (protocol === "blackhole" || outboundTag.toLowerCase() === "blocked") {
+		if (["blackhole", "block"].includes(protocol) || outboundTag.toLowerCase() === "blocked") {
 			toast.warning(t("pages.xray.outbound.testBlocked"), { duration: 3000 });
 			return;
 		}
@@ -2428,7 +2375,7 @@ export const CoreSettingsPage: FC = () => {
 				const protocol = String(item.outbound.protocol ?? "")
 					.trim()
 					.toLowerCase();
-				if (protocol === "blackhole" || tag === "blocked") return false;
+				if (["blackhole", "block"].includes(protocol) || tag === "blocked") return false;
 				if (
 					(outboundTestType === "tcp" || outboundTestType === "icmp") &&
 					findOutboundAddress(item.outbound).length === 0
@@ -2702,7 +2649,7 @@ export const CoreSettingsPage: FC = () => {
 							const tag = String(outbound?.tag ?? "")
 								.toLowerCase()
 								.trim();
-							return protocol === "blackhole" || tag === "blocked";
+							return ["blackhole", "block"].includes(protocol) || tag === "blocked";
 						})
 						.map((outbound: any) => outbound?.tag)
 						.filter((tag: string | undefined): tag is string => Boolean(tag)),
@@ -2887,7 +2834,7 @@ export const CoreSettingsPage: FC = () => {
 	const freedomOutboundIndex = useMemo(() => {
 		if (canonicalOutbounds.length === 0) return -1;
 		return canonicalOutbounds.findIndex(
-			(outbound: any) => outbound?.protocol === "freedom",
+			(outbound: any) => ["freedom", "direct"].includes(outbound?.protocol),
 		);
 	}, [canonicalOutbounds]);
 
@@ -2896,7 +2843,10 @@ export const CoreSettingsPage: FC = () => {
 			return "";
 		}
 		const outbound = canonicalOutbounds[freedomOutboundIndex];
-		return outbound?.settings?.domainStrategy ?? "";
+		return outbound?.targetStrategy ??
+			outbound?.settings?.targetStrategy ??
+			outbound?.settings?.domainStrategy ??
+			outbound?.streamSettings?.sockopt?.domainStrategy ?? "";
 	}, [freedomOutboundIndex, canonicalOutbounds]);
 
 	const handleFreedomDomainStrategyChange = (value: string) => {
@@ -2906,7 +2856,7 @@ export const CoreSettingsPage: FC = () => {
 			: [];
 
 		const index = outbounds.findIndex(
-			(outbound: any) => outbound?.protocol === "freedom",
+			(outbound: any) => ["freedom", "direct"].includes(outbound?.protocol),
 		);
 
 		if (index === -1) {
@@ -2915,11 +2865,14 @@ export const CoreSettingsPage: FC = () => {
 
 		const updated = { ...outbounds[index] };
 		const settings = { ...(updated.settings || {}) };
-		if (value) {
-			settings.domainStrategy = value;
-		} else {
-			delete settings.domainStrategy;
-		}
+		const sockopt = updated.streamSettings?.sockopt;
+		// Edit the active strategy in its existing location.
+		const owner = updated.targetStrategy !== undefined ? updated
+			: settings.targetStrategy !== undefined || settings.domainStrategy !== undefined ? settings
+			: sockopt?.domainStrategy !== undefined ? sockopt : settings;
+		const key = owner.targetStrategy !== undefined ? "targetStrategy" : "domainStrategy";
+		if (value) owner[key] = value;
+		else delete owner[key];
 		updated.settings = settings;
 		outbounds[index] = updated;
 
@@ -3385,9 +3338,7 @@ export const CoreSettingsPage: FC = () => {
 				? outboundAddressRequiredMessage
 				: "";
 		const isBlocked =
-			String(outbound.protocol ?? "")
-				.toLowerCase()
-				.trim() === "blackhole" ||
+			["blackhole", "block"].includes(String(outbound.protocol ?? "").toLowerCase().trim()) ||
 			String(outbound.tag ?? "")
 				.toLowerCase()
 				.trim() === "blocked";

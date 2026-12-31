@@ -163,7 +163,7 @@ func adaptOutboundFormat(outbound map[string]any, flat bool) int {
 			}
 			delete(settings, "multiplex")
 		}
-		if strings.EqualFold(protocol, "freedom") {
+		if protocol == "freedom" || protocol == "direct" {
 			if firewall, ok := settings["firewall"]; ok {
 				if _, exists := settings["finalRules"]; !exists {
 					settings["finalRules"] = firewall
@@ -200,7 +200,7 @@ func AdaptOutboundsJSON(raw string, coreVersion string) string {
 		return raw
 	}
 	for _, outbound := range outbounds {
-		adaptOutboundFormat(outbound, UsesFlatOutbounds(coreVersion))
+		adaptOutboundForVersion(outbound, coreVersion)
 	}
 	encoded, err := json.Marshal(outbounds)
 	if err != nil {
@@ -215,7 +215,7 @@ func AdaptConfigOutboundsJSON(raw string, coreVersion string) string {
 		return raw
 	}
 	for _, outbound := range listOfMaps(payload["outbounds"]) {
-		adaptOutboundFormat(outbound, UsesFlatOutbounds(coreVersion))
+		adaptOutboundForVersion(outbound, coreVersion)
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

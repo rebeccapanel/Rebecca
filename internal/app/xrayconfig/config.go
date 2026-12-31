@@ -202,7 +202,7 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 	atLeast261010, _ := xrayVersionAtLeast(coreVersion, 26, 10, 10)
 	atLeast261017, _ := xrayVersionAtLeast(coreVersion, 26, 10, 17)
 	useSessionIDFields := atLeast26622
-	flatOutbounds := UsesFlatOutbounds(coreVersion)
+	var outboundWarnings []string
 	var multiEndpointTags, unsupportedMuxTags []string
 	skippedLocalOSRules := 0
 	var droppedMasqueTags []string
@@ -319,7 +319,7 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 		if atLeast26930 && normalizeXDNSFinalMaskForXrayVersion(stream, false, atLeast261010) {
 			xdnsAdaptedTags = append(xdnsAdaptedTags, label)
 		}
-		if !atLeast2698 && strings.EqualFold(jsonvalue.String(outbound["protocol"]), "blackhole") {
+		if !atLeast2698 && oneOf(strings.ToLower(jsonvalue.String(outbound["protocol"])), "blackhole", "block") {
 			response := mapValue(mapValue(outbound["settings"])["response"])
 			if strings.EqualFold(jsonvalue.String(response["type"]), "custom") {
 				response["type"] = "none"
@@ -376,14 +376,15 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 		case fragmentUnknownVersion:
 			unknownFragmentTags = append(unknownFragmentTags, label)
 		}
-		switch adaptOutboundFormat(outbound, flatOutbounds) {
+		outboundWarnings = append(outboundWarnings, outboundVersionWarnings(outbound, coreVersion, label)...)
+		switch adaptOutboundForVersion(outbound, coreVersion) {
 		case outboundFormatMultipleEndpoints:
 			multiEndpointTags = append(multiEndpointTags, label)
 		case outboundFormatMuxUnsupported:
 			unsupportedMuxTags = append(unsupportedMuxTags, label)
 		}
 	}
-	warnings := make([]string, 0, 12)
+	warnings := outboundWarnings
 	if len(multiEndpointTags) > 0 {
 		warnings = append(warnings, fmt.Sprintf("Xray after 26.11.9 accepts one server and one user per outbound; split these outbounds: %s", strings.Join(multiEndpointTags, ", ")))
 	}
@@ -552,7 +553,7 @@ func normalizeModernOutbound(outbound map[string]any) bool {
 		delete(outbound, "proxySettings")
 		changed = true
 	}
-	if strings.EqualFold(jsonvalue.String(outbound["protocol"]), "freedom") {
+	if oneOf(strings.ToLower(jsonvalue.String(outbound["protocol"])), "freedom", "direct") {
 		if _, ok := sockopt["addressPortStrategy"]; ok {
 			delete(sockopt, "addressPortStrategy")
 			changed = true
@@ -1661,6 +1662,9 @@ func (c *Config) validate() error {
 			return fmt.Errorf("duplicate outbound tag: %s", tag)
 		}
 		seenOutboundTags[tag] = struct{}{}
+		if err := validateExecutableOutbound(outbound); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -1,168 +1,73 @@
+import { OutboundOptions } from "./OutboundOptions";
+import {
+	applyOptions,
+	optionGroups,
+	type Edits,
+} from "../utils/outboundOptions";
+import {
+	transportWarning,
+	validateOutbound,
+} from "../utils/outboundValidation";
+import {
+	type ProtocolValue,
+	type OutboundFormValues,
+	type OutboundSecurityValue,
+	defaultValues,
+	STREAM_NETWORK_OPTIONS_BY_PROTOCOL,
+	mapJsonToFormValues,
+	buildOutboundJson,
+} from "../utils/outboundForm";
 import { Button } from "components/ui/button";
 import { Textarea } from "components/ui/textarea";
 import { toast } from "components/ui/sonner";
-import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { withClass } from "lib/withClass";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "components/ui/dialog";
-import { FormField } from "components/ui/form-field";
+import { Dialog, DialogContent, DialogFooter } from "components/ui/dialog";
+import {
+	ProxyField as FormField,
+	ProxyFormHeader,
+	ProxySection as FormSection,
+	proxyDialogClass,
+	FormControl,
+	FormLabel,
+} from "./xray/ProxyForm";
+import { Switch } from "./ui/switch";
+import { Alert, AlertDescription } from "./ui/alert";
+import { CircleAlert, TriangleAlert } from "lucide-react";
+import type { OptionSlot } from "./OutboundOptions";
 import { Input as UiInput } from "components/ui/input";
 import { NumberField } from "components/ui/number-field";
 import { SegmentedControl } from "components/ui/segmented-control";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
-import { ToggleRow } from "./ui/toggle-row";
-import { FormSection } from "components/ui/form-section";
-import { Send, SquarePen, Minus as MinusIconOutline, Plus } from "lucide-react";
+import { Tabs, TabsContent } from "components/ui/tabs";
+
+import { SquarePen, Minus as MinusIconOutline, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "lib/cn";
-import { PanelInput as Input } from "components/common/PanelInput";
-import {
-	type FC,
-	useCallback,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { type FC, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { EmojiShortcodeInput } from "components/common/EmojiShortcodeInput";
 import { useTranslation } from "react-i18next";
 import {
 	ALPN_OPTION,
 	Address_Port_Strategy,
-	GrpcStreamSettings,
-	HttpUpgradeStreamSettings,
-	KcpStreamSettings,
 	MODE_OPTION,
-	Mux,
 	Outbound,
 	Protocols,
-	RealityStreamSettings,
 	SSMethods,
-	SockoptStreamSettings,
 	StreamSettings,
-	TcpStreamSettings,
-	TlsStreamSettings,
 	UTLS_FINGERPRINT,
 	WireguardDomainStrategy,
-	WsStreamSettings,
-	XHTTPStreamSettings,
 } from "../utils/outbound";
-import { parseWireguardImport, splitWireguardConfigs } from "utils/wireguardImport";
+import {
+	parseWireguardImport,
+	splitWireguardConfigs,
+} from "utils/wireguardImport";
 import { JsonEditor } from "./JsonEditor";
 import { SearchableTagSelect } from "./common/SearchableTagSelect";
 import { PropagationTargets } from "./xray/PropagationTargets";
 
-const outboundShell =
-	"flex max-h-[min(860px,calc(100dvh-4rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl max-md:inset-x-3 max-md:w-auto max-md:top-[4.5rem] max-md:bottom-24 max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0";
-
 const AddIcon = withClass(Plus, "");
 const MinusIcon = withClass(MinusIconOutline, "");
-
-type ProtocolValue = (typeof Protocols)[keyof typeof Protocols];
-type StreamNetworkValue =
-	| "tcp"
-	| "kcp"
-	| "ws"
-	| "grpc"
-	| "httpupgrade"
-	| "xhttp"
-	| "hysteria";
-type OutboundSecurityValue = "none" | "tls" | "reality";
-type XhttpModeValue = (typeof MODE_OPTION)[keyof typeof MODE_OPTION];
-
-interface WireguardPeerForm {
-	publicKey: string;
-	allowedIPs: string;
-	endpoint: string;
-	keepAlive: number;
-	presharedKey: string;
-}
-
-interface OutboundFormValues {
-	tag: string;
-	protocol: string;
-	sendThrough: string;
-	address: string;
-	port: number;
-	id: string;
-	encryption: string;
-	flow: string;
-	reverseTag: string;
-	password: string;
-	user: string;
-	pass: string;
-	method: string;
-	ssIvCheck: boolean;
-	hysteriaVersion: number;
-	hysteriaAuth: string;
-	hysteriaUdpIdleTimeout: number;
-	tlsEnabled: boolean;
-	tlsServerName: string;
-	tlsFingerprint: string;
-	tlsAlpn: string;
-	tlsEchConfigList: string;
-	tlsPinnedPeerCertSha256: string;
-	tlsVerifyPeerCertByName: string;
-	realityEnabled: boolean;
-	realityServerName: string;
-	realityFingerprint: string;
-	realityPublicKey: string;
-	realityShortId: string;
-	realitySpiderX: string;
-	realityMldsa65Verify: string;
-	network: StreamNetworkValue;
-	tcpType: "none" | "http";
-	tcpHost: string;
-	tcpPath: string;
-	kcpType: string;
-	kcpSeed: string;
-	wsHost: string;
-	wsPath: string;
-	grpcServiceName: string;
-	grpcAuthority: string;
-	grpcMultiMode: boolean;
-	httpupgradeHost: string;
-	httpupgradePath: string;
-	xhttpHost: string;
-	xhttpPath: string;
-	xhttpMode: XhttpModeValue | "";
-	xhttpNoGRPCHeader: boolean;
-	xhttpScMinPostsIntervalMs: string;
-	xhttpXmuxMaxConcurrency: string;
-	xhttpXmuxMaxConnections: number;
-	xhttpXmuxCMaxReuseTimes: number;
-	xhttpXmuxHMaxRequestTimes: string;
-	xhttpXmuxHMaxReusableSecs: string;
-	xhttpXmuxHKeepAlivePeriod: number;
-	muxEnabled: boolean;
-	muxConcurrency: number;
-	muxXudpConcurrency: number;
-	muxXudpProxyUdp443: "reject" | "allow" | "skip";
-	sockoptEnabled: boolean;
-	sockoptTcpFastOpen: boolean;
-	sockoptTcpMptcp: boolean;
-	sockoptPenetrate: boolean;
-	sockoptDialerProxy: string;
-	sockoptTcpKeepAliveInterval: number;
-	sockoptAddressPortStrategy: string;
-	vnextEncryption: string;
-	dnsNetwork: string;
-	dnsAddress: string;
-	dnsPort: number;
-	freedomStrategy: string;
-	blackholeResponse: string;
-	blackholeCustomResponseData: string;
-	wireguardSecret: string;
-	wireguardAddress: string;
-	wireguardMtu: number;
-	wireguardWorkers: number;
-	wireguardDomainStrategy: string;
-	wireguardRemoteDNS: string;
-	wireguardReserved: string;
-	wireguardNoKernelTun: boolean;
-	wireguardPeers: WireguardPeerForm[];
-}
 
 interface OutboundModalProps {
 	open: boolean;
@@ -178,116 +83,6 @@ interface OutboundModalProps {
 	) => Promise<void> | void;
 }
 
-const defaultValues: OutboundFormValues = {
-	tag: "",
-	protocol: Protocols.VLESS,
-	sendThrough: "",
-	address: "",
-	port: 443,
-	id: "",
-	encryption: "none",
-	flow: "",
-	reverseTag: "",
-	password: "",
-	user: "",
-	pass: "",
-	method: SSMethods.AES_128_GCM,
-	ssIvCheck: false,
-	hysteriaVersion: 2,
-	hysteriaAuth: "",
-	hysteriaUdpIdleTimeout: 60,
-	tlsEnabled: false,
-	tlsServerName: "",
-	tlsFingerprint: "",
-	tlsAlpn: "",
-	tlsEchConfigList: "",
-	tlsPinnedPeerCertSha256: "",
-	tlsVerifyPeerCertByName: "",
-	realityEnabled: false,
-	realityServerName: "",
-	realityFingerprint: "",
-	realityPublicKey: "",
-	realityShortId: "",
-	realitySpiderX: "",
-	realityMldsa65Verify: "",
-	network: "tcp",
-	tcpType: "none",
-	tcpHost: "",
-	tcpPath: "",
-	kcpType: "none",
-	kcpSeed: "",
-	wsHost: "",
-	wsPath: "",
-	grpcServiceName: "",
-	grpcAuthority: "",
-	grpcMultiMode: false,
-	httpupgradeHost: "",
-	httpupgradePath: "/",
-	xhttpHost: "",
-	xhttpPath: "/",
-	xhttpMode: "",
-	xhttpNoGRPCHeader: false,
-	xhttpScMinPostsIntervalMs: "30",
-	xhttpXmuxMaxConcurrency: "16-32",
-	xhttpXmuxMaxConnections: 0,
-	xhttpXmuxCMaxReuseTimes: 0,
-	xhttpXmuxHMaxRequestTimes: "600-900",
-	xhttpXmuxHMaxReusableSecs: "1800-3000",
-	xhttpXmuxHKeepAlivePeriod: 0,
-	muxEnabled: false,
-	muxConcurrency: 8,
-	muxXudpConcurrency: 16,
-	muxXudpProxyUdp443: "reject",
-	sockoptEnabled: false,
-	sockoptTcpFastOpen: false,
-	sockoptTcpMptcp: false,
-	sockoptPenetrate: false,
-	sockoptDialerProxy: "",
-	sockoptTcpKeepAliveInterval: 0,
-	sockoptAddressPortStrategy: Address_Port_Strategy.NONE,
-	vnextEncryption: "auto",
-	dnsNetwork: "udp",
-	dnsAddress: "",
-	dnsPort: 53,
-	freedomStrategy: "",
-	blackholeResponse: "",
-	blackholeCustomResponseData: "",
-	wireguardSecret: "",
-	wireguardAddress: "",
-	wireguardMtu: 1420,
-	wireguardWorkers: 2,
-	wireguardDomainStrategy: "",
-	wireguardRemoteDNS: "",
-	wireguardReserved: "",
-	wireguardNoKernelTun: false,
-	wireguardPeers: [
-		{
-			publicKey: "",
-			allowedIPs: "0.0.0.0/0,::/0",
-			endpoint: "",
-			keepAlive: 0,
-			presharedKey: "",
-		},
-	],
-};
-
-const STREAM_NETWORK_OPTIONS_BY_PROTOCOL: Record<
-	ProtocolValue,
-	StreamNetworkValue[]
-> = {
-	[Protocols.VMess]: ["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp"],
-	[Protocols.VLESS]: ["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp"],
-	[Protocols.Trojan]: ["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp"],
-	[Protocols.Shadowsocks]: ["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp"],
-	[Protocols.Hysteria]: ["hysteria"],
-	[Protocols.Freedom]: [],
-	[Protocols.Blackhole]: [],
-	[Protocols.DNS]: [],
-	[Protocols.Socks]: [],
-	[Protocols.HTTP]: [],
-	[Protocols.Wireguard]: [],
-};
-
 const KCP_HEADER_TYPE_OPTIONS = [
 	"none",
 	"srtp",
@@ -302,263 +97,6 @@ const XHTTP_MODE_OPTIONS = Object.values(MODE_OPTION);
 const TLS_FINGERPRINT_OPTIONS = Object.values(UTLS_FINGERPRINT);
 const TLS_ALPN_OPTIONS = Object.values(ALPN_OPTION);
 
-const splitComma = (value: string): string[] =>
-	value
-		.split(",")
-		.map((item) => item.trim())
-		.filter(Boolean);
-
-const buildOutboundJson = (values: OutboundFormValues) => {
-	const settings: Record<string, unknown> = {};
-	const baseAddress = values.address || undefined;
-	const basePort = Number(values.port) || undefined;
-
-	switch (values.protocol) {
-		case Protocols.VMess:
-			settings.vnext = [
-				{
-					address: baseAddress,
-					port: basePort,
-					users: [
-						{
-							id: values.id || undefined,
-							security: values.vnextEncryption || undefined,
-						},
-					],
-				},
-			];
-			break;
-		case Protocols.VLESS:
-			if (values.reverseTag) {
-				settings.address = baseAddress;
-				settings.port = basePort;
-				settings.id = values.id || undefined;
-				settings.encryption = values.encryption || "none";
-				settings.flow = values.flow || undefined;
-				settings.reverse = { tag: values.reverseTag };
-			} else {
-				settings.vnext = [
-					{
-						address: baseAddress,
-						port: basePort,
-						users: [
-							{
-								id: values.id || undefined,
-								encryption: values.encryption || undefined,
-								flow: values.flow || undefined,
-							},
-						],
-					},
-				];
-			}
-			break;
-		case Protocols.Trojan:
-			settings.servers = [
-				{
-					address: baseAddress,
-					port: basePort,
-					password: values.password || undefined,
-				},
-			];
-			break;
-		case Protocols.Shadowsocks:
-			settings.servers = [
-				{
-					address: baseAddress,
-					port: basePort,
-					password: values.password || undefined,
-					method: values.method || undefined,
-					ivCheck: values.ssIvCheck || undefined,
-				},
-			];
-			break;
-		case Protocols.Hysteria:
-			settings.address = baseAddress;
-			settings.port = basePort || 443;
-			settings.version = Number(values.hysteriaVersion) || 2;
-			break;
-		case Protocols.Socks:
-		case Protocols.HTTP:
-			settings.servers = [
-				{
-					address: baseAddress,
-					port: basePort,
-					users:
-						values.user || values.pass
-							? [
-									{
-										user: values.user || undefined,
-										pass: values.pass || undefined,
-									},
-								]
-							: [],
-				},
-			];
-			break;
-		case Protocols.Freedom:
-			settings.domainStrategy = values.freedomStrategy || undefined;
-			break;
-		case Protocols.Blackhole:
-			settings.response = values.blackholeResponse
-				? {
-						type: values.blackholeResponse,
-						customResponseData:
-							values.blackholeResponse.toLowerCase() === "custom"
-								? values.blackholeCustomResponseData.trim()
-								: undefined,
-					}
-				: undefined;
-			break;
-		case Protocols.DNS:
-			settings.network = values.dnsNetwork;
-			settings.address = values.dnsAddress || undefined;
-			settings.port = Number(values.dnsPort) || undefined;
-			break;
-		case Protocols.Wireguard:
-			settings.mtu = Number(values.wireguardMtu) || undefined;
-			settings.secretKey = values.wireguardSecret || undefined;
-			settings.address = values.wireguardAddress
-				? splitComma(values.wireguardAddress)
-				: undefined;
-			settings.workers = Number(values.wireguardWorkers) || undefined;
-			settings.domainStrategy = WireguardDomainStrategy.includes(
-				values.wireguardDomainStrategy as never,
-			)
-				? values.wireguardDomainStrategy
-				: undefined;
-			settings.remoteDNS = values.wireguardRemoteDNS
-				? splitComma(values.wireguardRemoteDNS)
-				: undefined;
-			settings.reserved = values.wireguardReserved
-				? splitComma(values.wireguardReserved)
-						.map((value) => Number(value))
-						.filter((value) => !Number.isNaN(value))
-				: undefined;
-			settings.noKernelTun = values.wireguardNoKernelTun;
-			settings.peers = values.wireguardPeers.map((peer: WireguardPeerForm) => ({
-				publicKey: peer.publicKey || undefined,
-				allowedIPs: peer.allowedIPs ? splitComma(peer.allowedIPs) : undefined,
-				endpoint: peer.endpoint || undefined,
-				keepAlive: Number(peer.keepAlive) || undefined,
-				preSharedKey: peer.presharedKey || undefined,
-			}));
-			break;
-		default:
-			break;
-	}
-
-	const security: OutboundSecurityValue =
-		values.protocol === Protocols.Hysteria
-			? "tls"
-			: values.realityEnabled
-				? "reality"
-				: values.tlsEnabled
-					? "tls"
-					: "none";
-	const streamSettings = new StreamSettings(
-		values.protocol === Protocols.Hysteria ? "hysteria" : values.network,
-		security,
-	);
-
-	if (values.network === "tcp") {
-		streamSettings.tcp = new TcpStreamSettings(
-			values.tcpType,
-			values.tcpHost,
-			values.tcpPath,
-		);
-	} else if (values.network === "kcp") {
-		streamSettings.kcp = new KcpStreamSettings();
-		streamSettings.kcp.type = values.kcpType || "none";
-		streamSettings.kcp.seed = values.kcpSeed || "";
-	} else if (values.network === "ws") {
-		streamSettings.ws = new WsStreamSettings(values.wsPath, values.wsHost, 0);
-	} else if (values.network === "grpc") {
-		streamSettings.grpc = new GrpcStreamSettings(
-			values.grpcServiceName,
-			values.grpcAuthority,
-			values.grpcMultiMode,
-		);
-	} else if (values.network === "httpupgrade") {
-		streamSettings.httpupgrade = new HttpUpgradeStreamSettings(
-			values.httpupgradePath,
-			values.httpupgradeHost,
-		);
-	} else if (values.network === "xhttp") {
-		streamSettings.xhttp = new XHTTPStreamSettings(
-			values.xhttpPath,
-			values.xhttpHost,
-			values.xhttpMode,
-			values.xhttpNoGRPCHeader,
-			values.xhttpScMinPostsIntervalMs,
-			{
-				maxConcurrency: values.xhttpXmuxMaxConcurrency,
-				maxConnections: Number(values.xhttpXmuxMaxConnections) || 0,
-				cMaxReuseTimes: Number(values.xhttpXmuxCMaxReuseTimes) || 0,
-				hMaxRequestTimes: values.xhttpXmuxHMaxRequestTimes,
-				hMaxReusableSecs: values.xhttpXmuxHMaxReusableSecs,
-				hKeepAlivePeriod: Number(values.xhttpXmuxHKeepAlivePeriod) || 0,
-			},
-		);
-	}
-	if (values.protocol === Protocols.Hysteria) {
-		streamSettings.hysteria.auth = values.hysteriaAuth || "";
-		streamSettings.hysteria.version = Number(values.hysteriaVersion) || 2;
-		streamSettings.hysteria.udpIdleTimeout =
-			Number(values.hysteriaUdpIdleTimeout) || 60;
-	}
-
-	if (values.tlsEnabled) {
-		streamSettings.tls = new TlsStreamSettings(
-			values.tlsServerName,
-			splitComma(values.tlsAlpn),
-			values.tlsFingerprint,
-			values.tlsEchConfigList,
-			values.tlsPinnedPeerCertSha256,
-			values.tlsVerifyPeerCertByName,
-		);
-	}
-
-	if (values.realityEnabled) {
-		streamSettings.reality = new RealityStreamSettings(
-			values.realityPublicKey,
-			values.realityFingerprint,
-			values.realityServerName,
-			values.realityShortId,
-			values.realitySpiderX,
-			values.realityMldsa65Verify,
-		);
-	}
-
-	if (values.sockoptEnabled) {
-		streamSettings.sockopt = new SockoptStreamSettings(
-			values.sockoptDialerProxy,
-			values.sockoptTcpFastOpen,
-			Number(values.sockoptTcpKeepAliveInterval) || 0,
-			values.sockoptTcpMptcp,
-			values.sockoptPenetrate,
-			values.sockoptAddressPortStrategy || Address_Port_Strategy.NONE,
-		);
-	}
-
-	const mux = values.muxEnabled
-		? new Mux(
-				true,
-				Number(values.muxConcurrency) || defaultValues.muxConcurrency,
-				Number(values.muxXudpConcurrency) || defaultValues.muxXudpConcurrency,
-				values.muxXudpProxyUdp443 || defaultValues.muxXudpProxyUdp443,
-			)
-		: undefined;
-	const outbound = new Outbound(
-		values.tag,
-		values.protocol,
-		settings,
-		streamSettings,
-		values.sendThrough || undefined,
-		mux,
-	);
-	return outbound.toJson();
-};
-
 export const OutboundModal: FC<OutboundModalProps> = ({
 	open: isOpen,
 	onClose,
@@ -570,7 +108,7 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 	onSubmitOutbound,
 }) => {
 	const { t } = useTranslation();
-	
+
 	const [targetIds, setTargetIds] = useState<string[]>([]);
 	const bgSubtle = "bg-gray-50 dark:bg-whiteAlpha-100";
 	const {
@@ -609,10 +147,13 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 	const requiredMessage = t("validation.required");
 	const invalidPortMessage = t("validation.invalidPort");
 	const typedProtocol = (protocol as ProtocolValue) || Protocols.VLESS;
-	const isWireguard = typedProtocol === Protocols.Wireguard;
+
 	const requiresEndpoint = !(
 		[
 			Protocols.Freedom,
+			Protocols.Loopback,
+			Protocols.Direct,
+			Protocols.Block,
 			Protocols.Blackhole,
 			Protocols.DNS,
 			Protocols.Wireguard,
@@ -628,335 +169,49 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 		[Protocols.Socks, Protocols.HTTP] as ProtocolValue[]
 	).includes(typedProtocol);
 	const requiresMethod = typedProtocol === Protocols.Shadowsocks;
-	const requiresDnsServer = typedProtocol === Protocols.DNS;
+
 	const formValues = useWatch({ control }) as OutboundFormValues;
+	const formBodyRef = useRef<HTMLDivElement | null>(null);
 	const [activeTab, setActiveTab] = useState(0);
-	const [jsonData, setJsonData] = useState(() =>
-		buildOutboundJson(defaultValues),
+	const [source, setSource] = useState<Record<string, any> | null>(null);
+	const [edits, setEdits] = useState<Edits>({});
+	const [jsonText, setJsonText] = useState("");
+	const groups = optionGroups(
+		formValues,
+		source?.protocol === protocol ? source : {},
 	);
-	const [_jsonText, setJsonText] = useState(() =>
-		JSON.stringify(buildOutboundJson(defaultValues), null, 2),
-	);
+	const serialize = (values: OutboundFormValues) =>
+		applyOptions(buildOutboundJson(values, source), groups, edits);
+	const warning = transportWarning({
+		protocol,
+		settings: {
+			address: formValues.address,
+			encryption: formValues.encryption,
+		},
+		streamSettings: {
+			security: tlsEnabled ? "tls" : realityEnabled ? "reality" : "none",
+		},
+	});
 	const [jsonError, setJsonError] = useState<string | null>(null);
 	const [configInput, setConfigInput] = useState("");
-	const updatingFromJsonRef = useRef(false);
 
 	const streamNetworkOptions = useMemo(
 		() => STREAM_NETWORK_OPTIONS_BY_PROTOCOL[typedProtocol] ?? [],
 		[typedProtocol],
 	);
 
-	const capabilityProbe = useMemo(() => {
-		const stream = new StreamSettings(
-			typedProtocol === Protocols.Hysteria ? "hysteria" : (network ?? "tcp"),
-		);
-		const security: OutboundSecurityValue =
-			typedProtocol === Protocols.Hysteria
-				? "tls"
-				: realityEnabled
-					? "reality"
-					: tlsEnabled
-						? "tls"
-						: "none";
-		stream.security = security;
-		stream.network =
-			typedProtocol === Protocols.Hysteria ? "hysteria" : (network ?? "tcp");
-		const settings = Outbound.Settings.getSettings(typedProtocol) ?? {};
-		if (
-			typedProtocol === Protocols.VLESS &&
-			settings &&
-			typeof settings === "object" &&
-			"flow" in settings
-		) {
-			(settings as { flow: string }).flow = formValues?.flow ?? "";
-		}
-		return new Outbound("probe", typedProtocol, settings, stream, undefined);
-	}, [formValues?.flow, network, realityEnabled, tlsEnabled, typedProtocol]);
-
+	const capabilityProbe = new Outbound(
+		"probe",
+		typedProtocol,
+		{},
+		new StreamSettings(network),
+	);
 	const canStream = capabilityProbe.canEnableStream();
 	const canTls = capabilityProbe.canEnableTls();
 	const canReality = capabilityProbe.canEnableReality();
 	const canMux = capabilityProbe.canEnableMux();
 	const canTlsFlow = capabilityProbe.canEnableTlsFlow();
 	const canAnySecurity = canTls || canReality;
-
-	const mapJsonToFormValues = useCallback((json: any): OutboundFormValues => {
-		const outbound = Outbound.fromJson(json);
-		const sockopt = json?.streamSettings?.sockopt;
-		const mapped: OutboundFormValues = {
-			...defaultValues,
-			tag: json?.tag ?? "",
-			protocol: ((outbound?.protocol as ProtocolValue) ||
-				defaultValues.protocol) as ProtocolValue,
-			sendThrough: json?.sendThrough ?? "",
-			muxEnabled: Boolean(json?.mux?.enabled),
-			muxConcurrency: Number(
-				json?.mux?.concurrency ?? defaultValues.muxConcurrency,
-			),
-			muxXudpConcurrency: Number(
-				json?.mux?.xudpConcurrency ?? defaultValues.muxXudpConcurrency,
-			),
-			muxXudpProxyUdp443:
-				json?.mux?.xudpProxyUDP443 === "allow" ||
-				json?.mux?.xudpProxyUDP443 === "skip" ||
-				json?.mux?.xudpProxyUDP443 === "reject"
-					? json.mux.xudpProxyUDP443
-					: defaultValues.muxXudpProxyUdp443,
-			sockoptEnabled: Boolean(sockopt),
-			sockoptTcpFastOpen: Boolean(sockopt?.tcpFastOpen),
-			sockoptTcpMptcp: Boolean(sockopt?.tcpMptcp),
-			sockoptPenetrate: Boolean(sockopt?.penetrate),
-			sockoptDialerProxy: sockopt?.dialerProxy ?? "",
-			sockoptTcpKeepAliveInterval: Number(sockopt?.tcpKeepAliveInterval) || 0,
-			sockoptAddressPortStrategy:
-				sockopt?.addressPortStrategy ?? Address_Port_Strategy.NONE,
-		};
-
-		const stream =
-			outbound?.stream ?? json?.streamSettings ?? json?.stream ?? {};
-		const streamRaw: any = stream;
-		const streamSecurity =
-			(streamRaw?.security as OutboundSecurityValue | undefined) ?? "none";
-		mapped.network =
-			((streamRaw?.method ??
-				streamRaw?.network) as OutboundFormValues["network"]) ??
-			defaultValues.network;
-		mapped.tlsEnabled = streamSecurity === "tls";
-		mapped.realityEnabled = streamSecurity === "reality";
-		const tlsSettings = streamRaw?.tls ?? streamRaw?.tlsSettings ?? {};
-		mapped.tlsServerName = tlsSettings?.serverName ?? "";
-		mapped.tlsFingerprint = tlsSettings?.fingerprint ?? "";
-		mapped.tlsAlpn = Array.isArray(tlsSettings?.alpn)
-			? tlsSettings.alpn.join(",")
-			: "";
-		mapped.tlsEchConfigList = tlsSettings?.echConfigList ?? "";
-		mapped.tlsPinnedPeerCertSha256 = tlsSettings?.pinnedPeerCertSha256 ?? "";
-		mapped.tlsVerifyPeerCertByName = tlsSettings?.verifyPeerCertByName ?? "";
-
-		const realitySettings =
-			streamRaw?.reality ?? streamRaw?.realitySettings ?? {};
-		mapped.realityServerName = realitySettings?.serverName ?? "";
-		mapped.realityFingerprint = realitySettings?.fingerprint ?? "";
-		mapped.realityPublicKey = realitySettings?.publicKey ?? "";
-		mapped.realityShortId = realitySettings?.shortId ?? "";
-		mapped.realitySpiderX = realitySettings?.spiderX ?? "";
-		mapped.realityMldsa65Verify = realitySettings?.mldsa65Verify ?? "";
-
-		if (mapped.network === "tcp" && streamRaw?.tcp) {
-			mapped.tcpType = streamRaw.tcp.type as OutboundFormValues["tcpType"];
-			mapped.tcpHost = streamRaw.tcp.host ?? "";
-			mapped.tcpPath = streamRaw.tcp.path ?? "";
-		}
-		if (mapped.network === "kcp" && streamRaw?.kcp) {
-			mapped.kcpType = streamRaw.kcp.type ?? "none";
-			mapped.kcpSeed = streamRaw.kcp.seed ?? "";
-		}
-		if (mapped.network === "ws" && streamRaw?.ws) {
-			mapped.wsHost = streamRaw.ws.host ?? "";
-			mapped.wsPath = streamRaw.ws.path ?? "";
-		}
-		if (mapped.network === "grpc" && streamRaw?.grpc) {
-			mapped.grpcServiceName = streamRaw.grpc.serviceName ?? "";
-			mapped.grpcAuthority = streamRaw.grpc.authority ?? "";
-			mapped.grpcMultiMode = Boolean(streamRaw.grpc.multiMode);
-		}
-		if (mapped.network === "httpupgrade" && streamRaw?.httpupgrade) {
-			mapped.httpupgradeHost = streamRaw.httpupgrade.host ?? "";
-			mapped.httpupgradePath = streamRaw.httpupgrade.path ?? "/";
-		}
-		if (mapped.network === "xhttp" && streamRaw?.xhttp) {
-			mapped.xhttpHost = streamRaw.xhttp.host ?? "";
-			mapped.xhttpPath = streamRaw.xhttp.path ?? "/";
-			mapped.xhttpMode = streamRaw.xhttp.mode ?? "";
-			mapped.xhttpNoGRPCHeader = Boolean(streamRaw.xhttp.noGRPCHeader);
-			mapped.xhttpScMinPostsIntervalMs =
-				streamRaw.xhttp.scMinPostsIntervalMs ??
-				defaultValues.xhttpScMinPostsIntervalMs;
-			mapped.xhttpXmuxMaxConcurrency =
-				streamRaw.xhttp?.xmux?.maxConcurrency ??
-				defaultValues.xhttpXmuxMaxConcurrency;
-			mapped.xhttpXmuxMaxConnections = Number(
-				streamRaw.xhttp?.xmux?.maxConnections ??
-					defaultValues.xhttpXmuxMaxConnections,
-			);
-			mapped.xhttpXmuxCMaxReuseTimes = Number(
-				streamRaw.xhttp?.xmux?.cMaxReuseTimes ??
-					defaultValues.xhttpXmuxCMaxReuseTimes,
-			);
-			mapped.xhttpXmuxHMaxRequestTimes =
-				streamRaw.xhttp?.xmux?.hMaxRequestTimes ??
-				defaultValues.xhttpXmuxHMaxRequestTimes;
-			mapped.xhttpXmuxHMaxReusableSecs =
-				streamRaw.xhttp?.xmux?.hMaxReusableSecs ??
-				defaultValues.xhttpXmuxHMaxReusableSecs;
-			mapped.xhttpXmuxHKeepAlivePeriod = Number(
-				streamRaw.xhttp?.xmux?.hKeepAlivePeriod ??
-					defaultValues.xhttpXmuxHKeepAlivePeriod,
-			);
-		}
-		if (mapped.network === "hysteria") {
-			const hysteriaSettings =
-				streamRaw?.hysteria ?? streamRaw?.hysteriaSettings ?? {};
-			mapped.hysteriaVersion = Number(
-				hysteriaSettings?.version ?? defaultValues.hysteriaVersion,
-			);
-			mapped.hysteriaAuth = hysteriaSettings?.auth ?? "";
-			mapped.hysteriaUdpIdleTimeout = Number(
-				hysteriaSettings?.udpIdleTimeout ??
-					defaultValues.hysteriaUdpIdleTimeout,
-			);
-			mapped.tlsEnabled = true;
-			mapped.realityEnabled = false;
-		}
-
-		if (outbound?.hasAddressPort()) {
-			mapped.address =
-				outbound.settings?.address ?? json?.settings?.address ?? "";
-			mapped.port = Number(
-				outbound.settings?.port ?? json?.settings?.port ?? defaultValues.port,
-			);
-		}
-
-		switch (mapped.protocol) {
-			case Protocols.VMess: {
-				const settings = outbound.settings as Outbound.VmessSettings;
-				mapped.id = settings?.id ?? "";
-				mapped.vnextEncryption =
-					settings?.security ?? defaultValues.vnextEncryption;
-				mapped.address = settings?.address ?? mapped.address;
-				mapped.port = Number(settings?.port ?? mapped.port);
-				break;
-			}
-			case Protocols.VLESS: {
-				const settings = outbound.settings as Outbound.VLESSSettings;
-				mapped.reverseTag = json?.settings?.reverse?.tag ?? "";
-				mapped.id = settings?.id ?? "";
-				mapped.flow = settings?.flow ?? "";
-				mapped.encryption = settings?.encryption ?? mapped.encryption;
-				mapped.address = settings?.address ?? mapped.address;
-				mapped.port = Number(settings?.port ?? mapped.port);
-				break;
-			}
-			case Protocols.Trojan: {
-				const settings = outbound.settings as Outbound.TrojanSettings;
-				mapped.password = settings?.password ?? "";
-				mapped.address = settings?.address ?? mapped.address;
-				mapped.port = Number(settings?.port ?? mapped.port);
-				break;
-			}
-			case Protocols.Shadowsocks: {
-				const settings = outbound.settings as Outbound.ShadowsocksSettings;
-				mapped.password = settings?.password ?? "";
-				mapped.method = settings?.method ?? defaultValues.method;
-				mapped.address = settings?.address ?? mapped.address;
-				mapped.port = Number(settings?.port ?? mapped.port);
-				mapped.ssIvCheck = (settings as any)?.ivCheck ?? false;
-				break;
-			}
-			case Protocols.Hysteria: {
-				const settings = outbound.settings as Outbound.HysteriaSettings;
-				mapped.address = settings?.address ?? mapped.address;
-				mapped.port = Number(settings?.port ?? mapped.port);
-				mapped.hysteriaVersion = Number(
-					settings?.version ?? mapped.hysteriaVersion,
-				);
-				mapped.network = "hysteria";
-				mapped.tlsEnabled = true;
-				mapped.realityEnabled = false;
-				break;
-			}
-			case Protocols.Socks:
-			case Protocols.HTTP: {
-				const settings =
-					mapped.protocol === Protocols.Socks
-						? (outbound.settings as Outbound.SocksSettings)
-						: (outbound.settings as Outbound.HttpSettings);
-				mapped.user = settings?.user ?? "";
-				mapped.pass = settings?.pass ?? "";
-				mapped.address = settings?.address ?? mapped.address;
-				mapped.port = Number(settings?.port ?? mapped.port);
-				break;
-			}
-			case Protocols.DNS: {
-				const settings = outbound.settings as Outbound.DNSSettings;
-				mapped.dnsNetwork = settings?.network ?? defaultValues.dnsNetwork;
-				mapped.dnsAddress = settings?.address ?? "";
-				mapped.dnsPort = Number(settings?.port ?? defaultValues.dnsPort);
-				break;
-			}
-			case Protocols.Freedom: {
-				const settings = outbound.settings as Outbound.FreedomSettings;
-				mapped.freedomStrategy = settings?.domainStrategy ?? "";
-				break;
-			}
-			case Protocols.Blackhole: {
-				const settings = outbound.settings as Outbound.BlackholeSettings;
-				mapped.blackholeResponse = settings?.type ?? "";
-				mapped.blackholeCustomResponseData = settings?.customResponseData ?? "";
-				break;
-			}
-			case Protocols.Wireguard: {
-				const settings = outbound.settings as Outbound.WireguardSettings;
-				mapped.wireguardSecret = settings?.secretKey ?? "";
-				mapped.wireguardAddress = Array.isArray((settings as any)?.address)
-					? (settings as any).address.join(",")
-					: (settings?.address ?? "");
-				mapped.wireguardMtu = Number(
-					(settings as any)?.mtu ?? defaultValues.wireguardMtu,
-				);
-				mapped.wireguardWorkers = Number(
-					(settings as any)?.workers ?? defaultValues.wireguardWorkers,
-				);
-				mapped.wireguardDomainStrategy =
-					(settings as any)?.domainStrategy ?? "";
-				mapped.wireguardRemoteDNS = Array.isArray(settings?.remoteDNS)
-					? settings.remoteDNS.join(",")
-					: "";
-				mapped.wireguardReserved = Array.isArray((settings as any)?.reserved)
-					? (settings as any).reserved.join(",")
-					: ((settings as any)?.reserved ?? "");
-				mapped.wireguardNoKernelTun = Boolean((settings as any)?.noKernelTun);
-				const peers =
-					settings?.peers?.map((peer: Outbound.WireguardPeer) => ({
-						publicKey: peer.publicKey ?? "",
-						allowedIPs: Array.isArray(peer.allowedIPs)
-							? peer.allowedIPs.join(",")
-							: "",
-						endpoint: peer.endpoint ?? "",
-						keepAlive: Number(peer.keepAlive ?? 0),
-						presharedKey: (peer as any).psk ?? (peer as any).preSharedKey ?? "",
-					})) ?? [];
-				mapped.wireguardPeers =
-					peers.length > 0 ? peers : defaultValues.wireguardPeers;
-				break;
-			}
-			default:
-				break;
-		}
-
-		if (mapped.protocol === Protocols.Wireguard) {
-			mapped.tlsEnabled = false;
-			mapped.realityEnabled = false;
-			mapped.network = "tcp";
-		}
-
-		const protocolNetworks =
-			STREAM_NETWORK_OPTIONS_BY_PROTOCOL[
-				(mapped.protocol as ProtocolValue) ?? defaultValues.protocol
-			] ?? [];
-		if (
-			protocolNetworks.length > 0 &&
-			!protocolNetworks.includes(mapped.network)
-		) {
-			mapped.network = protocolNetworks[0];
-		}
-
-		if (!mapped.wireguardPeers || mapped.wireguardPeers.length === 0) {
-			mapped.wireguardPeers = defaultValues.wireguardPeers;
-		}
-
-		return mapped;
-	}, []);
 
 	useEffect(() => {
 		if (!isOpen) {
@@ -969,192 +224,44 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 		const baseValues = initialOutbound
 			? mapJsonToFormValues(initialOutbound)
 			: defaultValues;
-		updatingFromJsonRef.current = true;
+		setSource(initialOutbound ?? null);
+		setEdits({});
 		reset(baseValues);
-		const freshJson = buildOutboundJson(baseValues);
-		setJsonData(freshJson);
-		setJsonText(JSON.stringify(freshJson, null, 2));
-	}, [initialOutbound, isOpen, reset, mapJsonToFormValues]);
+		setJsonText("");
+	}, [initialOutbound, isOpen, reset]);
 
-	useEffect(() => {
-		if (!formValues) return;
-		if (updatingFromJsonRef.current) {
-			updatingFromJsonRef.current = false;
-			return;
-		}
-		const updatedJson = buildOutboundJson(formValues);
-		setJsonData(updatedJson);
-		const formatted = JSON.stringify(updatedJson, null, 2);
-		setJsonText((prev) => (prev === formatted ? prev : formatted));
-		setJsonError(null);
-	}, [formValues]);
-
-	useEffect(() => {
-		if (!isOpen) {
-			return;
-		}
-		if (!canStream) {
-			if (network !== defaultValues.network) {
-				setValue("network", defaultValues.network);
-			}
-			setValue("tcpType", defaultValues.tcpType);
-			setValue("tcpHost", "");
-			setValue("tcpPath", "");
-			setValue("kcpType", defaultValues.kcpType);
-			setValue("kcpSeed", "");
-			setValue("wsHost", "");
-			setValue("wsPath", "");
-			setValue("grpcServiceName", "");
-			setValue("grpcAuthority", "");
-			setValue("grpcMultiMode", false);
-			setValue("httpupgradeHost", "");
-			setValue("httpupgradePath", defaultValues.httpupgradePath);
-			setValue("xhttpHost", "");
-			setValue("xhttpPath", defaultValues.xhttpPath);
-			setValue("xhttpMode", defaultValues.xhttpMode);
-			setValue("xhttpNoGRPCHeader", false);
-			setValue(
-				"xhttpScMinPostsIntervalMs",
-				defaultValues.xhttpScMinPostsIntervalMs,
-			);
-			setValue(
-				"xhttpXmuxMaxConcurrency",
-				defaultValues.xhttpXmuxMaxConcurrency,
-			);
-			setValue(
-				"xhttpXmuxMaxConnections",
-				defaultValues.xhttpXmuxMaxConnections,
-			);
-			setValue(
-				"xhttpXmuxCMaxReuseTimes",
-				defaultValues.xhttpXmuxCMaxReuseTimes,
-			);
-			setValue(
-				"xhttpXmuxHMaxRequestTimes",
-				defaultValues.xhttpXmuxHMaxRequestTimes,
-			);
-			setValue(
-				"xhttpXmuxHMaxReusableSecs",
-				defaultValues.xhttpXmuxHMaxReusableSecs,
-			);
-			setValue(
-				"xhttpXmuxHKeepAlivePeriod",
-				defaultValues.xhttpXmuxHKeepAlivePeriod,
-			);
-			if (tlsEnabled) {
-				setValue("tlsEnabled", false);
-			}
-			if (realityEnabled) {
-				setValue("realityEnabled", false);
-			}
-			return;
-		}
-		if (
-			streamNetworkOptions.length > 0 &&
-			!streamNetworkOptions.includes(network)
-		) {
-			setValue("network", streamNetworkOptions[0]);
-		}
-	}, [
-		canStream,
-		isOpen,
-		network,
-		realityEnabled,
-		setValue,
-		streamNetworkOptions,
-		tlsEnabled,
-	]);
-
-	useEffect(() => {
-		if (!canTls && tlsEnabled) {
-			setValue("tlsEnabled", false);
-			setValue("tlsServerName", "");
-			setValue("tlsFingerprint", "");
-			setValue("tlsAlpn", "");
-			setValue("tlsEchConfigList", "");
-			setValue("tlsPinnedPeerCertSha256", "");
-			setValue("tlsVerifyPeerCertByName", "");
-		}
-	}, [canTls, setValue, tlsEnabled]);
-
-	useEffect(() => {
-		if (typedProtocol !== Protocols.Hysteria) {
-			return;
-		}
-		if (network !== "hysteria") {
-			setValue("network", "hysteria");
-		}
-		if (!tlsEnabled) {
-			setValue("tlsEnabled", true);
-		}
-		if (realityEnabled) {
-			setValue("realityEnabled", false);
-		}
-	}, [network, realityEnabled, setValue, tlsEnabled, typedProtocol]);
-
-	useEffect(() => {
-		if (!canReality && realityEnabled) {
-			setValue("realityEnabled", false);
-			setValue("realityServerName", "");
-			setValue("realityFingerprint", "");
-			setValue("realityPublicKey", "");
-			setValue("realityShortId", "");
-			setValue("realitySpiderX", "");
-			setValue("realityMldsa65Verify", "");
-		}
-	}, [canReality, realityEnabled, setValue]);
-
-	useEffect(() => {
-		if (
-			(typedProtocol !== Protocols.VLESS || network !== "tcp") &&
-			(formValues?.flow ?? "").trim().length > 0
-		) {
-			setValue("flow", "");
-		}
-	}, [formValues?.flow, network, setValue, typedProtocol]);
-
-	useEffect(() => {
-		if (!canMux && muxEnabled) {
-			setValue("muxEnabled", false);
-		}
-	}, [canMux, muxEnabled, setValue]);
-
-	useEffect(() => {
-		if (isWireguard) {
-			if (tlsEnabled) {
-				setValue("tlsEnabled", false);
-			}
-			if (realityEnabled) {
-				setValue("realityEnabled", false);
-			}
-		}
-	}, [isWireguard, realityEnabled, setValue, tlsEnabled]);
-
-	const protocolOptions = useMemo(
-		() => [
-			Protocols.VLESS,
-			Protocols.VMess,
-			Protocols.Trojan,
-			Protocols.Shadowsocks,
-			Protocols.Hysteria,
-			Protocols.Socks,
-			Protocols.HTTP,
-			Protocols.Freedom,
-			Protocols.Blackhole,
-			Protocols.DNS,
-			Protocols.Wireguard,
-		],
-		[],
-	);
-
+	const protocolOptions = Object.values(Protocols);
+	const changeProtocol = (value: string) => {
+		if (value === protocol) return;
+		const fixed = value === "masque" || value === "hysteria";
+		setEdits({});
+		reset({
+			...defaultValues,
+			tag: getValues("tag"),
+			sendThrough: getValues("sendThrough"),
+			protocol: value,
+			network: fixed ? value : "tcp",
+			tlsEnabled: fixed,
+		});
+		setSource(null);
+	};
 	const handleJsonEditorChange = (value: string) => {
 		setJsonText(value);
 		try {
 			const parsed = JSON.parse(value);
 			setJsonError(null);
-			setJsonData(parsed);
-			updatingFromJsonRef.current = true;
+			if (
+				!parsed ||
+				typeof parsed !== "object" ||
+				Array.isArray(parsed) ||
+				typeof parsed.protocol !== "string" ||
+				!parsed.protocol.trim()
+			)
+				throw Error("Expected an outbound with a protocol");
 			const mapped = mapJsonToFormValues(parsed);
+			buildOutboundJson(mapped, parsed);
+			setSource(parsed);
+			setEdits({});
 			reset(mapped);
 		} catch (error: any) {
 			setJsonError(error.message);
@@ -1164,24 +271,32 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 	const handleConfigToJson = () => {
 		const trimmed = configInput.trim();
 		if (!trimmed) {
-			setJsonError(t("pages.outbound.configEmpty"));
+			toast.error(t("pages.outbound.configEmpty"));
 			return;
 		}
 		const wgConfigs = splitWireguardConfigs(trimmed);
 		const wg = parseWireguardImport(wgConfigs[0]);
 		if (wg) {
 			if (!wg.ok) {
-				setJsonError(wg.error);
-				toast.error(t("pages.outbound.configParseFailedTitle"), { description: wg.error, duration: 4000 });
+				toast.error(t("pages.outbound.configParseFailedTitle"), {
+					description: wg.error,
+					duration: 4000,
+				});
 				return;
 			}
 			const formatted = JSON.stringify(wg.outbound, null, 2);
 			const remaining = wgConfigs.slice(1);
 			setConfigInput(remaining.join("\n\n"));
 			handleJsonEditorChange(formatted);
-			toast.success(t("pages.outbound.configConvertedTitle"), { description: t("pages.outbound.configConvertedDesc"), duration: 2000 });
+			toast.success(t("pages.outbound.configConvertedTitle"), {
+				description: t("pages.outbound.configConvertedDesc"),
+				duration: 2000,
+			});
 			if (remaining.length > 0) {
-				toast.info(t("pages.outbound.configMoreWireguard", { count: remaining.length }), { duration: 5000 });
+				toast.info(
+					t("pages.outbound.configMoreWireguard", { count: remaining.length }),
+					{ duration: 5000 },
+				);
 			}
 			if (wg.warnings.length > 0) {
 				toast.warning(wg.warnings.join(" "), { duration: 5000 });
@@ -1190,49 +305,78 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 		}
 		const outboundFromLink = Outbound.fromLink(trimmed);
 		if (!outboundFromLink) {
-			setJsonError(t("pages.outbound.invalidConfig"));
-			toast.error(t("pages.outbound.configParseFailedTitle"), { description: t("pages.outbound.configParseFailedDesc"), duration: 2500 });
+			toast.error(t("pages.outbound.configParseFailedTitle"), {
+				description: t("pages.outbound.configParseFailedDesc"),
+				duration: 2500,
+			});
 			return;
 		}
 		const json = outboundFromLink.toJson();
 		const formatted = JSON.stringify(json, null, 2);
 		setConfigInput("");
 		handleJsonEditorChange(formatted);
-		toast.success(t("pages.outbound.configConvertedTitle"), { description: t("pages.outbound.configConvertedDesc"), duration: 2000 });
+		toast.success(t("pages.outbound.configConvertedTitle"), {
+			description: t("pages.outbound.configConvertedDesc"),
+			duration: 2000,
+		});
 	};
 
-	const onSubmit = handleSubmit(async (values) => {
-		const outboundJson = buildOutboundJson(values);
+	const submitValues = async (values: OutboundFormValues) => {
 		try {
+			if (jsonError) throw Error(jsonError);
+			const outboundJson =
+				activeTab === 1 ? JSON.parse(jsonText) : serialize(values);
+			validateOutbound(outboundJson);
+
 			await onSubmitOutbound(outboundJson, targetIds);
-			toast.success(mode === "edit"
-						? t("pages.xray.outbound.updated")
-						: t("pages.xray.outbound.addOutbound"), { duration: 2000 });
+			toast.success(
+				mode === "edit"
+					? t("pages.xray.outbound.updated")
+					: t("pages.xray.outbound.addOutbound"),
+				{ duration: 2000 },
+			);
 			onClose();
 		} catch (error: any) {
-			toast.error(error?.data?.detail ||
+			toast.error(
+				error?.data?.detail ||
 					error?.message ||
-					t("pages.xray.outbound.saveFailed"), { duration: 3000 });
+					t("pages.xray.outbound.saveFailed"),
+				{ duration: 3000 },
+			);
 		}
-	});
-
+	};
+	const onSubmit =
+		activeTab === 1
+			? (event: React.FormEvent<HTMLFormElement>) => {
+					event.preventDefault();
+					return submitValues(getValues());
+				}
+			: handleSubmit(submitValues);
 	const handleClose = () => {
 		onClose();
 	};
 
 	const handleTabChange = (index: number) => {
-		setActiveTab(index);
 		if (index === 1) {
-			const currentJson = buildOutboundJson(getValues());
-			setJsonData(currentJson);
-			const formatted = JSON.stringify(currentJson, null, 2);
-			setJsonText((prev) => (prev === formatted ? prev : formatted));
-			setJsonError(null);
+			try {
+				setJsonText(JSON.stringify(serialize(getValues()), null, 2));
+				setJsonError(null);
+			} catch (e) {
+				toast.error((e as Error).message);
+				return;
+			}
+		} else if (activeTab === 1 && jsonError) {
+			toast.error(jsonError);
+			return;
 		}
+		formBodyRef.current?.scrollTo({ top: 0 });
+		setActiveTab(index);
 	};
 
 	const fieldError = (name: keyof OutboundFormValues) =>
-		(errors as unknown as Record<string, { message?: string } | undefined>)[name]?.message;
+		(errors as unknown as Record<string, { message?: string } | undefined>)[
+			name
+		]?.message;
 	const textField = (
 		name: keyof OutboundFormValues,
 		label: ReactNode,
@@ -1269,7 +413,12 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 	const numberField = (
 		name: keyof OutboundFormValues,
 		label: ReactNode,
-		options: { min?: number; max?: number; placeholder?: string; required?: boolean } = {},
+		options: {
+			min?: number;
+			max?: number;
+			placeholder?: string;
+			required?: boolean;
+		} = {},
 	) => (
 		<FormField label={label} error={fieldError(name)}>
 			<Controller
@@ -1277,8 +426,14 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 				name={name}
 				rules={{
 					required: options.required ? requiredMessage : false,
-					min: options.min === undefined ? undefined : { value: options.min, message: invalidPortMessage },
-					max: options.max === undefined ? undefined : { value: options.max, message: invalidPortMessage },
+					min:
+						options.min === undefined
+							? undefined
+							: { value: options.min, message: invalidPortMessage },
+					max:
+						options.max === undefined
+							? undefined
+							: { value: options.max, message: invalidPortMessage },
 				}}
 				render={({ field }) => (
 					<NumberField
@@ -1287,22 +442,53 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 						max={options.max}
 						placeholder={options.placeholder}
 						doneLabel={t("common.done")}
-						value={field.value === undefined || field.value === null || Number.isNaN(field.value) ? "" : String(field.value)}
-						onChange={(raw) => field.onChange(raw.trim() === "" ? undefined : Number(raw))}
+						value={
+							field.value === undefined ||
+							field.value === null ||
+							Number.isNaN(field.value)
+								? ""
+								: String(field.value)
+						}
+						onChange={(raw) =>
+							field.onChange(raw.trim() === "" ? undefined : Number(raw))
+						}
 						invalid={Boolean(fieldError(name))}
 					/>
 				)}
 			/>
 		</FormField>
 	);
-	const switchRow = (name: keyof OutboundFormValues, title: ReactNode, hint?: ReactNode) => (
-		<Controller
-			control={control}
-			name={name}
-			render={({ field }) => (
-				<ToggleRow title={title} hint={hint} checked={Boolean(field.value)} onChange={(next) => field.onChange(next)} />
-			)}
+	const optionsFor = (slot: OptionSlot) => (
+		<OutboundOptions
+			slot={slot}
+			form={formValues}
+			groups={groups}
+			edits={edits}
+			onEdit={(path, value) => setEdits((prev) => ({ ...prev, [path]: value }))}
 		/>
+	);
+	const switchRow = (name: keyof OutboundFormValues, title: string) => (
+		<FormControl className="flex items-center">
+			<FormLabel
+				className="mb-0"
+				helpKey={
+					name === "sockoptEnabled" ? "inbounds.sockopt.enableHelp" : undefined
+				}
+			>
+				{title}
+			</FormLabel>
+			<Controller
+				control={control}
+				name={name}
+				render={({ field }) => (
+					<Switch
+						aria-label={title}
+						checked={Boolean(field.value)}
+						onCheckedChange={field.onChange}
+					/>
+				)}
+			/>
+		</FormControl>
 	);
 	const selectField = (
 		name: keyof OutboundFormValues,
@@ -1310,7 +496,11 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 		options: (string | { value: string; label?: string; disabled?: boolean })[],
 		placeholder?: string,
 	) => (
-		<FormField label={label} error={fieldError(name)}>
+		<FormField
+			helpKey={name === "network" ? "inbounds.networkHelp" : undefined}
+			label={label}
+			error={fieldError(name)}
+		>
 			<Controller
 				control={control}
 				name={name}
@@ -1319,7 +509,21 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 						mode="single"
 						options={options}
 						value={(field.value as string | undefined) ?? ""}
-						onChange={(value) => field.onChange(value as string)}
+						onChange={(value) => {
+							if (name === "network" && value === "xdrive")
+								setValue("flow", "");
+							if (name === "protocol") {
+								changeProtocol(String(value));
+								return;
+							}
+							if (
+								name === "network" &&
+								realityEnabled &&
+								!["tcp", "grpc", "xhttp"].includes(String(value))
+							)
+								setValue("realityEnabled", false);
+							field.onChange(value as string);
+						}}
 						placeholder={placeholder ?? ""}
 						searchPlaceholder={t("search")}
 					/>
@@ -1329,208 +533,428 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 	);
 
 	return (
-		<Dialog open={isOpen} onOpenChange={(next) => { if (!next) handleClose(); }}>
-			<DialogContent className={outboundShell}>
+		<Dialog
+			open={isOpen}
+			onOpenChange={(next) => {
+				if (!next) handleClose();
+			}}
+		>
+			<DialogContent
+				className={proxyDialogClass}
+				onOpenAutoFocus={() => {
+					// Start at Basic settings after the dialog has placed focus.
+					requestAnimationFrame(() => formBodyRef.current?.scrollTo({ top: 0 }));
+				}}
+			>
 				<form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
-					<DialogHeader className="flex-row items-center gap-3 border-b px-5 py-3.5 pe-12 text-start sm:text-start">
-						<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-							<Send className="size-4" />
-						</div>
-						<div className="min-w-0">
-							<DialogTitle className="truncate text-base">
-								{mode === "edit" ? t("pages.xray.outbound.editOutbound") : t("pages.xray.outbound.addOutbound")}
-							</DialogTitle>
-							<DialogDescription className="truncate">{String(typedProtocol ?? "").toUpperCase() || t("protocol")}</DialogDescription>
-						</div>
-					</DialogHeader>
-
-					<Tabs value={String(activeTab)} onValueChange={(value) => handleTabChange(Number(value))} className="flex min-h-0 flex-1 flex-col">
-						<div className="border-b px-5 pt-2.5 pb-2.5">
-							<TabsList className="w-full">
-								<TabsTrigger value="0">
-									{t("form")}
-								</TabsTrigger>
-								<TabsTrigger value="1">
-									{t("json")}
-								</TabsTrigger>
-								<TabsTrigger value="2">
-									{t("pages.xray.propagate.tab")}
-								</TabsTrigger>
-							</TabsList>
-						</div>
-
-						<div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-							<TabsContent value="0" className="mt-0">
-								<div className="flex flex-col gap-5">
-									<FormSection title={t("pages.outbound.basicSettings")}>
+					<Tabs
+						value={String(activeTab)}
+						onValueChange={(value) => handleTabChange(Number(value))}
+						className="flex min-h-0 flex-1 flex-col"
+					>
+						<ProxyFormHeader
+							activeTab={activeTab}
+							formBodyRef={formBodyRef}
+							title={
+								mode === "edit"
+									? t("pages.xray.outbound.editOutbound")
+									: t("pages.xray.outbound.addOutbound")
+							}
+							protocol={typedProtocol.toUpperCase()}
+							targetsLabel={t("pages.xray.propagate.tab")}
+						/>
+						<div
+							ref={formBodyRef}
+							className="min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-5 md:py-4"
+						>
+							<TabsContent
+								value="0"
+								forceMount
+								className="mt-0 data-[state=inactive]:hidden"
+							>
+								<div className="flex flex-col items-stretch gap-6">
+									<FormSection
+										id="basic"
+										title={t("pages.outbound.basicSettings")}
+									>
 										<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-											{shortcodeTextField("tag", t("pages.xray.outbound.tag"), "outbound-tag", {
-												validate: (value: string) => {
-													const tag = value.trim();
-													if (!tag) return requiredMessage;
-													const originalTag = String(initialOutbound?.tag ?? "");
-													return (
-														!existingTags.includes(tag) ||
-														(mode === "edit" && tag === originalTag) ||
-														t("pages.xray.outbound.tagExists")
-													);
-												},
-											} as never)}
-											{selectField("protocol", t("protocol"), protocolOptions, t("protocol"))}
-											{textField("sendThrough", t("pages.xray.outbound.sendThrough"), "0.0.0.0")}
+											{shortcodeTextField(
+												"tag",
+												t("pages.xray.outbound.tag"),
+												"outbound-tag",
+												{
+													validate: (value: string) => {
+														const tag = value.trim();
+														if (!tag) return requiredMessage;
+														const originalTag = String(
+															initialOutbound?.tag ?? "",
+														);
+														return (
+															!existingTags.includes(tag) ||
+															(mode === "edit" && tag === originalTag) ||
+															t("pages.xray.outbound.tagExists")
+														);
+													},
+												} as never,
+											)}
+											{selectField(
+												"protocol",
+												t("protocol"),
+												protocolOptions,
+												t("protocol"),
+											)}
+											{textField(
+												"sendThrough",
+												t("pages.xray.outbound.sendThrough"),
+												"0.0.0.0",
+											)}
+											{optionsFor("basic")}
 										</div>
 									</FormSection>
+									{typedProtocol === Protocols.Loopback && (
+										<FormSection id="loopback" title="Loopback">
+											{optionsFor("account")}
+										</FormSection>
+									)}
 
 									{requiresEndpoint ? (
-										<FormSection title={t("pages.outbound.endpoint")}>
-											{textField("address", t("pages.outbound.address"), "example.com", {
-												required: requiresEndpoint ? requiredMessage : false,
-											})}
+										<FormSection
+											id="endpoint"
+											title={t("pages.outbound.endpoint")}
+										>
 											<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-												{numberField("port", t("port"), { min: 1, max: 65535, required: requiresEndpoint })}
+												{textField(
+													"address",
+													t("pages.outbound.address"),
+													"example.com",
+													{
+														required: requiresEndpoint
+															? requiredMessage
+															: false,
+													},
+												)}
+												{numberField("port", t("port"), {
+													min: 1,
+													max: 65535,
+													required: requiresEndpoint,
+												})}
+											</div>
+											<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 												{requiresId
-													? textField("id", "ID", "UUID", { required: requiresId ? requiredMessage : false })
+													? textField("id", "ID", "UUID", {
+															required: requiresId ? requiredMessage : false,
+														})
 													: requiresPassword
-														? textField("password", t("password"), "password", { required: requiresPassword ? requiredMessage : false })
+														? textField("password", t("password"), "password", {
+																required: requiresPassword
+																	? requiredMessage
+																	: false,
+															})
 														: typedProtocol === Protocols.Hysteria
-															? textField("hysteriaAuth", t("pages.outbound.hysteriaAuth"), "auth")
+															? textField(
+																	"hysteriaAuth",
+																	t("pages.outbound.hysteriaAuth"),
+																	"auth",
+																)
 															: supportsUserPass
 																? textField("user", t("username"), "username")
-																: textField("user", t("username"), "username")}
+																: null}
+												{supportsUserPass &&
+													textField("pass", t("password"), "password")}
 											</div>
-											{supportsUserPass && !requiresId && !requiresPassword && typedProtocol !== Protocols.Hysteria ? (
-												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-													{textField("pass", t("password"), "password")}
-												</div>
-											) : null}
 											{typedProtocol === Protocols.Shadowsocks ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-													<FormField label={t("pages.outbound.method")} error={fieldError("method")}>
+													<FormField
+														label={t("pages.outbound.method")}
+														error={fieldError("method")}
+													>
 														<Controller
 															control={control}
 															name="method"
-															rules={{ required: requiresMethod ? requiredMessage : false }}
+															rules={{
+																required: requiresMethod
+																	? requiredMessage
+																	: false,
+															}}
 															render={({ field }) => (
 																<SearchableTagSelect
 																	mode="single"
 																	options={Object.values(SSMethods)}
 																	value={field.value ?? ""}
-																	onChange={(value) => field.onChange(value as string)}
+																	onChange={(value) =>
+																		field.onChange(value as string)
+																	}
 																	placeholder={t("pages.outbound.method")}
 																	searchPlaceholder={t("search")}
 																/>
 															)}
 														/>
 													</FormField>
-													{switchRow("ssIvCheck", t("pages.outbound.ivCheck"))}
+													{switchRow(
+														"ssIvCheck",
+														`${t("pages.outbound.ivCheck")} (legacy)`,
+													)}
 												</div>
 											) : null}
 											{typedProtocol === Protocols.Hysteria ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-													{numberField("hysteriaVersion", t("redisVersion"), { min: 1, max: 2 })}
-													{numberField("hysteriaUdpIdleTimeout", t("inbounds.hysteria.udpIdleTimeout"), { min: 2, max: 600 })}
+													{numberField("hysteriaVersion", t("redisVersion"), {
+														min: 2,
+														max: 2,
+													})}
+													{numberField(
+														"hysteriaUdpIdleTimeout",
+														t("inbounds.hysteria.udpIdleTimeout"),
+														{ min: 0, max: 600 },
+													)}
 												</div>
 											) : null}
 											{typedProtocol === Protocols.VLESS ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-													{textField("encryption", t("pages.outbound.encryption"), "none")}
-													{canTlsFlow ? textField("flow", "Flow", "xtls-rprx-vision") : null}
+													{textField("reverseTag", "Reverse tag")}
+													{textField(
+														"encryption",
+														t("pages.outbound.encryption"),
+														"none",
+													)}
+													{canTlsFlow
+														? textField("flow", "Flow", "xtls-rprx-vision")
+														: null}
 												</div>
 											) : null}
-											{typedProtocol === Protocols.VMess ? textField("vnextEncryption", t("pages.outbound.security"), "auto") : null}
+											{typedProtocol === Protocols.VMess
+												? textField(
+														"vnextEncryption",
+														t("pages.outbound.security"),
+														"auto",
+													)
+												: null}
+											{optionsFor("account")}
 										</FormSection>
 									) : null}
 
 									{typedProtocol === Protocols.DNS ? (
-										<FormSection title={t("pages.outbound.dnsSettings")}>
+										<FormSection
+											id="dns"
+											title={t("pages.outbound.dnsSettings")}
+										>
 											<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-												{selectField("dnsNetwork", t("pages.outbound.network"), ["udp", "tcp"], t("pages.outbound.network"))}
-												{numberField("dnsPort", t("port"), { min: 1, max: 65535, required: requiresDnsServer })}
-												{textField("dnsAddress", t("pages.outbound.address"), "8.8.8.8", { required: requiresDnsServer ? requiredMessage : false })}
+												{selectField(
+													"dnsNetwork",
+													"rewriteNetwork",
+													["udp", "tcp"],
+													t("pages.outbound.network"),
+												)}
+												{numberField("dnsPort", "rewritePort", {
+													min: 1,
+													max: 65535,
+												})}
+												{textField("dnsAddress", "rewriteAddress", "8.8.8.8")}
 											</div>
+											{optionsFor("account")}
 										</FormSection>
 									) : null}
 
-									{typedProtocol === Protocols.Freedom ? (
-										<FormSection title={t("pages.outbound.freedom")}>
-											{textField("freedomStrategy", t("pages.outbound.strategy"), "UseIP")}
+									{typedProtocol === Protocols.Freedom ||
+									typedProtocol === Protocols.Direct ? (
+										<FormSection
+											id="freedom"
+											title={t("pages.outbound.freedom")}
+										>
+											{textField(
+												"freedomStrategy",
+												t("pages.outbound.strategy"),
+												"UseIP",
+											)}
+											{optionsFor("account")}
 										</FormSection>
 									) : null}
 
-									{typedProtocol === Protocols.Blackhole ? (
-										<FormSection title={t("pages.outbound.blackhole")}>
+									{typedProtocol === Protocols.Blackhole ||
+									typedProtocol === Protocols.Block ? (
+										<FormSection
+											id="blackhole"
+											title={t("pages.outbound.blackhole")}
+										>
 											<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-												{textField("blackholeResponse", t("pages.outbound.response"), "none")}
-												{(watch("blackholeResponse") || "").toLowerCase() === "custom"
-													? textField("blackholeCustomResponseData", "Custom response data (Base64, Xray 26.9.8+)", undefined, {
-															validate: (value) =>
-																/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(String(value ?? "")) || "Use standard Base64.",
-														})
+												{textField(
+													"blackholeResponse",
+													t("pages.outbound.response"),
+													"none",
+												)}
+												{(watch("blackholeResponse") || "").toLowerCase() ===
+												"custom"
+													? textField(
+															"blackholeCustomResponseData",
+															"Custom response data (Base64, Xray 26.9.8+)",
+															undefined,
+															{
+																validate: (value) =>
+																	/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+																		String(value ?? ""),
+																	) || "Use standard Base64.",
+															},
+														)
 													: null}
 											</div>
 										</FormSection>
 									) : null}
 
 									{typedProtocol === Protocols.Wireguard ? (
-										<FormSection title={t("pages.outbound.wireguard")}>
+										<FormSection
+											id="wireguard"
+											title={t("pages.outbound.wireguard")}
+										>
 											<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-												{textField("wireguardSecret", t("pages.outbound.secretKey"))}
-												{textField("wireguardAddress", t("pages.outbound.address"), "10.0.0.1/32")}
+												{textField(
+													"wireguardSecret",
+													t("pages.outbound.secretKey"),
+												)}
+												{textField(
+													"wireguardAddress",
+													t("pages.outbound.address"),
+													"10.0.0.1/32",
+												)}
 												{numberField("wireguardMtu", "MTU")}
-												{numberField("wireguardWorkers", "Workers")}
-												<FormField label="Domain Strategy">
+												{numberField("wireguardWorkers", "Workers (legacy)")}
+												<FormField label="Domain Strategy (legacy)">
 													<Controller
 														control={control}
 														name="wireguardDomainStrategy"
 														render={({ field }) => (
 															<SearchableTagSelect
 																mode="single"
-																options={[{ value: "", label: t("userDialog.flow.none") }, ...WireguardDomainStrategy]}
+																options={[
+																	{
+																		value: "",
+																		label: t("userDialog.flow.none"),
+																	},
+																	...WireguardDomainStrategy,
+																]}
 																value={field.value ?? ""}
-																onChange={(value) => field.onChange(value as string)}
+																onChange={(value) =>
+																	field.onChange(value as string)
+																}
 																placeholder={t("userDialog.flow.none")}
 																searchPlaceholder={t("search")}
 															/>
 														)}
 													/>
 												</FormField>
-												{textField("wireguardRemoteDNS", "Remote DNS (Xray 26.9.8+)", "1.1.1.1,8.8.8.8")}
+												{textField(
+													"wireguardRemoteDNS",
+													"Remote DNS (Xray 26.9.8+)",
+													"1.1.1.1,8.8.8.8",
+												)}
 												{textField("wireguardReserved", "Reserved", "1,2,3")}
 											</div>
 											{switchRow("wireguardNoKernelTun", "No Kernel Tun")}
 											<div className="flex flex-col gap-3">
 												<div className="flex flex-row items-center justify-between gap-2">
-													<p className="text-sm font-semibold">{t("pages.outbound.peer")}</p>
-													<Button aria-label={t("add")} onClick={() => append({ publicKey: "", allowedIPs: "0.0.0.0/0,::/0", endpoint: "", keepAlive: 0, presharedKey: "" })} variant="outline" size="sm" className="size-8 p-0">
+													<p className="text-sm font-semibold">
+														{t("pages.outbound.peer")}
+													</p>
+													<Button
+														type="button"
+														aria-label={t("add")}
+														onClick={() =>
+															append({
+																publicKey: "",
+																allowedIPs: "0.0.0.0/0,::/0",
+																endpoint: "",
+																keepAlive: 0,
+																presharedKey: "",
+															})
+														}
+														variant="outline"
+														size="sm"
+														className="size-8 p-0"
+													>
 														<AddIcon className="size-3" />
 													</Button>
 												</div>
 												{fields.map((field, index) => (
-													<div key={field.id} className={cn("flex flex-col gap-3 rounded-lg border border-panel-border! bg-card/40 p-3", bgSubtle)}>
+													<div
+														key={field.id}
+														className={cn(
+															"flex flex-col gap-3 rounded-lg border border-panel-border! bg-card/40 p-3",
+															bgSubtle,
+														)}
+													>
 														<div className="flex flex-row items-end gap-2">
 															<div className="min-w-0 flex-1">
-																<FormField label={t("pages.outbound.publicKey")}>
-																	<UiInput {...register(`wireguardPeers.${index}.publicKey` as const)} />
+																<FormField
+																	label={t("pages.outbound.publicKey")}
+																>
+																	<UiInput
+																		{...register(
+																			`wireguardPeers.${index}.publicKey` as const,
+																		)}
+																	/>
 																</FormField>
 															</div>
 															{fields.length > 1 ? (
-																<Button aria-label={t("delete")} onClick={() => remove(index)} variant="ghost" size="sm" className="size-8 p-0">
+																<Button
+																	type="button"
+																	aria-label={t("delete")}
+																	onClick={() => remove(index)}
+																	variant="ghost"
+																	size="sm"
+																	className="size-8 p-0"
+																>
 																	<MinusIcon className="size-3" />
 																</Button>
 															) : null}
 														</div>
 														<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
 															<FormField label={t("pages.outbound.allowedIPs")}>
-																<UiInput {...register(`wireguardPeers.${index}.allowedIPs` as const)} />
+																<UiInput
+																	{...register(
+																		`wireguardPeers.${index}.allowedIPs` as const,
+																	)}
+																/>
 															</FormField>
 															<FormField label={t("pages.outbound.endpoint")}>
-																<UiInput {...register(`wireguardPeers.${index}.endpoint` as const)} />
+																<UiInput
+																	{...register(
+																		`wireguardPeers.${index}.endpoint` as const,
+																	)}
+																/>
+															</FormField>
+															<FormField label="Email">
+																<UiInput
+																	{...register(
+																		`wireguardPeers.${index}.email` as const,
+																	)}
+																/>
+															</FormField>
+															<FormField label="Level">
+																<UiInput
+																	type="number"
+																	min={0}
+																	{...register(
+																		`wireguardPeers.${index}.level` as const,
+																		{ valueAsNumber: true },
+																	)}
+																/>
 															</FormField>
 															<FormField label={t("pages.outbound.keepAlive")}>
-																<UiInput type="number" {...register(`wireguardPeers.${index}.keepAlive` as const, { valueAsNumber: true })} />
+																<UiInput
+																	type="number"
+																	{...register(
+																		`wireguardPeers.${index}.keepAlive` as const,
+																		{ valueAsNumber: true },
+																	)}
+																/>
 															</FormField>
-															<FormField label={t("pages.outbound.presharedKey")}>
-																<UiInput {...register(`wireguardPeers.${index}.presharedKey` as const)} />
+															<FormField
+																label={t("pages.outbound.presharedKey")}
+															>
+																<UiInput
+																	{...register(
+																		`wireguardPeers.${index}.presharedKey` as const,
+																	)}
+																/>
 															</FormField>
 														</div>
 													</div>
@@ -1540,13 +964,100 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 									) : null}
 
 									{canStream ? (
-										<FormSection title={t("pages.outbound.transport")}>
+										<FormSection
+											id="stream"
+											title={t("inbounds.streamSettings")}
+										>
 											<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-												{selectField("network", t("pages.outbound.network"), streamNetworkOptions, t("pages.outbound.network"))}
-												{network === "tcp" ? selectField("tcpType", t("pages.outbound.tcpHeader"), ["none", "http"], t("pages.outbound.tcpHeader")) : null}
-												{network === "kcp" ? selectField("kcpType", t("pages.outbound.kcpHeader"), [...KCP_HEADER_TYPE_OPTIONS], t("pages.outbound.kcpHeader")) : null}
+												{selectField(
+													"network",
+													t("pages.outbound.network"),
+													streamNetworkOptions,
+													t("pages.outbound.network"),
+												)}
+												<FormField
+													helpKey="inbounds.securityHelp"
+													label={t("pages.outbound.security")}
+												>
+													<SegmentedControl<string>
+														label={t("pages.outbound.security")}
+														value={
+															realityEnabled && canReality
+																? "reality"
+																: tlsEnabled && canTls
+																	? "tls"
+																	: "none"
+														}
+														options={[
+															{
+																value: "none",
+																label: t("userDialog.flow.none"),
+																disabled: typedProtocol === Protocols.Hysteria,
+															},
+															{ value: "tls", label: "TLS", disabled: !canTls },
+															{
+																value: "reality",
+																label: "Reality",
+																disabled: !canReality,
+															},
+														]}
+														onChange={(next) => {
+															const security = next as OutboundSecurityValue;
+															setValue("tlsEnabled", security === "tls");
+															setValue(
+																"realityEnabled",
+																security === "reality",
+															);
+															if (
+																security === "reality" &&
+																!getValues("realityFingerprint")
+															)
+																setValue("realityFingerprint", "chrome");
+															if (security !== "tls") {
+																setValue("tlsServerName", "");
+																setValue("tlsFingerprint", "");
+																setValue("tlsAlpn", "");
+																setValue("tlsEchConfigList", "");
+																setValue("tlsPinnedPeerCertSha256", "");
+																setValue("tlsVerifyPeerCertByName", "");
+															}
+															if (security !== "reality") {
+																setValue("realityServerName", "");
+																setValue("realityFingerprint", "");
+																setValue("realityPublicKey", "");
+																setValue("realityShortId", "");
+																setValue("realitySpiderX", "");
+																setValue("realityMldsa65Verify", "");
+															}
+														}}
+													/>
+												</FormField>
+												{network === "tcp"
+													? selectField(
+															"tcpType",
+															t("pages.outbound.tcpHeader"),
+															["none", "http"],
+															t("pages.outbound.tcpHeader"),
+														)
+													: null}
+												{network === "kcp"
+													? selectField(
+															"kcpType",
+															t("pages.outbound.kcpHeader"),
+															[...KCP_HEADER_TYPE_OPTIONS],
+															t("pages.outbound.kcpHeader"),
+														)
+													: null}
 												{network === "xhttp"
-													? selectField("xhttpMode", "Mode", [{ value: "", label: t("userDialog.flow.none") }, ...XHTTP_MODE_OPTIONS], t("userDialog.flow.none"))
+													? selectField(
+															"xhttpMode",
+															"Mode",
+															[
+																{ value: "", label: t("userDialog.flow.none") },
+																...XHTTP_MODE_OPTIONS,
+															],
+															t("userDialog.flow.none"),
+														)
 													: null}
 											</div>
 											{network === "tcp" && tcpType === "http" ? (
@@ -1556,7 +1067,9 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 												</div>
 											) : null}
 											{network === "kcp" ? (
-												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">{textField("kcpSeed", t("inbounds.kcp.seed"))}</div>
+												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+													{textField("kcpSeed", t("inbounds.kcp.seed"))}
+												</div>
 											) : null}
 											{network === "ws" ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1570,7 +1083,10 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 														{textField("grpcServiceName", t("serviceName"))}
 														{textField("grpcAuthority", "Authority")}
 													</div>
-													{switchRow("grpcMultiMode", t("inbounds.grpc.multiMode"))}
+													{switchRow(
+														"grpcMultiMode",
+														t("inbounds.grpc.multiMode"),
+													)}
 												</>
 											) : null}
 											{network === "httpupgrade" ? (
@@ -1585,121 +1101,220 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 														{textField("xhttpHost", t("host"))}
 														{textField("xhttpPath", t("path"))}
 													</div>
-													{formValues?.xhttpMode === "stream-up" || formValues?.xhttpMode === "stream-one"
+													{formValues?.xhttpMode === "stream-up" ||
+													formValues?.xhttpMode === "stream-one"
 														? switchRow("xhttpNoGRPCHeader", "No gRPC Header")
 														: null}
 													{formValues?.xhttpMode === "packet-up"
-														? textField("xhttpScMinPostsIntervalMs", "Min Upload Interval (Ms)")
+														? textField(
+																"xhttpScMinPostsIntervalMs",
+																"Min Upload Interval (Ms)",
+															)
 														: null}
 													<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-														{textField("xhttpXmuxMaxConcurrency", "Max Concurrency")}
-														{numberField("xhttpXmuxMaxConnections", "Max Connections")}
-														{numberField("xhttpXmuxCMaxReuseTimes", "Max Reuse Times")}
-														{textField("xhttpXmuxHMaxRequestTimes", "Max Request Times")}
-														{textField("xhttpXmuxHMaxReusableSecs", "Max Reusable Secs")}
-														{numberField("xhttpXmuxHKeepAlivePeriod", "Keep Alive Period")}
+														{textField(
+															"xhttpXmuxMaxConcurrency",
+															"Max Concurrency",
+														)}
+														{textField(
+															"xhttpXmuxMaxConnections",
+															"Max Connections",
+														)}
+														{textField(
+															"xhttpXmuxCMaxReuseTimes",
+															"Max Reuse Times",
+														)}
+														{textField(
+															"xhttpXmuxHMaxRequestTimes",
+															"Max Request Times",
+														)}
+														{textField(
+															"xhttpXmuxHMaxReusableSecs",
+															"Max Reusable Secs",
+														)}
+														{numberField(
+															"xhttpXmuxHKeepAlivePeriod",
+															"Keep Alive Period",
+														)}
 													</div>
 												</div>
 											) : null}
+											{warning && (
+												<Alert className="rounded-md">
+													<TriangleAlert className="size-4" />
+													<AlertDescription>{warning}</AlertDescription>
+												</Alert>
+											)}
+											{optionsFor("stream")}
 										</FormSection>
 									) : null}
 
-									{canAnySecurity ? (
-										<FormSection title={t("pages.outbound.security")}>
-											<FormField label={t("pages.outbound.security")}>
-												<SegmentedControl<string>
-													label={t("pages.outbound.security")}
-													value={realityEnabled && canReality ? "reality" : tlsEnabled && canTls ? "tls" : "none"}
-													options={[
-														{ value: "none", label: t("userDialog.flow.none") },
-														{ value: "tls", label: "TLS", disabled: !canTls },
-														{ value: "reality", label: "Reality", disabled: !canReality },
-													]}
-													onChange={(next) => {
-														const security = next as OutboundSecurityValue;
-														setValue("tlsEnabled", security === "tls");
-														setValue("realityEnabled", security === "reality");
-														if (security !== "tls") {
-															setValue("tlsServerName", "");
-															setValue("tlsFingerprint", "");
-															setValue("tlsAlpn", "");
-															setValue("tlsEchConfigList", "");
-															setValue("tlsPinnedPeerCertSha256", "");
-															setValue("tlsVerifyPeerCertByName", "");
-														}
-														if (security !== "reality") {
-															setValue("realityServerName", "");
-															setValue("realityFingerprint", "");
-															setValue("realityPublicKey", "");
-															setValue("realityShortId", "");
-															setValue("realitySpiderX", "");
-															setValue("realityMldsa65Verify", "");
-														}
-													}}
-												/>
-											</FormField>
+									{canAnySecurity && (tlsEnabled || realityEnabled) ? (
+										<FormSection
+											id="security"
+											title={
+												realityEnabled
+													? t("inbounds.reality.title")
+													: t("inbounds.tls.title")
+											}
+										>
 											{tlsEnabled && canTls ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 													{textField("tlsServerName", "SNI", "example.com")}
-													{selectField("tlsFingerprint", "uTLS", [{ value: "", label: t("userDialog.flow.none") }, ...TLS_FINGERPRINT_OPTIONS], t("userDialog.flow.none"))}
-													{textField("tlsAlpn", "ALPN", TLS_ALPN_OPTIONS.join(","))}
+													{selectField(
+														"tlsFingerprint",
+														"uTLS",
+														[
+															{ value: "", label: t("userDialog.flow.none") },
+															...TLS_FINGERPRINT_OPTIONS,
+														],
+														t("userDialog.flow.none"),
+													)}
+													{textField(
+														"tlsAlpn",
+														"ALPN",
+														TLS_ALPN_OPTIONS.join(","),
+													)}
 													{textField("tlsEchConfigList", "ECH Config List")}
-													{textField("tlsPinnedPeerCertSha256", "Certificate SHA-256 pin")}
-													{textField("tlsVerifyPeerCertByName", "Verify certificate name", "example.com")}
+													{textField(
+														"tlsPinnedPeerCertSha256",
+														"Certificate SHA-256 pin",
+													)}
+													{textField(
+														"tlsVerifyPeerCertByName",
+														"Verify certificate name",
+														"example.com",
+													)}
 												</div>
 											) : null}
 											{realityEnabled && canReality ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 													{textField("realityServerName", "SNI")}
-													{selectField("realityFingerprint", "uTLS", [{ value: "", label: t("userDialog.flow.none") }, ...TLS_FINGERPRINT_OPTIONS], t("userDialog.flow.none"))}
-													{textField("realityPublicKey", t("pages.outbound.publicKey"))}
-													{textField("realityShortId", t("pages.outbound.shortId"))}
+													{selectField(
+														"realityFingerprint",
+														"uTLS",
+														[
+															{ value: "", label: t("userDialog.flow.none") },
+															...TLS_FINGERPRINT_OPTIONS,
+														],
+														t("userDialog.flow.none"),
+													)}
+													{textField(
+														"realityPublicKey",
+														"Password / Public key",
+													)}
+													{textField(
+														"realityShortId",
+														t("pages.outbound.shortId"),
+													)}
 													{textField("realitySpiderX", "SpiderX")}
-													<FormField label="mldsa65 Verify" error={fieldError("realityMldsa65Verify")}>
-														<Textarea rows={3} {...register("realityMldsa65Verify")} />
+													<FormField
+														label="mldsa65 Verify"
+														error={fieldError("realityMldsa65Verify")}
+													>
+														<Textarea
+															rows={3}
+															{...register("realityMldsa65Verify")}
+														/>
 													</FormField>
 												</div>
 											) : null}
+											{optionsFor("security")}
 										</FormSection>
 									) : null}
 
 									{canMux ? (
-										<FormSection title={t("pages.outbound.mux")}>
+										<FormSection
+											id="multiplex"
+											title={
+												requiresId
+													? "Multiplex"
+													: `${t("pages.outbound.mux")} (legacy)`
+											}
+										>
 											{switchRow("muxEnabled", t("pages.outbound.enableMux"))}
 											{muxEnabled ? (
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-													{numberField("muxConcurrency", t("pages.outbound.concurrency"))}
-													{numberField("muxXudpConcurrency", "xudp Concurrency")}
-													{selectField("muxXudpProxyUdp443", "xudp UDP 443", ["reject", "allow", "skip"], "reject")}
+													{numberField("muxConcurrency", "maxInnerConns", {
+														min: source?.mux ? -1 : 0,
+														max: 32767,
+													})}
+													{numberField(
+														"muxXudpConcurrency",
+														"xudpMaxInnerConns",
+														{ min: source?.mux ? -1 : 0, max: 32767 },
+													)}
+													{selectField(
+														"muxXudpProxyUdp443",
+														"xudp UDP 443",
+														["reject", "allow", "skip"],
+														"reject",
+													)}
 												</div>
 											) : null}
+											{optionsFor("multiplex")}
 										</FormSection>
 									) : null}
 
-									<FormSection title="Sockopt">
+									<FormSection id="sockopt" title={t("hostsDialog.sockopt")}>
 										{switchRow("sockoptEnabled", t("inbounds.sockopt.enable"))}
 										{sockoptEnabled ? (
 											<div className="flex flex-col gap-3">
 												<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-													{switchRow("sockoptTcpFastOpen", t("inbounds.sockopt.tcpFastOpen"))}
-													{switchRow("sockoptTcpMptcp", t("inbounds.sockopt.tcpMptcp"))}
-													{switchRow("sockoptPenetrate", t("inbounds.sockopt.penetrate"))}
+													{switchRow(
+														"sockoptTcpFastOpen",
+														t("inbounds.sockopt.tcpFastOpen"),
+													)}
+													{switchRow(
+														"sockoptTcpMptcp",
+														t("inbounds.sockopt.tcpMptcp"),
+													)}
+													{switchRow(
+														"sockoptPenetrate",
+														t("inbounds.sockopt.penetrate"),
+													)}
 												</div>
 												<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-													{textField("sockoptDialerProxy", t("inbounds.sockopt.dialerProxy"))}
-													{numberField("sockoptTcpKeepAliveInterval", t("inbounds.sockopt.tcpKeepAliveInterval"))}
-													{selectField("sockoptAddressPortStrategy", "Address Port Strategy", Object.values(Address_Port_Strategy), Address_Port_Strategy.NONE)}
+													{textField(
+														"sockoptDialerProxy",
+														t("inbounds.sockopt.dialerProxy"),
+													)}
+													{numberField(
+														"sockoptTcpKeepAliveInterval",
+														t("inbounds.sockopt.tcpKeepAliveInterval"),
+													)}
+													{selectField(
+														"sockoptAddressPortStrategy",
+														"Address Port Strategy",
+														Object.values(Address_Port_Strategy),
+														Address_Port_Strategy.NONE,
+													)}
 												</div>
 											</div>
 										) : null}
+										{optionsFor("sockopt")}
 									</FormSection>
+									{groups.some((g) => g.title === "FinalMask") && (
+										<FormSection
+											id="finalmask"
+											title={t("hostsDialog.finalMask")}
+										>
+											{optionsFor("finalmask")}
+										</FormSection>
+									)}
 								</div>
 							</TabsContent>
 
-							<TabsContent value="1" className="mt-0">
+							<TabsContent
+								value="1"
+								forceMount
+								className="mt-0 data-[state=inactive]:hidden"
+							>
 								<div className="flex flex-col gap-4">
 									<div className="flex h-11 items-center overflow-hidden rounded-lg border bg-card/40">
-										<span className="shrink-0 border-e px-3 text-sm font-medium text-muted-foreground">Link</span>
+										<span className="shrink-0 border-e px-3 text-sm font-medium text-muted-foreground">
+											Link
+										</span>
 										<UiInput
 											value={configInput}
 											onChange={(event) => setConfigInput(event.target.value)}
@@ -1707,18 +1322,38 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 											spellCheck={false}
 											className="h-full min-w-0 flex-1 border-0 bg-transparent px-3 font-mono text-sm shadow-none focus-visible:ring-0"
 										/>
-										<Button aria-label={t("pages.outbound.convertConfig")} onClick={handleConfigToJson} variant="ghost" size="sm" className={cn("size-8 p-0", "me-1")}>
+										<Button
+											type="button"
+											aria-label={t("pages.outbound.convertConfig")}
+											onClick={handleConfigToJson}
+											variant="ghost"
+											size="sm"
+											className={cn("size-8 p-0", "me-1")}
+										>
 											<SquarePen className="w-[17px]" />
 										</Button>
 									</div>
-									<div className="h-[420px] overflow-hidden rounded-lg border">
-										<JsonEditor json={jsonData} canonicalContext="outbound" onChange={handleJsonEditorChange} />
+									<div className="h-[420px]">
+										<JsonEditor
+											json={jsonText}
+											canonicalContext="outbound"
+											onChange={handleJsonEditorChange}
+										/>
 									</div>
-									{jsonError ? <p className="text-sm text-red-500">{jsonError}</p> : null}
+									{jsonError ? (
+										<Alert variant="destructive">
+											<CircleAlert className="size-4" />
+											{jsonError}
+										</Alert>
+									) : null}
 								</div>
 							</TabsContent>
 
-							<TabsContent value="2" className="mt-0">
+							<TabsContent
+								value="2"
+								forceMount
+								className="mt-0 data-[state=inactive]:hidden"
+							>
 								<PropagationTargets
 									source={sourceTarget}
 									section="outbounds"
@@ -1731,13 +1366,24 @@ export const OutboundModal: FC<OutboundModalProps> = ({
 						</div>
 					</Tabs>
 
-					<DialogFooter className="flex-row flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
-						<Button onClick={handleClose} variant="outline" size="sm">
-							{t("cancel")}
-						</Button>
-						<Button type="submit" disabled={!isValid} size="sm">
-							{mode === "edit" ? t("save") : t("add")}
-						</Button>
+					<DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
+						<div className="ms-auto flex flex-row flex-wrap items-center gap-2">
+							<Button
+								type="button"
+								onClick={handleClose}
+								variant="ghost"
+								size="sm"
+							>
+								{t("cancel")}
+							</Button>
+							<Button
+								type="submit"
+								disabled={(activeTab !== 1 && !isValid) || Boolean(jsonError)}
+								size="sm"
+							>
+								{mode === "edit" ? t("save") : t("create")}
+							</Button>
+						</div>
 					</DialogFooter>
 				</form>
 			</DialogContent>

@@ -1,6 +1,6 @@
 import { TagsSelect } from "components/labels/TagsSelect";
 import { useLabelItems, useTags } from "service/labels";
-import { Field, FieldDescription, FieldError, FieldLabel } from "components/ui/field";
+import { Field, FieldDescription, FieldError } from "components/ui/field";
 import { Input } from "components/ui/input";
 import { Textarea } from "components/ui/textarea";
 import { Switch } from "components/ui/switch";
@@ -19,12 +19,12 @@ import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { FieldHint } from "components/ui/field-hint";
 import { NumberField } from "components/ui/number-field";
 import { SegmentedControl } from "components/ui/segmented-control";
-import { InboundSectionNav } from "./InboundSectionNav";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "components/ui/dialog";
+import { FormLabel, FormControl, ProxyFormHeader, proxyDialogClass } from "../xray/ProxyForm";
+import { Dialog, DialogContent, DialogFooter } from "components/ui/dialog";
 import { inboundEntityPage } from "components/entityPage/EntityOverviews";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
+import { Tabs, TabsContent } from "components/ui/tabs";
 import { buttonVariants } from "components/ui/button";
-import { Network, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { Plus, RefreshCw, Sparkles } from "lucide-react";
 import type { ComponentProps, ComponentPropsWithoutRef } from "react";
 import { cn } from "lib/cn";
 
@@ -131,26 +131,6 @@ import {
 } from "utils/xrayRawFields";
 import { XhttpDownloadFields } from "./XhttpDownloadFields";
 import { DeleteConfirmDialog } from "../dialogs/ConfirmDialog";
-
-const FormLabel = ({ helpKey, className, children, ...props }: ComponentPropsWithoutRef<typeof FieldLabel> & { helpKey?: string }) => {
-	const { t } = useTranslation();
-	return (
-		<FieldLabel {...props} className={cn("font-semibold after:content-none", className)}>
-			<span className="inline-flex items-center gap-1.5">
-				{children}
-				{helpKey ? <FieldHint>{t(helpKey)}</FieldHint> : null}
-			</span>
-		</FieldLabel>
-	);
-};
-
-const FormControl = ({ className, isInvalid, isRequired, required, ...props }: ComponentPropsWithoutRef<typeof Field> & { isInvalid?: boolean; isRequired?: boolean; required?: boolean }) => {
-	const classes = (className ?? "").split(/\s+/);
-	const isToggleRow = classes.includes("flex") && classes.includes("items-center");
-	return (
-		<Field {...props} onClick={(event) => { props.onClick?.(event); const target = event.target as HTMLElement; if (isToggleRow && target.closest("label") && !target.closest("button, input")) event.currentTarget.querySelector<HTMLElement>("[role='switch']")?.click(); }} data-invalid={isInvalid || undefined} className={cn(isToggleRow && "flex flex-row items-center justify-between gap-4 rounded-lg border bg-card/40 px-3 py-2.5", className)} />
-	);
-};
 
 const FormNumberField = ({
 	control,
@@ -1594,29 +1574,9 @@ export const InboundFormModal: FC<Props> = ({
 				if (!next) onClose();
 			}}
 		>
-			<DialogContent className="flex max-h-[min(860px,calc(100dvh-8rem))] flex-col gap-0 overflow-clip p-0 sm:max-w-4xl max-md:inset-x-3 max-md:top-3 max-md:bottom-3 max-md:max-h-none max-md:w-auto max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 inbound-form-modal">
+			<DialogContent className={proxyDialogClass}>
 				<Tabs value={String(activeTab)} onValueChange={(value) => setActiveTab(Number(value))} className="flex min-h-0 flex-1 flex-col">
-					<div className="flex flex-col gap-2 border-b bg-background px-4 pb-2 pt-3 pe-12 md:gap-3 md:px-5 md:pb-3 md:pt-4">
-						<div className="flex min-w-0 items-center gap-3">
-							<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-								<Network className="size-4" />
-							</div>
-							<div className="min-w-0">
-								<DialogTitle className="truncate text-base font-semibold">
-									{mode === "create" ? t("inbounds.add") : mode === "clone" ? t("inbounds.cloneTitle") : t("inbounds.edit")}
-								</DialogTitle>
-								<DialogDescription className="truncate text-xs text-muted-foreground">
-									{protocolLabel(String(currentProtocol))}
-								</DialogDescription>
-							</div>
-						</div>
-						<TabsList className="grid w-full grid-cols-3">
-							<TabsTrigger value="0">{t("form")}</TabsTrigger>
-							<TabsTrigger value="1">{t("json")}</TabsTrigger>
-							<TabsTrigger value="2">{t("inbounds.targets")}</TabsTrigger>
-						</TabsList>
-						{activeTab === 0 ? <InboundSectionNav containerRef={formBodyRef} resetKey={activeTab} /> : null}
-					</div>
+					<ProxyFormHeader activeTab={activeTab} formBodyRef={formBodyRef} title={mode === "create" ? t("inbounds.add") : mode === "clone" ? t("inbounds.cloneTitle") : t("inbounds.edit")} protocol={protocolLabel(String(currentProtocol))} targetsLabel={t("inbounds.targets")} />
 					<div ref={formBodyRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-5 md:py-4">
 							<TabsContent value="0" forceMount className="mt-0 data-[state=inactive]:hidden">
 								<div className="flex flex-col items-stretch gap-6">

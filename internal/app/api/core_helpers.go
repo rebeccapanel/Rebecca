@@ -281,7 +281,7 @@ func (s *Server) runOutboundTest(ctx context.Context, nodeID int64, outbound map
 			TestType: testType,
 		}
 	}
-	if outboundProtocol == "blackhole" || strings.EqualFold(outboundTag, "blocked") {
+	if outboundProtocol == "blackhole" || outboundProtocol == "block" || strings.EqualFold(outboundTag, "blocked") {
 		return nodecontroller.OutboundTestResult{
 			Success:  false,
 			Error:    "Blocked/blackhole outbound cannot be tested",
@@ -518,6 +518,11 @@ func outboundAddressCandidates(outbound map[string]any) []string {
 		}
 		return addressesFromServerList(settings["servers"])
 	case "dns":
+		if stringFromAny(settings["address"]) == "" {
+			return []string{stringFromAny(settings["rewriteAddress"])}
+		}
+		fallthrough
+	case "masque", "hysteria":
 		return []string{stringFromAny(settings["address"])}
 	case "wireguard":
 		return wireguardPeerEndpoints(settings["peers"])
