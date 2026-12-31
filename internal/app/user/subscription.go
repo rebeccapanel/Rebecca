@@ -98,6 +98,7 @@ var subscriptionClientConfigs = map[string]SubscriptionClientConfig{
 	"hiddify":      {Format: "v2ray", Media: "text/plain", Base64: true},
 	"clash-mi":     {Format: "clash-meta", Media: "text/yaml"},
 	"incy":         {Format: "v2ray-json", Media: "application/json", TemplateKey: "incy_subscription_template"},
+	"rebconnect":   {Format: "v2ray-json", Media: "application/json", TemplateKey: "rebconnect_subscription_template"},
 	"passwall":     {Format: "v2ray", Media: "text/plain", Base64: true},
 	"nekobox":      {Format: "v2ray", Media: "text/plain", Base64: true},
 	"openvpn":      {Format: "openvpn", Media: "application/x-openvpn-profile"},

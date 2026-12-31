@@ -9,15 +9,16 @@ import (
 )
 
 var templateDefaultNames = map[string]string{
-	"clash_subscription_template":   defaultClashSubscriptionTemplate,
-	"clash_settings_template":       defaultClashSettingsTemplate,
-	"subscription_page_template":    defaultSubscriptionPageTemplate,
-	"home_page_template":            defaultHomePageTemplate,
-	"v2ray_subscription_template":   defaultV2RaySubscriptionTemplate,
-	"happ_subscription_template":    defaultHappSubscriptionTemplate,
-	"incy_subscription_template":    defaultIncySubscriptionTemplate,
-	"singbox_subscription_template": defaultSingBoxSubscriptionTemplate,
-	"singbox_settings_template":     defaultSingBoxSettingsTemplate,
+	"clash_subscription_template":      defaultClashSubscriptionTemplate,
+	"clash_settings_template":          defaultClashSettingsTemplate,
+	"subscription_page_template":       defaultSubscriptionPageTemplate,
+	"home_page_template":               defaultHomePageTemplate,
+	"v2ray_subscription_template":      defaultV2RaySubscriptionTemplate,
+	"happ_subscription_template":       defaultHappSubscriptionTemplate,
+	"incy_subscription_template":       defaultIncySubscriptionTemplate,
+	"rebconnect_subscription_template": defaultRebConnectSubscriptionTemplate,
+	"singbox_subscription_template":    defaultSingBoxSubscriptionTemplate,
+	"singbox_settings_template":        defaultSingBoxSettingsTemplate,
 }
 
 const templateDefaultsKey = "template_defaults"

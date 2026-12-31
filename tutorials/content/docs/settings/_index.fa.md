@@ -203,6 +203,7 @@ Rebecca تمپلیت‌های پیش‌فرض را داخل باینری پنل 
 | **V2Ray subscription template** («تمپلیت V2Ray») | خروجی اشتراک V2Ray | `v2ray/default.json` |
 | **Happ subscription template** («تمپلیت Happ») | خروجی اشتراک Happ | `v2ray/default.json` |
 | **Incy subscription template** («تمپلیت Incy») | خروجی اشتراک Incy | `v2ray/default.json` |
+| **RebConnect subscription template** («تمپلیت RebConnect») | خروجی اشتراک RebConnect | `v2ray/default.json` |
 | **Sing-box subscription template** («تمپلیت sing-box») | خروجی اشتراک Sing-box | `singbox/default.json` |
 | **Sing-box settings template** («تمپلیت تنظیمات sing-box») | خروجی تنظیمات Sing-box | `singbox/settings.json` |
 

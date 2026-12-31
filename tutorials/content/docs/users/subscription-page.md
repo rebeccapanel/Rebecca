@@ -67,6 +67,7 @@ The format button in the Configurations card opens **Subscription format**: ten 
 | **Outline** | `/outline` | JSON with `servers`, Shadowsocks links only. |
 | **Happ** | `/happ` | JSON from the Happ template. |
 | **Incy** | `/incy` | JSON from the Incy template. |
+| **RebConnect** | `/rebconnect` | JSON from the RebConnect template. |
 | **OpenWrt PassWall** | `/passwall` | Base64 share links for PassWall/PassWall2 routers. |
 
 More suffixes exist for specific clients even though the modal does not list them: `/xray-json`, `/clash-mi`, `/hiddify`, `/karing`, `/v2raytun`, `/throne`, `/shadowrocket`, `/nekobox`, `/openvpn`, `/wireguard`, and `/amneziawg`. An unknown suffix after a key-only link is treated as part of a username/key link, so a typo usually returns 404 rather than a format error.

@@ -166,6 +166,7 @@ export interface SubscriptionTemplateSettings {
 	v2ray_subscription_template: string;
 	happ_subscription_template: string;
 	incy_subscription_template: string;
+	rebconnect_subscription_template: string;
 	singbox_subscription_template: string;
 	singbox_settings_template: string;
 	template_defaults?: Record<string, boolean>;
