@@ -1662,9 +1662,6 @@ func (c *Config) validate() error {
 			return fmt.Errorf("duplicate outbound tag: %s", tag)
 		}
 		seenOutboundTags[tag] = struct{}{}
-		if err := validateExecutableOutbound(outbound); err != nil {
-			return err
-		}
 	}
 	return nil
 }

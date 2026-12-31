@@ -11,6 +11,18 @@ import (
 // Check version-independent invariants before saving. Version-dependent
 // restrictions (legacy endpoints, plaintext, removed features) are evaluated
 // per node in NormalizePayloadForXrayVersion.
+func ValidateExecutableOutbounds(payload map[string]any) error {
+	outbounds, _ := payload["outbounds"].([]any)
+	for _, item := range outbounds {
+		if outbound, ok := item.(map[string]any); ok {
+			if err := validateExecutableOutbound(outbound); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func validateExecutableOutbound(out map[string]any) error {
 	p := strings.ToLower(jsonvalue.String(out["protocol"]))
 	s, t := mapValue(out["settings"]), mapValue(out["streamSettings"])
