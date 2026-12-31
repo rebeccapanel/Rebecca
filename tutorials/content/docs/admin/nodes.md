@@ -174,6 +174,18 @@ The listener's status and advanced settings are under **System → Settings → 
 3. When switching to **Node to master**, make sure the step 2 listener is available first. An upgraded, reachable node enrolls its public reverse identity automatically; the dialog reports the requested and active directions while Rebecca verifies and activates the new path.
 4. If preparation fails, for example because the configured proxy does not work, the previous route stays active. Fix the path, then save again, and verify with **Test saved connection**.
 
+## Blocking abuse IP ranges {#section-nodes-abuse-blocker}
+
+Hosting providers send abuse reports when a server contacts certain ranges. **Block abuse ranges** on the Nodes page stops users from reaching them on every node.
+
+1. Open **Block abuse ranges**, review the list and remove any line your users need.
+2. Turn on **Block these destinations on all nodes** and save. Rebecca syncs every node, which may briefly drop connections.
+3. To undo it, turn the switch off and save.
+
+The default list comes from [Kiya6955/Abuse-Defender](https://github.com/Kiya6955/Abuse-Defender) and includes private networks, all of `102.0.0.0/8` (much of Africa) and `195.137.167.0/24` (an Iranian payment gateway).
+
+Rebecca applies the list as Xray routing rules placed before your own rules. It does not change the server firewall, so it does not filter other programs on the node or VPN inbounds that do not route through Xray. IP ranges match connections made to an IP address; a domain that resolves into a listed range is matched only if your routing domain strategy resolves domains. You need full access or the Xray permission to change the list.
+
 ## Reinstalling or replacing a node
 
 Use the existing node record when the host identity should stay the same, and reinstall with **Reinstall the node on a server** or a fresh install command. Generate a new certificate or identity only when you are ready to reinstall the node; the old identity will no longer match the panel. A node that still uses the default certificate shows **Generate private certificate** in its row menu; using it generates a private certificate for that node, which must then be installed on the node host. Create a separate node record when adding another server, and never install the same bundle or identity on two servers.

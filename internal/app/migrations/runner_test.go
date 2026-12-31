@@ -1784,7 +1784,7 @@ func TestDropMuxTemplate(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO admins (username, hashed_password, role, status, subscription_settings) VALUES ('custom', 'x', 'standard', 'active', '{"mux_template":"old.json","template_defaults":{"mux_template":false,"v2ray_subscription_template":true},"v2ray_subscription_template":"custom.json"}')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunMigrationsTo(ctx, db, "sqlite", 88); err != nil {
+	if err := RunMigrationsTo(ctx, db, "sqlite", 89); err != nil {
 		t.Fatal(err)
 	}
 	if exists, err := HasColumn(ctx, db, "sqlite", "subscription_settings", "mux_template"); err != nil || exists {

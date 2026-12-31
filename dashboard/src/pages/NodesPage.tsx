@@ -17,7 +17,7 @@ import { Alert, AlertDescription } from "components/ui/alert";
 import { toast } from "components/ui/sonner";
 import { CircleAlert, Info, TriangleAlert } from "lucide-react";
 import { withClass } from "lib/withClass";
-import { Plus as AddIcon, Download, RefreshCw, BookOpen, CircleCheck, Cpu, Trash2 as DeleteIcon, Copy, Pencil as EditIcon, Globe, Ban, ShieldCheck, Wrench } from "lucide-react";
+import { Plus as AddIcon, Download, RefreshCw, BookOpen, CircleCheck, Cpu, Trash2 as DeleteIcon, Copy, Pencil as EditIcon, Globe, Ban, ShieldCheck, ShieldBan, Wrench } from "lucide-react";
 
 import { useDisclosure } from "hooks/useDisclosure";
 
@@ -70,6 +70,7 @@ import {
 	type DataTableColumn,
 	type DataTableRowAction,
 } from "../components/ui";
+import { AbuseBlockerDialog } from "../components/AbuseBlockerDialog";
 import { CoreVersionDialog } from "../components/CoreVersionDialog";
 import type { BuildCatalog } from "../components/BuildVersionSelect";
 import { ConfirmDialog } from "../components/dialogs/ConfirmDialog";
@@ -518,6 +519,10 @@ export const NodesPage: FC = () => {
 	const canManageNodes =
 		getUserIsSuccess && Boolean(userData.permissions?.sections.nodes);
 	const canConfigureConnectivity = userData?.role === "full_access";
+	const canManageAbuseBlocker =
+		userData?.role === "full_access" ||
+		(userData?.role === "sudo" && Boolean(userData.permissions?.sudo.xray));
+	const [isAbuseBlockerOpen, setAbuseBlockerOpen] = useState(false);
 	const onEditingNodes = useDashboard((state) => state.onEditingNodes);
 	const {
 		data: nodes,
@@ -2517,6 +2522,12 @@ export const NodesPage: FC = () => {
 							} variant="outline" size="sm" loading={updatingBulkService} className="h-[36px] px-3">{<DownloadIconStyled />}
 							{t("nodes.toolbarUpdateServices")}
 						</Button>
+						{canManageAbuseBlocker && (
+							<Button onClick={() => setAbuseBlockerOpen(true)} variant="outline" size="sm" className="h-[36px] px-3">
+								<ShieldBan data-icon="inline-start" />
+								{t("nodes.abuseBlocker.button")}
+							</Button>
+						)}
 						<div className="ms-auto flex items-center gap-1.5">
 						<Tooltip>
 <TooltipTrigger asChild>
@@ -2758,6 +2769,11 @@ export const NodesPage: FC = () => {
 				colorScheme="red"
 				loading={isResettingUsage}
 				isConfirmDisabled={!resetCandidate}
+			/>
+
+			<AbuseBlockerDialog
+				open={isAbuseBlockerOpen}
+				onClose={() => setAbuseBlockerOpen(false)}
 			/>
 
 			<NodeFormModal

@@ -59,6 +59,8 @@ var mcpExtraEndpoints = []string{
 	"GET /api/xray/ech Generate ECH keys",
 	"GET /api/xray/self-signed Generate a self-signed certificate",
 	"POST /api/xray/cert-hash Hash a certificate",
+	"GET /api/core/abuse-blocker Abuse IP range blocker state, list and defaults",
+	"PUT /api/core/abuse-blocker Turn the abuse IP range blocker on or off for all nodes with enabled, ips and domains",
 	"POST /api/settings/subscriptions/certificates/issue-node Issue a certificate through a node",
 	"GET /api/settings/external-apps Hosted external applications",
 	"POST /api/settings/external-apps/amobot Install the AmoBot shop with domain, bot_token, panel_username and panel_password",

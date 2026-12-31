@@ -42,6 +42,7 @@ func testAdminServer(t *testing.T) (*Server, *sql.DB) {
 	t.Cleanup(func() { _ = db.Close() })
 	statements := []string{
 		`CREATE TABLE admin_host_preferences (admin_id INTEGER NOT NULL, host_id INTEGER NOT NULL, remark TEXT NULL, sort INTEGER DEFAULT 0, enabled BOOLEAN DEFAULT 1, PRIMARY KEY (admin_id, host_id))`,
+		`CREATE TABLE abuse_blocker (id INTEGER NOT NULL PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NULL)`,
 		`CREATE TABLE auth_secrets (id INTEGER PRIMARY KEY, admin_secret_key TEXT, secret_key TEXT)`,
 		`CREATE TABLE admins (
 			id INTEGER PRIMARY KEY,
