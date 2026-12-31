@@ -7,7 +7,7 @@
 <h1 align="center">Rebecca</h1>
 
 <p align="center">
-  Unified GUI Censorship Resistant Solution Powered by <a href="https://github.com/XTLS/Xray-core">Xray</a>
+  A self-hosted panel for running a proxy and VPN service, powered by <a href="https://github.com/XTLS/Xray-core">Xray</a>
 </p>
 
 <p align="center">
@@ -23,111 +23,92 @@
   <a href="./docs/README-ru.md">Русский</a>
 </p>
 
-## Overview
+## What is Rebecca?
 
-See [per-node management connections](docs/node-control-transport.md) ([فارسی](docs/node-control-transport.fa.md)) for node-initiated connections and proxy settings.
+Running a proxy service by hand means editing server configs for every account, tracking quotas and expiry dates yourself and repeating it on each server. Rebecca does that from one web dashboard: you define the inbounds once, group them into services, and create users with their own limits. Each user gets a single subscription link that stays current as your servers change.
 
-Rebecca is a proxy management panel for hundreds of accounts. It lets you create different proxies for your users without complicated configuration, and monitor, modify and limit them from a built-in web dashboard. It is powered by [Xray-core](https://github.com/XTLS/Xray-core), with a Go backend and a React dashboard.
+The backend is written in Go, the dashboard in React.
 
-- Built-in **web dashboard** and a full **REST API**
-- **Multiple nodes** to spread infrastructure and scale out
-- **VMess**, **VLESS**, **Trojan** and **Shadowsocks**, with **multi-protocol** users, **multi-user** and **multi-inbound** on a single port (fallbacks)
-- **Traffic** and **expiry** limits, including **periodic** limits (daily, weekly, ...)
-- **Subscription links** for V2Ray clients, **Clash** and **Clash Meta**, plus share links and QR codes
-- **TLS** and **REALITY**
-- Traffic statistics and system monitoring
-- Custom Xray configuration
-- Command-line interface, **multi-language** dashboard and **multi-admin** support (WIP)
+## Features
+
+- **Protocols:** VLESS (TLS, REALITY, Vision), VMess, Trojan, Shadowsocks, Hysteria2, MASQUE, WireGuard, AmneziaWG, OpenVPN, IKEv2, L2TP/IPsec, SSTP, AnyConnect, SSH and more. See the [inbound guide](tutorials/content/docs/admin/inbounds.md) for the full list and the limits of each.
+- **Nodes:** run inbounds on many servers and manage them from one panel.
+- **User limits:** data quota, expiry, periodic reset, on-hold activation, device (IP) limit and speed limit.
+- **Subscriptions:** share links, QR codes, Clash, Clash Meta, sing-box, Outline and Xray/V2Ray JSON.
+- **Admins:** roles and permissions, per-admin quotas, two-factor authentication and API keys.
+- **Operations:** traffic statistics, diagnostics, logs, Telegram backups and notifications, webhooks, HAProxy shared ports.
+- **Automation:** REST API, command-line tool and an MCP server for AI assistants.
+- **Dashboard languages:** English, Persian, Russian and Chinese.
+
+A separate Premium edition adds admin wallets, resellers, custom panel logic and automatic node installation. Everything else listed here is in this open-source edition.
+
+## Requirements
+
+- A Linux server with systemd and root access (amd64, 386, arm64, armv5/6/7 or s390x).
+- A domain with an SSL certificate to open the dashboard from outside the server.
+- SQLite, MySQL or MariaDB.
 
 ## Installation
 
-Install the panel with the binary installer. It creates a systemd service and downloads the release for your server's architecture.
+The binary installer creates a systemd service and downloads the release for your architecture:
 
 ```bash
 curl -sL https://raw.githubusercontent.com/rebeccapanel/Rebecca/master/scripts/rebecca/rebecca-binary.sh | sudo bash -s -- install
 ```
 
-For the dev channel:
+For the dev channel (newest changes, less tested):
 
 ```bash
 curl -sL https://raw.githubusercontent.com/rebeccapanel/Rebecca/dev/scripts/rebecca/rebecca-binary.sh | sudo bash -s -- install --dev
 ```
 
-Always pipe the script into `sudo bash -s --` as shown. Running it as `sudo bash -c "$(curl ...)"` can fail with `Argument list too long`.
+Pipe the script into `sudo bash -s --` as shown. `sudo bash -c "$(curl ...)"` can fail with `Argument list too long`.
 
-The installer asks which database to use. To skip the prompt, pass `--database sqlite`, `--database mysql` or `--database mariadb`. MySQL and MariaDB are installed on the host.
+The installer asks which database to use. To skip the question, pass `--database sqlite`, `--database mysql` or `--database mariadb`. To add more servers, install the [Rebecca node](https://github.com/rebeccapanel/rebecca-node) on each one.
 
-Install a node on each node server with the [node installer](https://github.com/rebeccapanel/rebecca-node).
+## First sign-in
 
-### After installing
+The application lives in `/opt/rebecca`, its settings in `/opt/rebecca/.env` and its data in `/var/lib/rebecca`. Create a full-access admin:
 
-- The application is in `/opt/rebecca`, its settings are in `/opt/rebecca/.env`, and its data is in `/var/lib/rebecca`.
-- Create a full-access admin to sign in to the dashboard:
+```bash
+rebecca cli admin create --role full_access
+```
 
-  ```bash
-  rebecca cli admin create --role full_access
-  ```
+Then point a domain at the server, get a certificate and open `https://YOUR_DOMAIN:8000/dashboard/`. The dashboard is not reachable by IP address.
 
-  Full-access admins can only be created by another full-access admin or with the on-box CLI. To promote an existing admin, run `rebecca cli admin change-role --username NAME --role full_access`.
-- The dashboard is not reachable by IP address. Point a domain at the server and get an SSL certificate, then open `https://YOUR_DOMAIN:8000/dashboard/`.
-- Without a domain, open an SSH tunnel and use `http://localhost:8000/dashboard/` while it is open. Use this for testing only:
+To test without a domain, open an SSH tunnel and visit `http://localhost:8000/dashboard/` while it is open:
 
-  ```bash
-  ssh -L 8000:localhost:8000 user@server
-  ```
+```bash
+ssh -L 8000:localhost:8000 user@server
+```
 
-- Run `rebecca --help` to see all commands.
+## Usage
 
-<details>
-<summary>Manual install from source (advanced)</summary>
+A working account takes five steps in the dashboard:
 
-1. Install Xray-core with [Xray-install](https://github.com/XTLS/Xray-install).
+1. **Inbound:** choose the protocol and port the server listens on.
+2. **Host:** set the address clients connect to.
+3. **Service:** group hosts into a plan.
+4. **User:** create an account with its data and expiry limits.
+5. **Link:** give the user their subscription link or QR code.
 
-2. Clone the project and build the dashboard and the Go binaries:
+The [quick start](tutorials/content/docs/quick-start.md) walks through each step.
 
-   ```bash
-   git clone https://github.com/rebeccapanel/Rebecca.git
-   cd Rebecca/dashboard
-   npm ci
-   VITE_BASE_API=/api/ npm run build -- --outDir=build --assetsDir=statics
-   cp ./build/index.html ./build/404.html
-   cd ..
-   bash scripts/build_binary.sh
-   ```
+Everyday commands on the server:
 
-3. Create the settings file and edit it: `cp .env.example .env`.
-
-4. Run the database migrations. Downgrades are not supported, so check `./dist/rebecca-cli migrate status` before upgrading an existing database:
-
-   ```bash
-   ./dist/rebecca-cli migrate up
-   ```
-
-5. Run the server. For a systemd service, use this unit and adjust the paths to where you cloned the project:
-
-   ```ini
-   [Unit]
-   Description=Rebecca
-   After=network.target
-
-   [Service]
-   WorkingDirectory=/opt/rebecca
-   EnvironmentFile=/opt/rebecca/.env
-   ExecStart=/opt/rebecca/dist/rebecca-server
-   Restart=on-failure
-   RestartSec=5
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-
-   Then run `sudo systemctl daemon-reload && sudo systemctl enable --now rebecca`.
-
-</details>
+```bash
+rebecca status
+rebecca logs
+rebecca restart
+rebecca backup
+rebecca update
+rebecca ssl
+rebecca --help
+```
 
 ## Configuration
 
-Settings come from `/opt/rebecca/.env` or from environment variables. [`.env.example`](.env.example) lists every variable with its default. Most installs only change these:
+Settings come from `/opt/rebecca/.env` or environment variables. [`.env.example`](.env.example) lists them with their defaults. Most installs only change these:
 
 | Variable | Description |
 | --- | --- |
@@ -135,8 +116,82 @@ Settings come from `/opt/rebecca/.env` or from environment variables. [`.env.exa
 | `UVICORN_HOST` | Address the panel listens on. Default `0.0.0.0`. |
 | `UVICORN_PORT` | Port the panel listens on. Default `8000`. |
 | `UVICORN_SSL_CERTFILE`, `UVICORN_SSL_KEYFILE` | TLS certificate and key for the panel. |
-| `USERS_AUTODELETE_DAYS` | Delete expired users after this many days. Default `-1` disables it. |
-| `USER_AUTODELETE_INCLUDE_LIMITED_ACCOUNTS` | Include limited accounts in auto-delete. |
+| `USERS_AUTODELETE_DAYS` | Delete expired users after this many days. `-1` (default) disables it. |
+| `USER_AUTODELETE_INCLUDE_LIMITED_ACCOUNTS` | Also auto-delete limited accounts. |
+
+## Documentation
+
+The same guides are available inside the panel.
+
+- [Overview](tutorials/content/docs/_index.md)
+- [Installation](tutorials/content/docs/installation.md)
+- [Quick start](tutorials/content/docs/quick-start.md)
+- [Administration](tutorials/content/docs/admin/_index.md)
+- [Nodes](tutorials/content/docs/admin/nodes.md)
+- [Backup and restore](tutorials/content/docs/backup-restore.md)
+- [Security](tutorials/content/docs/security.md)
+- [Troubleshooting](tutorials/content/docs/troubleshooting.md)
+- [Node management connections](docs/node-control-transport.md)
+
+<details>
+<summary>Manual install from source (advanced)</summary>
+
+1. Install Xray-core with [Xray-install](https://github.com/XTLS/Xray-install).
+2. Clone the project and build the dashboard and the Go binaries:
+
+```bash
+git clone https://github.com/rebeccapanel/Rebecca.git
+cd Rebecca/dashboard
+npm ci
+VITE_BASE_API=/api/ npm run build -- --outDir=build --assetsDir=statics
+cp ./build/index.html ./build/404.html
+cd ..
+bash scripts/build_binary.sh
+```
+
+3. Create the settings file and edit it: `cp .env.example .env`.
+4. Run the database migrations. Downgrades are not supported, so check `./dist/rebecca-cli migrate status` before upgrading an existing database:
+
+```bash
+./dist/rebecca-cli migrate up
+```
+
+5. Run the server. For a systemd service, use this unit and adjust the paths to your clone:
+
+```ini
+[Unit]
+Description=Rebecca
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/rebecca
+EnvironmentFile=/opt/rebecca/.env
+ExecStart=/opt/rebecca/dist/rebecca-server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then run `sudo systemctl daemon-reload && sudo systemctl enable --now rebecca`.
+
+</details>
+
+## Contributing
+
+Pull requests and issues are welcome. Read the [contributing guide](docs/CONTRIBUTING.md), branch from `dev` and open your pull request against `dev`. Run the checks before you push:
+
+```bash
+go test ./...
+cd dashboard && npm ci && npm test && npm run build
+```
+
+For bugs, include your version, database type, node and Xray versions and the relevant logs in an [issue](https://github.com/rebeccapanel/Rebecca/issues). Remove secrets first. For questions, use the [Telegram channel](https://t.me/rebeccapanel_rebecca).
+
+## Security
+
+Do not report vulnerabilities in public issues. Use [private vulnerability reporting](https://github.com/rebeccapanel/Rebecca/security/advisories/new).
 
 ## Donation
 
@@ -149,7 +204,3 @@ If Rebecca is useful to you, you can support its development:
 ## License
 
 Released under the [AGPL-3.0](./LICENSE) license.
-
-## Contributing
-
-Pull requests and issues are welcome. Read the [contributing guide](docs/CONTRIBUTING.md) first, and check the [open issues](https://github.com/rebeccapanel/Rebecca/issues).

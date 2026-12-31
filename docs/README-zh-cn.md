@@ -4,153 +4,144 @@
   </a>
 </p>
 
-<h1 align="center"/>Rebecca</h1>
+<h1 align="center">Rebecca</h1>
 
 <p align="center">
-    Unified GUI Censorship Resistant Solution Powered by <a href="https://github.com/XTLS/Xray-core">Xray</a>
-</p>
-
-<br/>
-<p align="center">
-    <a href="#">
-        <img src="https://img.shields.io/github/actions/workflow/status/rebeccapanel/Rebecca/build.yml?style=flat-square" />
-    </a>
-    <a href="#">
-        <img src="https://img.shields.io/github/license/rebeccapanel/Rebecca?style=flat-square" />
-    </a>
-    <a href="https://t.me/rebeccapanel_rebecca" target="_blank">
-        <img src="https://img.shields.io/badge/telegram-channel-blue?style=flat-square&logo=telegram" />
-    </a>
-    <a href="#">
-        <img src="https://img.shields.io/github/stars/rebeccapanel/Rebecca?style=social" />
-    </a>
+  用于运营代理和 VPN 服务的自托管面板，基于 <a href="https://github.com/XTLS/Xray-core">Xray</a>
 </p>
 
 <p align="center">
-	<a href="../README.md">
-	English
-	</a>
-	/
-	<a href="./README-fa.md">
-	فارسی
-	</a>
-    /
-  <a href="./README-zh-cn.md">
-	简体中文
-	</a>
-   /
-  <a href="./README-ru.md">
- Русский
- </a>
+  <a href="https://github.com/rebeccapanel/Rebecca/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/rebeccapanel/Rebecca/build.yml?style=flat-square" alt="Build status"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/github/license/rebeccapanel/Rebecca?style=flat-square" alt="License"></a>
+  <a href="https://t.me/rebeccapanel_rebecca"><img src="https://img.shields.io/badge/telegram-channel-blue?style=flat-square&logo=telegram" alt="Telegram channel"></a>
 </p>
 
-## 目录
-- [概览](#概览)
-  - [为什么要使用 Rebecca?](#为什么要使用-rebecca)
-    - [特性](#特性)
-- [安装指南](#安装指南)
-- [配置](#配置)
-- [Telegram bot](#telegram-bot)
-- [捐赠](#捐赠)
-- [许可](#许可)
-- [贡献者](#贡献者)
+<p align="center">
+  <a href="../README.md">English</a> /
+  <a href="./README-fa.md">فارسی</a> /
+  <a href="./README-zh-cn.md">简体中文</a> /
+  <a href="./README-ru.md">Русский</a>
+</p>
 
+## Rebecca 是什么？
 
-# 概览
+手动运营代理服务，意味着要为每个账户修改服务器配置、自己记录流量和到期时间，并在每台服务器上重复一遍。Rebecca 在一个网页面板中完成这些工作：入站只需定义一次，组合成服务，再为每个用户设置各自的限制。每个用户拿到一条订阅链接，服务器变化时链接内容随之更新。
 
-Rebecca 是一个代理管理工具，提供简单易用的用户界面，可管理数百个代理账户，由 [Xray-core](https://github.com/XTLS/Xray-core) 提供支持，使用 Go 后端和 Reactjs 构建。
+后端使用 Go 编写，面板使用 React。
 
+## 功能
 
+- **协议：** VLESS（TLS、REALITY、Vision）、VMess、Trojan、Shadowsocks、Hysteria2、MASQUE、WireGuard、AmneziaWG、OpenVPN、IKEv2、L2TP/IPsec、SSTP、AnyConnect、SSH 等。完整列表和各协议的限制见[入站指南](../tutorials/content/docs/admin/inbounds.md)。
+- **节点：** 在多台服务器上运行入站，并在一个面板中管理。
+- **用户限制：** 流量、到期时间、周期重置、首次连接后激活、设备（IP）限制和速度限制。
+- **订阅：** 分享链接、二维码、Clash、Clash Meta、sing-box、Outline 以及 Xray/V2Ray JSON。
+- **管理员：** 角色与权限、独立配额、两步验证和 API 密钥。
+- **运维：** 流量统计、诊断、日志、Telegram 备份与通知、Webhook、HAProxy 端口共享。
+- **自动化：** REST API、命令行工具，以及供 AI 助手使用的 MCP 服务器。
+- **面板语言：** 英语、波斯语、俄语和中文。
 
-## 为什么要使用 Rebecca?
+另有独立的 Premium 版本，增加管理员钱包、分销商、自定义面板逻辑和节点自动安装。上述其他功能均包含在本开源版本中。
 
-Rebecca 是一个用户友好、功能丰富且可靠的工具。它让您可以为用户创建不同的代理，无需进行任何复杂的配置。通过其内置的 Web 界面，您可以监视、修改和限制用户。
+## 环境要求
 
-### 特性
+- 带 systemd 且有 root 权限的 Linux 服务器（amd64、386、arm64、armv5/6/7 或 s390x）。
+- 从服务器外部访问面板需要域名和 SSL 证书。
+- SQLite、MySQL 或 MariaDB。
 
-- 内置 **Web 界面**
-- 完全支持 **REST API** 的后端
-- 支持 **Vmess**、**VLESS**、**Trojan** 和 **Shadowsocks** 协议
-- 单用户的**多协议**支持
-- 单入站的**多用户**支持
-- 单端口的**多入站**支持（使用 fallbacks）
-- **流量**和**过期日期**限制
-- 周期性的流量限制（例如每天、每周等）
-- 兼容 **V2ray** 的**订阅链接**（例如 V2RayNG、SingBox、Nekoray 等）和 **Clash**
-- 自动化的**分享链接**和**二维码**生成器
-- 系统监控和**流量统计**
-- 可自定义的 xray 配置
-- **TLS** 支持
-- 集成的 **Telegram Bot**
-- **多管理员**支持（WIP）
+## 安装
 
-
-# 安装指南
-使用二进制安装脚本安装 Rebecca master：
+安装脚本会创建 systemd 服务，并下载对应架构的版本：
 
 ```bash
 curl -sL https://raw.githubusercontent.com/rebeccapanel/Rebecca/master/scripts/rebecca/rebecca-binary.sh | sudo bash -s -- install
 ```
 
-在每台 node 服务器上使用二进制 node 安装脚本安装 Rebecca-node：
+安装 dev 通道（改动最新，测试较少）：
 
 ```bash
-curl -sL https://raw.githubusercontent.com/rebeccapanel/Rebecca/master/scripts/rebecca/rebecca-node-binary.sh | sudo bash -s -- install
+curl -sL https://raw.githubusercontent.com/rebeccapanel/Rebecca/dev/scripts/rebecca/rebecca-binary.sh | sudo bash -s -- install --dev
 ```
 
-二进制安装脚本会创建 native systemd 服务，并自动下载适合服务器架构的 Linux binary。Master 通过安装参数支持 SQLite、MySQL 和 MariaDB；node 安装脚本只安装 node runtime，并通过面板中的 certificate/token flow 连接到 Master。
+请按上面的方式通过 `sudo bash -s --` 执行。使用 `sudo bash -c "$(curl ...)"` 可能报 `Argument list too long`。
 
-Once the installation is complete:
+安装程序会询问使用哪种数据库。可用 `--database sqlite`、`--database mysql` 或 `--database mariadb` 跳过询问。要增加服务器，请在其上安装 [Rebecca 节点](https://github.com/rebeccapanel/rebecca-node)。
 
-- You will see the logs that you can stop watching them by closing the terminal or pressing `Ctrl+C`
-- The Rebecca files will be located at `/opt/rebecca`
-- The configuration file can be found at `/opt/rebecca/.env` (refer to [configurations](#configuration) section to see variables)
-- The data files will be placed at `/usr/lib/rebecca`
-- For security reasons, the Rebecca dashboard is not accessible via IP address. Therefore, you must [obtain SSL certificate](https://rebeccapanel.github.io/rebecca/en/examples/issue-ssl-certificate) and access your Rebecca dashboard by opening a web browser and navigating to `https://YOUR_DOMAIN:8000/dashboard/` (replace YOUR_DOMAIN with your actual domain)
-- You can also use SSH port forwarding to access the Rebecca dashboard locally without a domain. Replace `user@serverip` with your actual SSH username and server IP and Run the command below:
+## 首次登录
+
+程序位于 `/opt/rebecca`，配置位于 `/opt/rebecca/.env`，数据位于 `/var/lib/rebecca`。创建一个完全权限管理员：
 
 ```bash
-ssh -L 8000:localhost:8000 user@serverip
+rebecca cli admin create --role full_access
 ```
 
-Finally, you can enter the following link in your browser to access your Rebecca dashboard:
+然后将域名解析到服务器、申请证书，打开 `https://YOUR_DOMAIN:8000/dashboard/`。面板无法通过 IP 地址访问。
 
-http://localhost:8000/dashboard/
-
-You will lose access to the dashboard as soon as you close the SSH terminal. Therefore, this method is recommended only for testing purposes.
-
-Next, you need to create a sudo admin for logging into the Rebecca dashboard by the following command
+没有域名时可用于测试：建立 SSH 隧道，隧道保持期间访问 `http://localhost:8000/dashboard/`：
 
 ```bash
-rebecca cli admin create --sudo
+ssh -L 8000:localhost:8000 user@server
 ```
 
-That's it! You can login to your dashboard using these credentials
+## 使用方法
 
-To see the help message of the Rebecca script, run the following command
+在面板中五步即可得到一个可用账户：
+
+1. **入站：** 选择服务器监听的协议和端口。
+2. **主机：** 设置客户端连接的地址。
+3. **服务：** 将主机组合成套餐。
+4. **用户：** 创建带流量和到期限制的账户。
+5. **链接：** 把订阅链接或二维码交给用户。
+
+[快速开始](../tutorials/content/docs/quick-start.md)逐步说明。
+
+服务器上的常用命令：
 
 ```bash
+rebecca status
+rebecca logs
+rebecca restart
+rebecca backup
+rebecca update
+rebecca ssl
 rebecca --help
 ```
 
-If you are eager to run the project using the source code, check the section below
-<details markdown="1">
-<summary><h3>手动安装（高级）</h3></summary>
+## 配置
 
-在您的机器上安装 xray
+配置来自 `/opt/rebecca/.env` 或环境变量。[`.env.example`](../.env.example) 列出全部变量及默认值。通常只需修改以下几项：
 
-您可以使用 [Xray-install](https://github.com/XTLS/Xray-install) 脚本进行安装：
+| 变量 | 说明 |
+| --- | --- |
+| `SQLALCHEMY_DATABASE_URL` | 数据库地址，必填。变量名为兼容而保留。 |
+| `UVICORN_HOST` | 面板监听地址，默认 `0.0.0.0`。 |
+| `UVICORN_PORT` | 面板监听端口，默认 `8000`。 |
+| `UVICORN_SSL_CERTFILE`, `UVICORN_SSL_KEYFILE` | 面板的 TLS 证书和私钥。 |
+| `USERS_AUTODELETE_DAYS` | 过期用户在这些天后删除。`-1`（默认）表示关闭。 |
+| `USER_AUTODELETE_INCLUDE_LIMITED_ACCOUNTS` | 自动删除时包含受限账户。 |
 
-```bash
-curl -L https://github.com/XTLS/Xray-install/raw/main/install-release.sh | bash -s -- install
-```
+## 文档
 
-克隆项目并构建 dashboard 和 Go 二进制文件：
+这些指南在面板内也可查看（下列链接为英文版）。
+
+- [概述](../tutorials/content/docs/_index.md)
+- [安装](../tutorials/content/docs/installation.md)
+- [快速开始](../tutorials/content/docs/quick-start.md)
+- [管理](../tutorials/content/docs/admin/_index.md)
+- [节点](../tutorials/content/docs/admin/nodes.md)
+- [备份与恢复](../tutorials/content/docs/backup-restore.md)
+- [安全](../tutorials/content/docs/security.md)
+- [故障排查](../tutorials/content/docs/troubleshooting.md)
+- [节点管理连接](../docs/node-control-transport.md)
+
+<details>
+<summary>从源码手动安装（高级）</summary>
+
+1. 使用 [Xray-install](https://github.com/XTLS/Xray-install) 安装 Xray-core。
+2. 克隆项目并构建面板和 Go 程序：
 
 ```bash
 git clone https://github.com/rebeccapanel/Rebecca.git
-cd Rebecca
-cd dashboard
+cd Rebecca/dashboard
 npm ci
 VITE_BASE_API=/api/ npm run build -- --outDir=build --assetsDir=statics
 cp ./build/index.html ./build/404.html
@@ -158,32 +149,14 @@ cd ..
 bash scripts/build_binary.sh
 ```
 
-然后运行以下命令运行 Go 数据库迁移：
+3. 创建并编辑配置文件：`cp .env.example .env`。
+4. 执行数据库迁移。不支持降级，升级现有数据库前请先查看 `./dist/rebecca-cli migrate status`：
 
 ```bash
-rebecca migrate up
+./dist/rebecca-cli migrate up
 ```
 
-现在开始配置：
-
-复制 `.env.example` 文件，查看并使用文本编辑器（如`nano`）进行编辑。
-
-您可能想要修改管理员凭据。
-
-```bash
-cp .env.example .env
-nano .env
-```
-
-> 请查看[配置](#配置)部分以获取更多信息。
-
-最终，使用以下命令启动应用程序：
-
-```bash
-./dist/rebecca-server
-```
-
-手动安装时，可以创建一个运行 Go 二进制文件的 systemd unit：
+5. 运行服务端。如需 systemd 服务，使用以下单元文件并按克隆位置调整路径：
 
 ```ini
 [Unit]
@@ -191,7 +164,6 @@ Description=Rebecca
 After=network.target
 
 [Service]
-Type=simple
 WorkingDirectory=/opt/rebecca
 EnvironmentFile=/opt/rebecca/.env
 ExecStart=/opt/rebecca/dist/rebecca-server
@@ -202,136 +174,33 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-然后启用服务：
+然后执行 `sudo systemctl daemon-reload && sudo systemctl enable --now rebecca`。
 
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now rebecca
-```
-
-配合 nginx 使用：
-```
-server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
-    server_name  example.com;
-
-    ssl_certificate      /etc/letsencrypt/live/example.com/fullchain.pem;
-    ssl_certificate_key  /etc/letsencrypt/live/example.com/privkey.pem;
-
-    location ~* /(dashboard|statics|sub|api|docs|redoc|openapi.json) {
-        proxy_pass http://0.0.0.0:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-
-    # xray-core ws-path: /
-    # client ws-path: /rebecca/me/2087
-    #
-    # 所有流量通过 443 端口进行代理，然后分发至真正的 xray 端口（2087、2088 等等）。
-    # 路径中的 “/rebecca” 可以改为任意合法 URL 字符.
-    #
-    # /${path}/${username}/${xray-port}
-    location ~* /rebecca/.+/(.+)$ {
-        proxy_redirect off;
-        proxy_pass http://127.0.0.1:$1/;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $http_host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-}
-```
-或
-```
-server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
-    server_name  rebecca.example.com;
-
-    ssl_certificate      /etc/letsencrypt/live/example.com/fullchain.pem;
-    ssl_certificate_key  /etc/letsencrypt/live/example.com/privkey.pem;
-
-    location / {
-        proxy_pass http://0.0.0.0:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-}
-```
-
-默认情况下，应用将在 `http://localhost:8000/dashboard` 上运行。您可以通过更改 `UVICORN_HOST` 和 `UVICORN_PORT` 环境变量来进行配置。
 </details>
 
-# 配置
+## 参与贡献
 
-> 您可以使用环境变量或将其放置在 `env` 或 `.env` 文件中来设置以下设置。
+欢迎提交 Pull Request 和 Issue。请先阅读[贡献指南](CONTRIBUTING.md)，从 `dev` 分支开发并向 `dev` 提交 PR。推送前运行：
 
-| 变量                                     | 描述                                                                                                                      |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| SQLALCHEMY_DATABASE_URL                  | 数据库 URL；Go runtime 仍保留这个 legacy 名称以兼容旧安装。                                                               |
-| UVICORN_HOST                             | Go gateway 监听主机（默认：`0.0.0.0`）。                                                                                  |
-| UVICORN_PORT                             | Go gateway 监听端口（默认：`8000`）。                                                                                     |
-| UVICORN_SSL_CERTFILE                     | Go gateway TLS 证书路径。                                                                                                  |
-| UVICORN_SSL_KEYFILE                      | Go gateway TLS 私钥路径。                                                                                                  |
-| UVICORN_SSL_CA_TYPE                      | 安装脚本使用的 CA 类型：`public` 或 `private`。                                                                           |
-| REBECCA_GATEWAY_ADDR                     | 完整 gateway 地址；会覆盖 `UVICORN_HOST`/`UVICORN_PORT`。                                                                 |
-| REBECCA_NODE_OPERATIONS_POLL_INTERVAL    | Node operation 队列轮询间隔。                                                                                             |
-| REBECCA_USER_LIFECYCLE_INTERVAL          | 用户 lifecycle 检查间隔。                                                                                                 |
-| REBECCA_USER_USAGE_RESET_INTERVAL        | 用户周期性 usage reset 间隔。                                                                                             |
-| USERS_AUTODELETE_DAYS                    | expired 用户多少天后自动删除；负数表示禁用。                                                                              |
-| USER_AUTODELETE_INCLUDE_LIMITED_ACCOUNTS | auto-delete 是否包含 limited 用户。                                                                                       |
-| JWT_ACCESS_TOKEN_EXPIRE_MINUTES          | JWT access token 过期时间（分钟）。                                                                                       |
-| USERS_LIST_TIMEOUT_SECONDS               | 大型 user list 查询超时；`0` 表示禁用。                                                                                   |
-| REBECCA_CERT_BASE                        | 管理证书的基础路径。                                                                                                      |
-| REBECCA_CONFIG_DIR                       | full backup 中包含的配置根目录。                                                                                          |
+```bash
+go test ./...
+cd dashboard && npm ci && npm test && npm run build
+```
 
+报告问题时，请在 [Issue](https://github.com/rebeccapanel/Rebecca/issues) 中附上版本、数据库类型、节点和 Xray 版本以及相关日志，并删除敏感信息。提问请前往 [Telegram 频道](https://t.me/rebeccapanel_rebecca)。
 
-# Telegram bot
+## 安全
 
-Rebecca 配备了一个集成的 Telegram bot，可以处理服务器管理、用户创建和删除，以及发送通知。通过几个简单的步骤，您可以轻松地启用这个机器人，并提供了一种方便的方式与 Rebecca 交互，而不需要每次都登录到服务器上。
+请勿在公开 Issue 中报告漏洞，请使用[私密漏洞报告](https://github.com/rebeccapanel/Rebecca/security/advisories/new)。
 
-启用 Telegram bot：
+## 捐助
 
-1. 将 `TELEGRAM_API_TOKEN` 设置为您的 bot API Token。
-2. 将 `TELEGRAM_ADMIN_ID` 设置为您的 Telegram ID，您可以从 [@userinfobot](https://t.me/userinfobot) 中获取自己的 ID。
+如果 Rebecca 对您有帮助，欢迎支持它的开发：
 
+- TRON (TRC20): `TGftLESDAeRncE7yMAHrTUCsixuUwPc6qp`
+- ETH, BNB, MATIC (ERC20, BEP20): `0x413eb47C430a3eb0E4262f267C1AE020E0C7F84D`
+- TON: `UQDNpA3SlFMorlrCJJcqQjix93ijJfhAwIxnbTwZTLiHZ0Xa`
 
-# 捐赠
+## 许可证
 
-如果您认为 Rebecca 有用，并想支持其发展，可以在以下加密网络之一进行捐赠：
-
-- TRON network (TRC20): `TGftLESDAeRncE7yMAHrTUCsixuUwPc6qp`
-- ETH, BNB, MATIC network (ERC20, BEP20): `0x413eb47C430a3eb0E4262f267C1AE020E0C7F84D`
-- TON network: `UQDNpA3SlFMorlrCJJcqQjix93ijJfhAwIxnbTwZTLiHZ0Xa`
-
-
-感谢您的支持！
-
-# 许可
-
-制作于 [Unknown!] 并在 [AGPL-3.0](./LICENSE) 下发布。
-
-# 贡献者
-
-我们热爱贡献者！如果您想做出贡献，请查看我们的[贡献指南](CONTRIBUTING.md)并随时提交拉取请求或打开问题。我们也欢迎您加入我们的 [Telegram](https://t.me/rebeccapanel_rebecca) 群组，以获得支持或贡献指导。
-
-查看 [issues](https://github.com/rebeccapanel/Rebecca/issues) 以帮助改进这个项目。
-
-
-
-<p align="center">
-感谢所有为改善 Rebecca 做出贡献的贡献者们：
-</p>
-<p align="center">
-<a href="https://github.com/rebeccapanel/Rebecca/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=rebeccapanel/Rebecca" />
-</a>
-</p>
-<p align="center">
-  Made with <a rel="noopener noreferrer" target="_blank" href="https://contrib.rocks">contrib.rocks</a>
-</p>
+以 [AGPL-3.0](../LICENSE) 许可证发布。

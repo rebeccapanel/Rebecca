@@ -502,8 +502,12 @@ func (s *Server) modifyHosts(r *http.Request, payload map[string][]hostPayload) 
 		if err != nil {
 			return nil, err
 		}
+		resourceKey := strings.Join(inboundTags, ",")
+		if len(resourceKey) > 512 {
+			resourceKey = fmt.Sprintf("%d inbounds", len(inboundTags))
+		}
 		if err := s.recordRecentActionTx(r.Context(), tx, xrayconfig.Mutation{
-			ActionType: "host.bulk_update", ResourceType: "host", ResourceKey: strings.Join(inboundTags, ","),
+			ActionType: "host.bulk_update", ResourceType: "host", ResourceKey: resourceKey,
 			Summary: "Updated inbound hosts", Before: before, After: after,
 		}); err != nil {
 			return nil, err
@@ -616,6 +620,11 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 		}
 		host = normalizeHostPayload(host)
 		host = sanitizeHostPayloadForInboundProtocol(host, inboundProtocol)
+		if inbound["tls"] == "reality" && host.ID != nil && remaining[*host.ID] {
+			if err := dropStoredRealityOverrides(r, tx, &host); err != nil {
+				return err
+			}
+		}
 		if err := validateHostPayload(host); err != nil {
 			return err
 		}
@@ -686,6 +695,26 @@ func (s *Server) replaceHostsForInboundTx(r *http.Request, tx *sql.Tx, inboundTa
 		if _, err := tx.ExecContext(r.Context(), `DELETE FROM entity_tags WHERE entity_type = ? AND entity_id = ?`, labels.TypeHost, id); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func dropStoredRealityOverrides(r *http.Request, tx *sql.Tx, host *hostPayload) error {
+	stored, err := queryHostByID(r, tx, *host.ID)
+	if err != nil {
+		return err
+	}
+	if normalizeHostALPN(host.ALPN) == normalizeHostALPN(stored.ALPN) {
+		host.ALPN = "none"
+	}
+	if host.VerifyPeerCertByName == stored.VerifyPeerCertByName {
+		host.VerifyPeerCertByName = ""
+	}
+	if host.PinnedPeerCertSHA256 == stored.PinnedPeerCertSHA256 {
+		host.PinnedPeerCertSHA256 = ""
+	}
+	if boolPtrValue(host.AllowInsecure) && boolPtrValue(stored.AllowInsecure) {
+		host.AllowInsecure = nil
 	}
 	return nil
 }

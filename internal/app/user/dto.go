@@ -81,6 +81,7 @@ type ConfigLinksResponse struct {
 }
 
 type ConfigLinkMetadata struct {
+	routedVLESS      bool
 	XrayJSONTemplate string
 	hostID           int64
 	hysteriaPort     int

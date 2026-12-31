@@ -139,6 +139,22 @@ Deleting a service also tries to delete its `setservice-<service_id>` service in
 | **Subscription placeholders** | Placeholder messages are scoped per service: a service default plus optional per-admin overrides for admins assigned to it; see [Subscription placeholders](../subscription-placeholders/) |
 | **Wallet** | In Premium, each service has its own price per GB; see [Wallet](../wallet/) |
 
+## Freeze time
+
+**Freeze time** on the Services page (full access only) stops the expiry clock for the **whole panel** or for **one service**. When the freeze ends, the time it lasted is added back to everyone who still had time left when it started, so they continue with the same remaining days. A banner shows that a freeze is running.
+
+| Mode | Expiry | Connection |
+| --- | --- | --- |
+| **Time only** | Does not count down | Users stay active and can connect |
+| **Full freeze** | Does not count down | Users are removed from the nodes until the freeze ends |
+
+- A panel freeze also covers admin expiry. A service freeze covers only the users of that service.
+- Admins can still sign in and manage users during either mode. A user created or renewed during the freeze gets back only the time from that moment on.
+- End a freeze with **End and give time back**, or set **Automatic end** when starting it.
+- A panel freeze cannot run together with service freezes; each service can have one running freeze.
+- Users who had already expired when the freeze started are not changed. Traffic limits still apply while frozen.
+- A service freeze is settled by the service a user is in when it ends. Avoid moving users between services while one is running.
+
 ## Checklist
 
 1. The service has at least one enabled host and is not marked **Broken**, and the host order is the order users should see.

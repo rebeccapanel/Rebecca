@@ -67,6 +67,7 @@ description: "کاربر وقتی لینک اشتراک را در مرورگر �
 | **Outline** | `/outline` | ‏JSON با `servers`، فقط لینک‌های Shadowsocks. |
 | **Happ** | `/happ` | ‏JSON از تمپلیت Happ. |
 | **Incy** | `/incy` | ‏JSON از تمپلیت Incy. |
+| **RebConnect** | `/rebconnect` | ‏JSON از تمپلیت RebConnect. |
 | **OpenWrt PassWall** | `/passwall` | لینک‌های Base64 برای روترهای PassWall/PassWall2. |
 
 پسوندهای بیشتری برای کلاینت‌های خاص هست که پنجره نشانشان نمی‌دهد: `/xray-json`، ‏`/clash-mi`، ‏`/hiddify`، ‏`/karing`، ‏`/v2raytun`، ‏`/throne`، ‏`/shadowrocket`، ‏`/nekobox`، ‏`/openvpn`، ‏`/wireguard` و `/amneziawg`. پسوند ناشناس بعد از لینک فقط‌کلید، بخشی از لینک نام‌کاربری/کلید حساب می‌شود؛ پس غلط تایپی معمولاً 404 می‌دهد نه خطای فرمت.

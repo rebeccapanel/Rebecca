@@ -137,7 +137,10 @@ ORDER BY id`, args...)
 		item.Expire = nullableOVInt64(expire)
 		users = append(users, item)
 	}
-	return users, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return applyFreeze(ctx, r.db, users, func(u *PPTPRuntimeUser) int64 { return u.UserID }, func(u *PPTPRuntimeUser) **int64 { return &u.Expire })
 }
 
 func PPTPRuntimeSettings(inbound map[string]any) map[string]any {

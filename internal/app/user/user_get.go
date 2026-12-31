@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"strings"
+	"time"
 
 	"github.com/rebeccapanel/rebecca/internal/app/online"
 )
@@ -228,7 +230,11 @@ LIMIT 1`
 	}
 	row.CredentialKey = nullStringValue(credentialKey)
 	row.CreatedAt = dbTimeString(createdAt)
-	row.Expire = int64Ptr(expire)
+	frozen, err := freeze.Load(ctx, r.db)
+	if err != nil {
+		return UserDetail{}, err
+	}
+	row.Expire = frozen.UserExpire(row.ID, int64Ptr(serviceID), int64Ptr(expire), time.Now().UTC().Unix())
 	row.DataLimit = int64Ptr(dataLimit)
 	row.DataLimitResetStrategy = nullStringValue(resetStrategy)
 	row.Flow = stringPtr(flow)

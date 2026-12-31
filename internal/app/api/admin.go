@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"io"
 	"net/http"
 	"net/url"
@@ -222,6 +223,11 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 		adminID, err := result.LastInsertId()
 		if err != nil {
 			return err
+		}
+		if payload.Expire != nil {
+			if err := freeze.MarkAdmin(r.Context(), tx, adminID, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		if payload.Services != nil {
 			if err := syncAdminServicesTx(r.Context(), tx, adminID, *payload.Services); err != nil {
@@ -484,6 +490,11 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, usern
 			args...,
 		); err != nil {
 			return err
+		}
+		if _, ok := payload.fields["expire"]; ok {
+			if err := freeze.MarkAdmin(r.Context(), tx, target.ID, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		if payload.Password != "" {
 			if _, err := tx.ExecContext(r.Context(), `UPDATE admin_sessions SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL`, dbTimestamp(time.Now().UTC()), target.ID); err != nil {
@@ -1247,7 +1258,11 @@ func scanAdminFromRow(ctx context.Context, tx *sql.Tx, row scanner) (adminapp.Ad
 	dbadmin.ShowUserTraffic = showUserTraffic != 0
 	dbadmin.DeleteUserUsageLimitEnabled = deleteUserUsageLimitEnabled != 0
 	dbadmin.DeleteUserUsageLimit = nullInt64PtrLocal(deleteUserUsageLimit)
-	dbadmin.Expire = nullInt64PtrLocal(expire)
+	frozen, err := freeze.Load(ctx, tx)
+	if err != nil {
+		return adminapp.Admin{}, err
+	}
+	dbadmin.Expire = frozen.AdminExpire(dbadmin.ID, nullInt64PtrLocal(expire), time.Now().UTC().Unix())
 	dbadmin.UsersLimit = nullInt64PtrLocal(usersLimit)
 	dbadmin.Require2FA = require2FA != 0
 	dbadmin.TOTPEnabled = parseDBTime(totpEnabledRaw) != nil && dbadmin.TOTPSecret != ""

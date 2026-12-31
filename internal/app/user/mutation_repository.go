@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"strings"
 	"time"
 
@@ -260,7 +261,11 @@ func (r Repository) updateUserMutation(ctx context.Context, admin adminapp.Admin
 		}
 	}
 	if rawFieldPresent(rawFields, "expire") && (newStatus == string(UserStatusActive) || newStatus == string(UserStatusExpired)) {
-		if existing.Expire != nil && *existing.Expire <= time.Now().UTC().Unix() {
+		frozen, err := freeze.Load(ctx, tx)
+		if err != nil {
+			return MutationResult{}, err
+		}
+		if existing.Expire != nil && *existing.Expire <= frozen.Cutoff(targetServiceID, time.Now().UTC().Unix()) {
 			newStatus = string(UserStatusExpired)
 		} else {
 			newStatus = string(UserStatusActive)
@@ -637,6 +642,11 @@ func (r Repository) activeNextMutation(ctx context.Context, admin adminapp.Admin
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET used_traffic = 0, data_limit = ?, expire = ?, status = ?, last_status_change = ? WHERE id = ?`, newLimit, nullableInt64Ptr(expire), string(UserStatusActive), dbTime(now), existing.ID); err != nil {
 		return MutationResult{}, err
+	}
+	if plan.Expire != nil {
+		if err := freeze.MarkUser(ctx, tx, existing.ID, now); err != nil {
+			return MutationResult{}, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM node_user_usages WHERE user_id = ?`, existing.ID); err != nil {
 		return MutationResult{}, err

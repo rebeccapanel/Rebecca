@@ -45,6 +45,7 @@ func (s *Server) reviewUserLifecycle(ctx context.Context) {
 	workerCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
+	s.endDueFreezes(workerCtx)
 	result, err := s.userService.ReviewLifecycle(workerCtx, userapp.LifecycleOptions{
 		BatchSize: s.cfg.UserLifecycleBatchSize,
 	})

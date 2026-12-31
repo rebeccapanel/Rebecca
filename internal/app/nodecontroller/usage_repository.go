@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"math"
 	"sort"
 	"strconv"
@@ -120,6 +121,7 @@ type usageLifecycleRow struct {
 	EditAt               any
 	CreatedAt            any
 	LastStatusChange     any
+	ServiceID            sql.NullInt64
 }
 
 type usageNextPlanRow struct {
@@ -1162,7 +1164,8 @@ func (r Repository) enforceUsageLifecycle(ctx context.Context, tx *sql.Tx, userI
        on_hold_timeout,
        edit_at,
        created_at,
-       last_status_change
+       last_status_change,
+       service_id
 FROM users
 WHERE id IN (` + placeholders(len(userIDs)) + `)
   AND status IN ('active', 'on_hold')
@@ -1188,6 +1191,7 @@ ORDER BY id`
 			&row.EditAt,
 			&row.CreatedAt,
 			&row.LastStatusChange,
+			&row.ServiceID,
 		); err != nil {
 			rows.Close()
 			return nil, err
@@ -1201,10 +1205,19 @@ ORDER BY id`
 		return nil, err
 	}
 
+	frozen, err := freeze.Load(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	for _, row := range lifecycleRows {
+		var serviceID *int64
+		if row.ServiceID.Valid {
+			serviceID = &row.ServiceID.Int64
+		}
+		cutoff := frozen.Cutoff(serviceID, nowUnix)
 
 		activatedFromHold := false
-		if row.Status == "on_hold" && usageShouldActivateOnHold(row, now) {
+		if row.Status == "on_hold" && usageShouldActivateOnHold(row, time.Unix(cutoff, 0).UTC()) {
 			expire := any(nil)
 			if row.Expire.Valid {
 				expire = row.Expire.Int64
@@ -1225,12 +1238,15 @@ WHERE id = ?`,
 			); err != nil {
 				return nil, err
 			}
+			if err := freeze.MarkUser(ctx, tx, row.ID, now); err != nil {
+				return nil, err
+			}
 			activatedFromHold = true
 			row.Status = "active"
 		}
 
 		limited := row.DataLimit.Valid && row.DataLimit.Int64 > 0 && row.UsedTraffic >= row.DataLimit.Int64
-		expired := row.Expire.Valid && row.Expire.Int64 > 0 && row.Expire.Int64 <= nowUnix
+		expired := row.Expire.Valid && row.Expire.Int64 > 0 && row.Expire.Int64 <= cutoff
 		if !limited && !expired {
 			if activatedFromHold {
 				operations = append(operations, usageQueuedOperation{OperationType: "enable_user", UserID: row.ID})
@@ -1613,6 +1629,11 @@ func (r Repository) applyUsageNextPlan(ctx context.Context, tx *sql.Tx, user usa
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET used_traffic = 0, data_limit = ?, expire = ?, status = 'active', last_status_change = ? WHERE id = ?`, newLimit, expire, r.timeArg(now), user.ID); err != nil {
 		return usageQueuedOperation{}, err
+	}
+	if plan.Expire.Valid {
+		if err := freeze.MarkUser(ctx, tx, user.ID, now); err != nil {
+			return usageQueuedOperation{}, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM next_plans WHERE id = ?`, plan.ID); err != nil {
 		return usageQueuedOperation{}, err

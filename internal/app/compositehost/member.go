@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var errTooManyOutbounds = fmt.Errorf("a group may contain at most %d outbounds after expanding addresses, SNIs and ports", MaxOutbounds)
+var errTooManyOutbounds = fmt.Errorf("a group may contain at most %d outbounds after expanding addresses, SNIs, ports and routes", MaxOutbounds)
 
 // Selections checks stored choices against the current host before expanding
 // them. A nil result without an error means reuse the host's ordinary links.
@@ -25,7 +25,7 @@ func (m Member) Selections(h HostOptions) ([]Pair, error) {
 	if len(m.SNIs) == 0 {
 		m.SNIs = []string{""}
 	}
-	pairs := make([]Pair, 0, count/h.PortCount)
+	pairs := make([]Pair, 0, count/h.OutputsPerSelection())
 	for _, address := range m.Addresses {
 		for _, sni := range m.SNIs {
 			pairs = append(pairs, Pair{Address: address, SNI: sni})
@@ -37,10 +37,10 @@ func (m Member) Selections(h HostOptions) ([]Pair, error) {
 // normalize counts the product before allocating selections. The order in
 // each list is significant for both round-robin and fallback selection.
 func (m Member) normalize(h HostOptions) (Member, int, error) {
-	if h.PortCount < 1 || len(h.Addresses) == 0 {
+	if h.OutputsPerSelection() < 1 || len(h.Addresses) == 0 {
 		return Member{}, 0, errors.New("host requires an address and an effective port")
 	}
-	limit := MaxOutbounds / h.PortCount
+	limit := MaxOutbounds / h.OutputsPerSelection()
 	if limit == 0 {
 		return Member{}, 0, errTooManyOutbounds
 	}
@@ -49,7 +49,7 @@ func (m Member) normalize(h HostOptions) (Member, int, error) {
 		if len(m.Pairs)+len(m.Addresses)+len(m.SNIs) != 0 {
 			return Member{}, 0, errors.New("inherit cannot specify pairs, addresses or snis")
 		}
-		return m, h.PortCount, nil
+		return m, h.OutputsPerSelection(), nil
 	case ModePairs:
 		if len(m.Pairs) == 0 || len(m.Addresses) != 0 || len(m.SNIs) != 0 {
 			return Member{}, 0, errors.New("pairs requires a non-empty pairs list and no addresses or snis lists")
@@ -78,7 +78,7 @@ func (m Member) normalize(h HostOptions) (Member, int, error) {
 			seen[pairs[i]] = struct{}{}
 		}
 		m.Pairs = pairs
-		return m, len(pairs) * h.PortCount, nil
+		return m, len(pairs) * h.OutputsPerSelection(), nil
 	case ModeProduct:
 		if len(m.Pairs) > 0 || len(m.Addresses) == 0 {
 			return Member{}, 0, errors.New("product requires addresses and cannot specify pairs")
@@ -99,7 +99,7 @@ func (m Member) normalize(h HostOptions) (Member, int, error) {
 		if err != nil {
 			return Member{}, 0, err
 		}
-		return m, len(m.Addresses) * sniCount * h.PortCount, nil
+		return m, len(m.Addresses) * sniCount * h.OutputsPerSelection(), nil
 	default:
 		return Member{}, 0, errors.New("mode must be inherit, pairs or product")
 	}
@@ -133,3 +133,5 @@ func choices(field string, values, available []string) ([]string, error) {
 	}
 	return result, nil
 }
+
+func (h HostOptions) OutputsPerSelection() int { return h.PortCount * max(1, h.RouteCount) }

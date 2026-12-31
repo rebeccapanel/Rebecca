@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"math"
 	"strings"
 	"time"
@@ -427,12 +428,16 @@ func (r Repository) adjustBulkExpireTx(ctx context.Context, tx *sql.Tx, targetAd
 		filter.addStatuses("status", expireScope)
 		filter.where = append(filter.where, "expire IS NOT NULL")
 		now := time.Now().UTC()
+		frozen, err := freeze.Load(ctx, tx)
+		if err != nil {
+			return 0, err
+		}
 		whereSQL, args := filter.sql()
 		statusCase := "CASE WHEN status = ? THEN ? WHEN status = ? THEN ? WHEN expire + ? <= ? THEN ? WHEN status = ? THEN ? ELSE status END"
 		statusArgs := []any{
 			string(UserStatusDisabled), string(UserStatusDisabled),
 			string(UserStatusLimited), string(UserStatusLimited),
-			deltaSeconds, now.Unix(), string(UserStatusExpired),
+			deltaSeconds, frozen.Cutoff(payload.ServiceID, now.Unix()), string(UserStatusExpired),
 			string(UserStatusExpired), string(UserStatusActive),
 		}
 		query := "UPDATE users SET expire = expire + ?, status = " + statusCase + ", last_status_change = CASE WHEN status != " + statusCase + " THEN ? ELSE last_status_change END WHERE " + whereSQL
@@ -910,7 +915,11 @@ func (r Repository) multiplyBulkExpireTx(ctx context.Context, tx *sql.Tx, target
 		expireScope = append(expireScope, status)
 	}
 	now := time.Now().UTC()
-	nowUnix := now.Unix()
+	frozen, err := freeze.Load(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	nowUnix := frozen.Cutoff(payload.ServiceID, now.Unix())
 
 	if len(expireScope) > 0 {
 		filter := r.bulkFilter(targetAdmin, payload)

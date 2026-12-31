@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,7 +297,11 @@ func (r Repository) ConfigLinkUser(ctx context.Context, userID int64) (ConfigLin
 		return ConfigLinkUser{}, err
 	}
 	item.DataLimit = int64Ptr(dataLimit)
-	item.Expire = int64Ptr(expire)
+	frozen, err := freeze.Load(ctx, r.db)
+	if err != nil {
+		return ConfigLinkUser{}, err
+	}
+	item.Expire = frozen.UserExpire(item.ID, int64Ptr(serviceID), int64Ptr(expire), time.Now().UTC().Unix())
 	item.OnHoldExpireDuration = int64Ptr(holdDuration)
 	item.ServiceID = int64Ptr(serviceID)
 	item.AdminID = int64Ptr(adminID)
@@ -438,6 +443,15 @@ func resolvedInboundsByTag(ctx context.Context, db inboundQuerier) (map[string]R
 			resolved, err := resolveInbound(inbound)
 			if err != nil {
 				return nil, nil, err
+			}
+			if protocol == "vless" {
+				routes := xrayconfig.VLESSRoutes(raw, tag)
+				if existing := result[tag]; existing != nil {
+					previous, _ := existing["_vlessRoutes"].([]xrayconfig.VLESSRoute)
+					existing["_vlessRoutes"] = append(previous, routes...)
+				} else if len(routes) > 0 {
+					resolved["_vlessRoutes"] = routes
+				}
 			}
 			if existing, exists := result[tag]; exists {
 				mergeResolvedInboundMetadata(existing, resolved)

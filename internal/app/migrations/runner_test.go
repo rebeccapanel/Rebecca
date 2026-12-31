@@ -100,7 +100,7 @@ func TestRunMigrationsFreshSQLiteAndDoubleRun(t *testing.T) {
 	assertTableColumns(t, ctx, db, "sqlite", "service_hosts", []string{"service_id", "host_id", "sort", "created_at"})
 	assertCompositeHostSchema(t, ctx, db, "sqlite")
 	assertTableColumns(t, ctx, db, "sqlite", "settings", []string{"dashboard_path", "record_node_usage", "phpmyadmin_enabled", "phpmyadmin_port", "phpmyadmin_path", "phpmyadmin_public_url", "phpmyadmin_login_mode", "phpmyadmin_username", "phpmyadmin_password"})
-	assertTableColumns(t, ctx, db, "sqlite", "subscription_settings", []string{"subscription_profile_title", "subscription_support_url", "subscription_aliases", "subscription_path", "subscription_ports", "happ_subscription_template", "incy_subscription_template", "client_routing_rules", "subscription_placeholder_enabled", "subscription_placeholder_remark", "subscription_web_push_enabled"})
+	assertTableColumns(t, ctx, db, "sqlite", "subscription_settings", []string{"subscription_profile_title", "subscription_support_url", "subscription_aliases", "subscription_path", "subscription_ports", "happ_subscription_template", "incy_subscription_template", "rebconnect_subscription_template", "client_routing_rules", "subscription_placeholder_enabled", "subscription_placeholder_remark", "subscription_web_push_enabled"})
 	assertTableColumns(t, ctx, db, "sqlite", "subscription_domains", []string{"domain", "admin_id", "email", "provider", "alt_names"})
 	assertTableColumns(t, ctx, db, "sqlite", "vpn_user_sessions", []string{"node_id", "user_id", "protocol", "session_id", "assigned_ip", "client_ip", "ended_at"})
 	assertTableColumns(t, ctx, db, "sqlite", "user_online_ips", []string{"node_id", "user_id", "protocol", "ip", "last_seen_at"})
@@ -1784,7 +1784,7 @@ func TestDropMuxTemplate(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `INSERT INTO admins (username, hashed_password, role, status, subscription_settings) VALUES ('custom', 'x', 'standard', 'active', '{"mux_template":"old.json","template_defaults":{"mux_template":false,"v2ray_subscription_template":true},"v2ray_subscription_template":"custom.json"}')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := RunMigrationsTo(ctx, db, "sqlite", 88); err != nil {
+	if err := RunMigrationsTo(ctx, db, "sqlite", 89); err != nil {
 		t.Fatal(err)
 	}
 	if exists, err := HasColumn(ctx, db, "sqlite", "subscription_settings", "mux_template"); err != nil || exists {

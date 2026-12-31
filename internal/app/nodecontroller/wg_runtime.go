@@ -161,7 +161,7 @@ ORDER BY id`, args...)
 	for i := range peers {
 		peers[i].Address = addresses[peers[i].UserID]
 	}
-	return peers, nil
+	return applyFreeze(ctx, r.db, peers, func(u *WGRuntimePeer) int64 { return u.UserID }, func(u *WGRuntimePeer) **int64 { return &u.Expire })
 }
 
 func WGRuntimeSettings(inbound map[string]any) map[string]any {

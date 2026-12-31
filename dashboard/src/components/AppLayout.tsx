@@ -59,6 +59,7 @@ import { AdminRole, AdminSection } from "types/Admin";
 import { clearClientSession } from "utils/session";
 import ImperialIranFlag from "../assets/imperial-iran-flag.svg?react";
 import { AppSidebar } from "./AppSidebar";
+import { FreezeBanner } from "./FreezeBanner";
 import { GitHubStars } from "./GitHubStars";
 import { HeaderCalendar } from "./HeaderCalendar";
 import {
@@ -2404,6 +2405,7 @@ function AppLayoutContent() {
 						className="min-h-0 flex-1 overflow-auto overscroll-contain bg-transparent p-3 pt-2.5 pb-[calc(env(safe-area-inset-bottom,0px)+88px)] min-[769px]:p-4 min-[769px]:pt-3 min-[769px]:pb-3"
 					>
 						<div className={cn("flex min-h-full flex-col", editorPageSection && "hidden")}>
+							<FreezeBanner />
 							<Outlet />
 						</div>
 						<div

@@ -60,6 +60,7 @@ type SubscriptionSettings struct {
 	V2RaySubscriptionTemplate      string              `json:"v2ray_subscription_template"`
 	HappSubscriptionTemplate       string              `json:"happ_subscription_template"`
 	IncySubscriptionTemplate       string              `json:"incy_subscription_template"`
+	RebConnectSubscriptionTemplate string              `json:"rebconnect_subscription_template"`
 	SingBoxSubscriptionTemplate    string              `json:"singbox_subscription_template"`
 	SingBoxSettingsTemplate        string              `json:"singbox_settings_template"`
 	TemplateDefaults               map[string]bool     `json:"template_defaults"`
@@ -88,6 +89,7 @@ type SubscriptionSettingsUpdate struct {
 	V2RaySubscriptionTemplate      *string              `json:"v2ray_subscription_template,omitempty"`
 	HappSubscriptionTemplate       *string              `json:"happ_subscription_template,omitempty"`
 	IncySubscriptionTemplate       *string              `json:"incy_subscription_template,omitempty"`
+	RebConnectSubscriptionTemplate *string              `json:"rebconnect_subscription_template,omitempty"`
 	SingBoxSubscriptionTemplate    *string              `json:"singbox_subscription_template,omitempty"`
 	SingBoxSettingsTemplate        *string              `json:"singbox_settings_template,omitempty"`
 	TemplateDefaults               *map[string]bool     `json:"template_defaults,omitempty"`

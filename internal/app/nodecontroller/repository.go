@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/rebeccapanel/rebecca/internal/app/freeze"
 	"os"
 	"strings"
 	"time"
@@ -378,6 +379,10 @@ WHERE u.status IN ('active', 'on_hold') AND u.service_id IS NOT NULL AND u.servi
 		args = append(args, userID)
 	}
 	query += ` ORDER BY u.id, COALESCE(p.id, 0), protocols.type`
+	frozen, err := freeze.Load(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -405,6 +410,9 @@ WHERE u.status IN ('active', 'on_hold') AND u.service_id IS NOT NULL AND u.servi
 		}
 		if flow.Valid {
 			row.Flow = flow.String
+		}
+		if row.ServiceID.Valid && frozen.Full(&row.ServiceID.Int64) {
+			continue
 		}
 		if serviceFlows != nil {
 			if serviceFlow, ok := serviceFlows[row.ServiceID.Int64]; ok {

@@ -203,6 +203,7 @@ Rebecca ships its default templates inside the panel binary instead of installin
 | **V2Ray subscription template** | V2Ray subscription output | `v2ray/default.json` |
 | **Happ subscription template** | Happ subscription output | `v2ray/default.json` |
 | **Incy subscription template** | Incy subscription output | `v2ray/default.json` |
+| **RebConnect subscription template** | RebConnect subscription output | `v2ray/default.json` |
 | **Sing-box subscription template** | Sing-box subscription output | `singbox/default.json` |
 | **Sing-box settings template** | Sing-box settings output | `singbox/settings.json` |
 

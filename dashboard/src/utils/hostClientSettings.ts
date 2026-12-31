@@ -1,3 +1,4 @@
+import { validRoutes } from "./vlessRoutes";
 import { hostEncryptionValid } from "./hostEncryption";
 import { effectiveXhttpMode, hostXhttpModes } from "./hostFormFields";
 
@@ -165,6 +166,8 @@ export const hostClientValidationError = (
 	const syntax = hostClientSettingsError(value);
 	if (syntax) return syntax;
 	const settings = parseHostClientSettings(value);
+	if (settings.vlessRoutes !== undefined && (inbound?.protocol !== "vless" || !validRoutes(settings.vlessRoutes)))
+		return "vr.invalid";
 	if (settings.clientEncryption !== undefined &&
 		(typeof settings.clientEncryption !== "string" || !hostEncryptionValid(settings.clientEncryption)))
 		return "hostsDialog.hostEncryptionInvalid";

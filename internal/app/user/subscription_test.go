@@ -2584,6 +2584,7 @@ func TestSubscriptionClientAliasesAndAppUserAgents(t *testing.T) {
 			{Pattern: `(?i)^v2rayng/\d+\.\d+`, Result: "v2ray-json"},
 			{Pattern: `^Happ/(?:1\.63\.[1-9]|1\.6[4-9]\d*|1\.[7-9]\d*|[2-9]\.\d+)`, Result: "happ"},
 			{Pattern: `(?i)^incy`, Result: "incy"},
+			{Pattern: `(?i)^rebconnect`, Result: "rebconnect"},
 			{Pattern: `^Streisand`, Result: "v2ray-json"},
 		},
 	}
@@ -2596,6 +2597,7 @@ func TestSubscriptionClientAliasesAndAppUserAgents(t *testing.T) {
 		"ClashMi/1.2":        "clash-mi",
 		"Happ/1.63.1":        "happ",
 		"Incy/2.0":           "incy",
+		"RebConnect/1.0.0":   "rebconnect",
 		"HiddifyNext/2.5.7":  "hiddify",
 		"HiddifyNextX/2.5.7": "hiddify",
 	} {

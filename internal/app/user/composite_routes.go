@@ -39,21 +39,32 @@ func (s *hostLinkSource) build(selection *compositehost.Pair) ([]configRoute, er
 	placeholder := strings.EqualFold(address, "x")
 	ports := inboundLinkPorts(effective)
 	routes := make([]configRoute, 0, len(ports))
-	for _, port := range ports {
-		variant := copyInbound(effective)
-		variant["port"] = port
-		link, err := buildShareLink(s.target, remark, address, variant, s.settings)
-		if err != nil {
-			return nil, err
-		}
-		if link != "" {
-			metadata := configLinkMetadata(variant)
-			metadata.hostID = host.ID
-			// A hopping URI can start with a different port than this variant.
-			if strings.HasPrefix(link, "hysteria2://") {
-				metadata.hysteriaPort = jsonvalue.Int(port)
+	variants, err := s.vlessVariants(remark, address)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range variants {
+		for _, port := range ports {
+			remark := v.remark
+			if v.routed && len(ports) > 1 {
+				remark += fmt.Sprint(" :", port)
 			}
-			routes = append(routes, configRoute{link: link, metadata: metadata, placeholder: placeholder})
+			variant := copyInbound(effective)
+			variant["port"] = port
+			link, err := buildShareLink(s.target, remark, address, variant, v.settings)
+			if err != nil {
+				return nil, err
+			}
+			if link != "" {
+				metadata := configLinkMetadata(variant)
+				metadata.hostID = host.ID
+				metadata.routedVLESS = v.routed
+				// A hopping URI can start with a different port than this variant.
+				if strings.HasPrefix(link, "hysteria2://") {
+					metadata.hysteriaPort = jsonvalue.Int(port)
+				}
+				routes = append(routes, configRoute{link: link, metadata: metadata, placeholder: placeholder})
+			}
 		}
 	}
 	return routes, nil
@@ -69,7 +80,7 @@ func (s *hostLinkSource) memberRoutes(member compositehost.Member, remaining int
 		return nil, err
 	}
 	// Inherit uses one selection. Check the budget before expanding any ports.
-	if options.PortCount > remaining/max(1, len(selections)) {
+	if options.OutputsPerSelection() > remaining/max(1, len(selections)) {
 		return nil, fmt.Errorf("more than %d outbounds after expanding host options", compositehost.MaxOutbounds)
 	}
 	if member.Mode == compositehost.ModeInherit {

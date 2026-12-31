@@ -82,7 +82,7 @@ func compositeOptionsTx(ctx context.Context, tx *sql.Tx, groups map[int64][]comp
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT sh.service_id, h.id, h.inbound_tag, h.address, h.address_options, h.port,
-		h.sni, h.sni_options, h.security
+		h.sni, h.sni_options, h.security, h.client_settings
 		FROM service_hosts sh JOIN hosts h ON h.id = sh.host_id
 		WHERE sh.service_id IN (`+placeholders(len(ids))+`)`, int64Args(ids)...)
 	if err != nil {
@@ -92,14 +92,15 @@ func compositeOptionsTx(ctx context.Context, tx *sql.Tx, groups map[int64][]comp
 	for rows.Next() {
 		var serviceID int64
 		var h Host
-		var addresses, snis sql.NullString
-		if err := rows.Scan(&serviceID, &h.ID, &h.InboundTag, &h.Address, &addresses, &h.Port, &h.SNI, &snis, &h.Security); err != nil {
+		var addresses, snis, settings sql.NullString
+		if err := rows.Scan(&serviceID, &h.ID, &h.InboundTag, &h.Address, &addresses, &h.Port, &h.SNI, &snis, &h.Security, &settings); err != nil {
 			return nil, err
 		}
 		group, used := requested[serviceID][h.ID]
 		if !used {
 			continue
 		}
+		h.ClientSettings = jsonMap(settings.String)
 		h.AddressOptions = parseHostOptionJSON(addresses)
 		h.SNIOptions = parseHostOptionJSON(snis)
 		options, err := CompositeHostOptions(h, inbounds[h.InboundTag])

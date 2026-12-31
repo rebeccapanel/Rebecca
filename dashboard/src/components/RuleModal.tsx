@@ -75,7 +75,7 @@ export type RoutingRule = {
 	localIP?: string[];
 	localPort?: string;
 	process?: string[];
-	vlessRoute?: string;
+	vlessRoute?: string | number;
 	ruleTag?: string;
 	enabled?: boolean;
 	webhook?: {
@@ -187,7 +187,7 @@ export const ruleToFormValues = (rule?: RoutingRule | null): RuleFormValues => {
 		localIps: toDelimitedString(rule.localIP),
 		localPort: rule.localPort ?? "",
 		process: toDelimitedString(rule.process),
-		vlessRoute: rule.vlessRoute ?? "",
+		vlessRoute: String(rule.vlessRoute ?? ""),
 		ruleTag: rule.ruleTag ?? "",
 		webhookUrl: rule.webhook?.url ?? "",
 		webhookDeduplication:

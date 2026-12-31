@@ -290,6 +290,9 @@ func applySubscriptionDefaults(settings *SubscriptionSettings) {
 	if settings.IncySubscriptionTemplate == "" {
 		settings.IncySubscriptionTemplate = defaultIncySubscriptionTemplate
 	}
+	if settings.RebConnectSubscriptionTemplate == "" {
+		settings.RebConnectSubscriptionTemplate = defaultRebConnectSubscriptionTemplate
+	}
 	if settings.SingBoxSubscriptionTemplate == "" {
 		settings.SingBoxSubscriptionTemplate = defaultSingBoxSubscriptionTemplate
 	}

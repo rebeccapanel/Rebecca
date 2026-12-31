@@ -95,6 +95,7 @@ const CLIENT_OPTIONS = [
 	"xray-json",
 	"happ",
 	"incy",
+	"rebconnect",
 	"v2ray",
 	"base64-links",
 	"blocked"
@@ -118,6 +119,7 @@ const DEFAULT_CLIENT_ROUTING_RULES = [
 	{ pattern: "(?i)^v2rayng/\\d+\\.\\d+", result: "v2ray-json" },
 	{ pattern: "^Happ/(?:1\\.63\\.[1-9]|1\\.6[4-9]\\d*|1\\.[7-9]\\d*|[2-9]\\.\\d+)", result: "happ" },
 	{ pattern: "(?i)^incy", result: "incy" },
+	{ pattern: "(?i)^rebconnect", result: "rebconnect" },
 	{ pattern: "^Streisand", result: "v2ray-json" },
 ];
 
@@ -572,6 +574,7 @@ const SUBSCRIPTION_TEMPLATE_FIELDS: {
 	{ key: "v2ray_subscription_template", label: "settings.subscriptions.v2rayTemplate" },
 	{ key: "happ_subscription_template", label: "settings.subscriptions.happTemplate" },
 	{ key: "incy_subscription_template", label: "settings.subscriptions.incyTemplate" },
+	{ key: "rebconnect_subscription_template", label: "settings.subscriptions.rebconnectTemplate" },
 	{ key: "singbox_subscription_template", label: "settings.subscriptions.singboxTemplate" },
 	{ key: "singbox_settings_template", label: "settings.subscriptions.singboxSettingsTemplate" },
 ];
@@ -617,6 +620,7 @@ const buildSubscriptionDefaults = (
 	v2ray_subscription_template: settings?.v2ray_subscription_template ?? "",
 	happ_subscription_template: settings?.happ_subscription_template ?? "",
 	incy_subscription_template: settings?.incy_subscription_template ?? "",
+	rebconnect_subscription_template: settings?.rebconnect_subscription_template ?? "",
 	singbox_subscription_template: settings?.singbox_subscription_template ?? "",
 	singbox_settings_template: settings?.singbox_settings_template ?? "",
 	template_defaults: settings?.template_defaults ?? {},
@@ -747,6 +751,7 @@ const buildSubscriptionPayload = (
 	v2ray_subscription_template: values.v2ray_subscription_template.trim(),
 	happ_subscription_template: values.happ_subscription_template.trim(),
 	incy_subscription_template: values.incy_subscription_template.trim(),
+	rebconnect_subscription_template: values.rebconnect_subscription_template.trim(),
 	singbox_subscription_template: values.singbox_subscription_template.trim(),
 	singbox_settings_template: values.singbox_settings_template.trim(),
 	template_defaults: values.template_defaults,

@@ -35,6 +35,7 @@ func newTemplateTestDB(t *testing.T) *sql.DB {
 		v2ray_subscription_template TEXT NULL,
 		happ_subscription_template TEXT NULL,
 		incy_subscription_template TEXT NULL,
+		rebconnect_subscription_template TEXT NOT NULL DEFAULT 'v2ray/default.json',
 		singbox_subscription_template TEXT NULL,
 		singbox_settings_template TEXT NULL,
 		client_routing_rules TEXT NULL,
