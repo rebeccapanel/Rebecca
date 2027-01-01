@@ -7,6 +7,8 @@ import (
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 )
 
+func IsDNSTunnelProtocol(protocol string) bool { return isDNSTunnelProtocol(protocol) }
+
 func isDNSTunnelProtocol(protocol string) bool {
 	switch normalizeProxyProtocol(protocol) {
 	case MasterDNSProtocol, CottenDNSProtocol, VayDNSProtocol, DNSTTProtocol, SlipstreamProtocol, SoarProtocol:
@@ -61,6 +63,9 @@ func validateDNSTunnelPlacement(targetID string, config map[string]any) error {
 	}
 	if targetID == MasterTargetID {
 		return fmt.Errorf("invalid inbound: a DNS tunnel cannot be added to the default configuration, select a single node")
+	}
+	if err := validateDNSTunnelXrayInbounds(config); err != nil {
+		return err
 	}
 	return validateDNSTunnelConflicts(config)
 }

@@ -45,6 +45,9 @@ func validateDNSCoreSettings(tag string, port int, settings map[string]any, cott
 	if err := validateMasterDNSOptions(settings, cotten); err != nil {
 		return fmt.Errorf("invalid inbound %q: %w", tag, err)
 	}
+	if err := validateDNSMethod(settings, false); err != nil {
+		return fmt.Errorf("invalid inbound %q: %w", tag, err)
+	}
 	method := jsonvalue.Int(settings["encryption_method"])
 	if method < 1 || method > 5 {
 		return fmt.Errorf("invalid inbound %q: MasterDNS encryption method must be between 1 and 5", tag)
