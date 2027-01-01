@@ -539,7 +539,7 @@ export const setExternalAppEnabled = async (payload: {
 	);
 };
 
-export const updateExternalMirzaBot = async (
+export const updateExternalApp = async (
 	id: string,
 ): Promise<ExternalAppRecord> => {
 	return apiFetch(externalAppPath(id, "/update"), {

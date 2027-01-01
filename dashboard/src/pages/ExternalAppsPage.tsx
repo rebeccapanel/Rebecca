@@ -37,18 +37,17 @@ import {
 	installRebeccaSellBot,
 	installExternalArchive,
 	setExternalAppEnabled,
+	updateExternalApp,
 	updateExternalAppSettings,
-	updateExternalMirzaBot,
 	type ExternalAppRecord,
 } from "service/settings";
+import {
+	EXTERNAL_APP_BOT_NAMES as BOT_NAMES,
+	externalAppUpdateCopyKeys,
+	filterExternalApps,
+} from "utils/externalApps";
 
 type TemplateID = "archive" | "mirzabot" | "faoxima" | "amobot" | "rebeccasellbot";
-const BOT_NAMES: Record<string, string> = {
-	mirzabot: "MirzaBot",
-	faoxima: "Faoxima",
-	amobot: "AmoBot",
-	rebeccasellbot: "RebeccaSellBot",
-};
 type ArchiveRuntime = "php" | "static" | "node";
 
 const ExternalAppFilesModal = lazy(async () => ({
@@ -126,7 +125,7 @@ export const ExternalAppsPage = () => {
 			enabled: appsQuery.data?.supported === true, });
 	const apps = appsQuery.data?.apps ?? [];
 	const usedRootDomains = useMemo(
-		() => new Set(apps.filter((app) => !app.path).map((app) => app.domain)),
+		() => new Set(apps.filter((app) => !app.path).map((app) => app.domain.toLowerCase())),
 		[apps],
 	);
 	const certificateOptions = useMemo(() => {
@@ -266,13 +265,15 @@ export const ExternalAppsPage = () => {
 			toast.error(t("externalApps.actionFailed"), { description: errorDetail(error) });
 		}, });
 
-	const updateMutation = useMutation({ mutationFn: updateExternalMirzaBot, onSuccess: (app) => {
-			toast.success(t("externalApps.updateSuccess", { version: app.version }));
+	const updateMutation = useMutation({ mutationFn: (app: ExternalAppRecord) => updateExternalApp(app.id), onSuccess: (updated, app) => {
+			const keys = externalAppUpdateCopyKeys(updated.template || app.template);
+			toast.success(t(keys.success, { version: updated.version }));
 			setUpdateTarget(null);
 			queryClient.invalidateQueries({ queryKey: ["external-apps"] });
 		},
-		onError: (error) => {
-			toast.error(t("externalApps.updateFailed"), { description: errorDetail(error) });
+		onError: (error, app) => {
+			const keys = externalAppUpdateCopyKeys(app.template);
+			toast.error(t(keys.failed), { description: errorDetail(error) });
 		}, });
 
 	const databaseBackupMutation = useMutation({ mutationFn: (app: ExternalAppRecord) => exportExternalAppDatabase(app.id), onSuccess: (blob, app) => {
@@ -509,7 +510,7 @@ export const ExternalAppsPage = () => {
 	};
 
 	const locale = i18n.language || "en";
-	const visibleApps = apps.filter((app) => !appSearch.trim() || `${app.name} ${app.domain}`.toLowerCase().includes(appSearch.trim().toLowerCase()));
+	const visibleApps = filterExternalApps(apps, appSearch, appSearchMatch);
 	const appOverview = {
 		total: { label: t("externalApps.installedApps"), value: apps.length, caption: `${t("externalApps.enabled")}: ${apps.filter((app) => app.enabled).length}` },
 		rows: [
@@ -551,14 +552,20 @@ export const ExternalAppsPage = () => {
 			<ConfirmDialog
 				open={Boolean(updateTarget)}
 				title={t("externalApps.update")}
-				description={t("externalApps.updateConfirm", {
-					version: updateTarget?.latest_version,
-				})}
+				description={
+					updateTarget
+						? t(externalAppUpdateCopyKeys(updateTarget.template).confirm, {
+								version: updateTarget.latest_version,
+							})
+						: ""
+				}
 				confirmLabel={t("externalApps.update")}
 				loading={updateMutation.isPending}
-				onClose={() => setUpdateTarget(null)}
+				onClose={() => {
+					if (!updateMutation.isPending) setUpdateTarget(null);
+				}}
 				onConfirm={async () => {
-					if (updateTarget) await updateMutation.mutateAsync(updateTarget.id);
+					if (updateTarget) await updateMutation.mutateAsync(updateTarget);
 				}}
 			/>
 			<ConfirmDialog
@@ -579,7 +586,9 @@ export const ExternalAppsPage = () => {
 				confirmLabel={t("externalApps.delete")}
 				colorScheme="red"
 				loading={deleteMutation.isPending}
-				onClose={() => setDeleteTarget(null)}
+				onClose={() => {
+					if (!deleteMutation.isPending) setDeleteTarget(null);
+				}}
 				onConfirm={async () => {
 					if (!deleteTarget) return;
 					await deleteMutation.mutateAsync({
@@ -693,7 +702,13 @@ export const ExternalAppsPage = () => {
 									<FormField label={t("externalApps.template")} description={selectedTemplate?.source_url ? undefined : undefined}>
 										<Select
 											value={template}
-											onValueChange={(value) => setTemplate(value as TemplateID)}
+											onValueChange={(value) => {
+												const next = value as TemplateID;
+												setTemplate(next);
+												if (next === "archive" && usedRootDomains.has(domain.toLowerCase())) {
+													setDomain("");
+												}
+											}}
 											options={[
 												{ value: "mirzabot", label: t("externalApps.mirzaTemplate") },
 												{ value: "faoxima", label: t("externalApps.faoximaTemplate") },

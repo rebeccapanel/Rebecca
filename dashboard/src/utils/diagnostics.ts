@@ -84,7 +84,8 @@ export const requestErrorHref = (key: string, coreSearch = "") => {
 	if (path.startsWith("/inbounds")) return "/hosts#inbounds";
 	if (path.startsWith("/hosts")) return "/hosts#hosts";
 	if (path.startsWith("/haproxy")) return "/haproxy";
-	if (path.startsWith("/external-apps")) return "/external-apps";
+	if (path.startsWith("/settings/external-apps") || path.startsWith("/external-apps"))
+		return "/external-apps";
 	if (path.startsWith("/users")) return "/users";
 	if (path.startsWith("/admins")) return "/admins";
 	if (path.startsWith("/services")) return "/services";

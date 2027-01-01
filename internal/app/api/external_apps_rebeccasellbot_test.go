@@ -144,3 +144,72 @@ func TestServeRebeccaSellBotMiniAppHeadersAndWebhook(t *testing.T) {
 		t.Fatalf("webhook mismatch: code=%d path=%q secret=%q body=%q", rec.Code, seenPath, seenSecret, seenBody)
 	}
 }
+
+func TestServeRebeccaSellBotIgnoresEnvProxyAndRejectsOversizedChunkedBody(t *testing.T) {
+	ln, port := listenLoopbackNodePort(t)
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	upstream.Listener = ln
+	upstream.Start()
+	defer upstream.Close()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "apps", "0123456789ab")
+	for _, dir := range []string{root, filepath.Join(base, ".metadata")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := externalapps.Record{
+		ID:               "0123456789ab",
+		Template:         externalapps.RebeccaSellBotTemplate,
+		Domain:           "panel.example.com",
+		Path:             "bot0123456789ab",
+		Enabled:          true,
+		Runtime:          "node",
+		Root:             root,
+		Port:             port,
+		MaxRequestBodyMB: 1,
+		Service:          "rebecca-node-0123456789ab.service",
+		UnitConfig:       "/etc/systemd/system/rebecca-node-0123456789ab.service",
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, ".metadata", record.ID+".json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Poison proxy environment variables to ensure loopback proxying ignores them.
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("ALL_PROXY", "socks5h://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+
+	handler := &externalAppAwareHandler{
+		apps: externalapps.New(externalapps.Config{BaseDir: base}, nil),
+		next: http.NotFoundHandler(),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "https://panel.example.com/bot0123456789ab/", nil)
+	req.Host = "panel.example.com"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+		t.Fatalf("loopback proxy failed under HTTP_PROXY/ALL_PROXY: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// Oversized streaming/chunked body (ContentLength = -1) must return 413 instead of 502.
+	oversized := io.NopCloser(strings.NewReader(strings.Repeat("x", (1<<20)+1024)))
+	req = httptest.NewRequest(http.MethodPost, "https://panel.example.com/bot0123456789ab/webhook", oversized)
+	req.Host = "panel.example.com"
+	req.ContentLength = -1
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized chunked body status=%d want 413 body=%q", rec.Code, rec.Body.String())
+	}
+}

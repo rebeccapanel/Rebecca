@@ -141,6 +141,9 @@ describe("dashboard diagnostic navigation", () => {
 			requestErrorHref("POST /panel/xray/testOutbound", "?target=node%3A7"),
 		).toBe("/xray-settings?target=node%3A7#outbounds");
 		expect(requestErrorHref("POST /settings/backup/import")).toBe("/");
+		expect(requestErrorHref("POST /settings/external-apps/49d3b7c76b19/update")).toBe(
+			"/external-apps",
+		);
 		expect(requestErrorHref("STREAM /nodes/metrics")).toBe("/node-settings");
 	});
 });

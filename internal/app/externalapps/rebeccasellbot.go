@@ -31,6 +31,7 @@ const (
 
 var (
 	errRebeccaSellBotUpToDate     = errors.New("RebeccaSellBot is already up to date")
+	rebeccaSellBotReadyTimeout    = 30 * time.Second
 	rebeccaSellBotAdminIDPattern  = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 	rebeccaSellBotSHA256Pattern   = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 	rebeccaSellBotRequiredArchive = []string{
@@ -142,7 +143,11 @@ func (m *Manager) fetchRebeccaSellBotManifest(ctx context.Context) (rebeccaSellB
 	if err != nil {
 		return rebeccaSellBotManifest{}, err
 	}
-	return parseRebeccaSellBotManifest(raw, string(signature), rebeccaSellBotReleaseKey)
+	publicKey := m.rebeccaSellBotPublicKey
+	if publicKey == "" {
+		publicKey = rebeccaSellBotReleaseKey
+	}
+	return parseRebeccaSellBotManifest(raw, string(signature), publicKey)
 }
 
 func (m *Manager) cachedRebeccaSellBotManifest(ctx context.Context) (rebeccaSellBotManifest, error) {
@@ -334,7 +339,7 @@ func waitForRebeccaSellBotReady(ctx context.Context, port int) error {
 		Timeout:   2 * time.Second,
 	}
 	defer client.CloseIdleConnections()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(rebeccaSellBotReadyTimeout)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -682,6 +687,7 @@ func (m *Manager) updateRebeccaSellBot(ctx context.Context, identifier string) (
 	}
 	if record.Enabled {
 		if err := startExternalAppNode(ctx, record); err != nil {
+			_ = stopExternalAppNode(context.Background(), record)
 			if rollbackErr := rollback(); rollbackErr != nil {
 				return PublicRecord{}, fmt.Errorf("restart RebeccaSellBot after update: %v; rollback failed: %w", err, rollbackErr)
 			}
