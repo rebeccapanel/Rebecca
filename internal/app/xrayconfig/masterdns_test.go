@@ -28,6 +28,23 @@ func TestMasterDNSRules(t *testing.T) {
 	if err := validateMasterDNSPlacement("node:1", config); err == nil {
 		t.Fatal("two masterdns inbounds accepted")
 	}
+	settings := inbound["settings"].(map[string]any)
+	settings["extra_options"] = "SESSION_TIMEOUT_SECONDS = 600.0\n\nARQ_WINDOW_SIZE = 500"
+	if err := validateExecutableInbound(inbound); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range []string{"UDP_PORT = 54", "bad line", "ARQ_WINDOW_SIZE = [", "A = 1\nA = 2"} {
+		settings["extra_options"] = extra
+		if err := validateExecutableInbound(inbound); err == nil {
+			t.Fatalf("extra option %q accepted", extra)
+		}
+	}
+	delete(settings, "extra_options")
+	settings["protocol_type"] = "TCP"
+	if err := validateExecutableInbound(inbound); err == nil {
+		t.Fatal("TCP mode without a forward target accepted")
+	}
+	delete(settings, "protocol_type")
 	inbound["port"] = 5300
 	if err := validateExecutableInbound(inbound); err == nil {
 		t.Fatal("wrong port accepted")

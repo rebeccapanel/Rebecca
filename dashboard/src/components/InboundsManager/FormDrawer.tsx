@@ -2591,6 +2591,124 @@ export const InboundFormModal: FC<Props> = ({
 														<FieldError>{fieldValidationErrors.masterDNSKey}</FieldError>
 													</FormControl>
 												</div>
+											<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+												<FormControl>
+													<FormLabel>{t("inbounds.masterdns.mode")}</FormLabel>
+													<SearchableTagSelect
+														value={formValues.masterDNSMode}
+														options={["SOCKS5", "TCP"]}
+														placeholder={t("inbounds.masterdns.mode")}
+														onChange={(value) => form.setValue("masterDNSMode", String(value), { shouldDirty: true, shouldValidate: true })}
+													/>
+												</FormControl>
+												{formValues.masterDNSMode === "SOCKS5" && (
+													<FormControl className="flex items-center">
+														<FormLabel className="mb-0">{t("inbounds.masterdns.externalSocks")}</FormLabel>
+														<Controller control={control} name="masterDNSExternalSocks" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+													</FormControl>
+												)}
+												{(formValues.masterDNSMode === "TCP" || formValues.masterDNSExternalSocks) && (
+													<>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardIP)}>
+															<FormLabel>{t("inbounds.masterdns.forwardIP")}</FormLabel>
+															<Input {...register("masterDNSForwardIP")} placeholder="127.0.0.1" />
+															<FieldError>{fieldValidationErrors.masterDNSForwardIP}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardPort)}>
+															<FormLabel>{t("inbounds.masterdns.forwardPort")}</FormLabel>
+															<Input {...register("masterDNSForwardPort")} placeholder="1080" />
+															<FieldError>{fieldValidationErrors.masterDNSForwardPort}</FieldError>
+														</FormControl>
+													</>
+												)}
+												{formValues.masterDNSMode === "SOCKS5" && formValues.masterDNSExternalSocks && (
+													<>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksUser)}>
+															<FormLabel>{t("inbounds.masterdns.socksUser")}</FormLabel>
+															<Input {...register("masterDNSSocksUser")} placeholder="" />
+															<FieldError>{fieldValidationErrors.masterDNSSocksUser}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksPass)}>
+															<FormLabel>{t("inbounds.masterdns.socksPass")}</FormLabel>
+															<Input {...register("masterDNSSocksPass")} placeholder="" />
+															<FieldError>{fieldValidationErrors.masterDNSSocksPass}</FieldError>
+														</FormControl>
+													</>
+												)}
+												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSUpstreams)}>
+													<FormLabel>{t("inbounds.masterdns.upstreams")}</FormLabel>
+													<Input {...register("masterDNSUpstreams")} placeholder="1.1.1.1:53, 1.0.0.1:53" />
+													<FieldError>{fieldValidationErrors.masterDNSUpstreams}</FieldError>
+												</FormControl>
+												<FormControl>
+													<FormLabel>{t("inbounds.masterdns.logLevel")}</FormLabel>
+													<SearchableTagSelect
+														value={formValues.masterDNSLogLevel}
+														options={["ERROR", "WARN", "INFO", "DEBUG"]}
+														placeholder={t("inbounds.masterdns.logLevel")}
+														onChange={(value) => form.setValue("masterDNSLogLevel", String(value), { shouldDirty: true, shouldValidate: true })}
+													/>
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxSessions)}>
+													<FormLabel>{t("inbounds.masterdns.maxSessions")}</FormLabel>
+													<Input {...register("masterDNSMaxSessions")} placeholder="255" />
+													<FieldError>{fieldValidationErrors.masterDNSMaxSessions}</FieldError>
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxStreams)}>
+													<FormLabel>{t("inbounds.masterdns.maxStreams")}</FormLabel>
+													<Input {...register("masterDNSMaxStreams")} placeholder="2000" />
+													<FieldError>{fieldValidationErrors.masterDNSMaxStreams}</FieldError>
+												</FormControl>
+												<FormControl>
+													<FormLabel>{t("inbounds.masterdns.uploadCompression")}</FormLabel>
+													<div className="flex flex-row flex-wrap items-center gap-4">
+														{["OFF", "ZSTD", "LZ4", "ZLIB"].map((name, index) => (
+															<label key={name} className="flex cursor-pointer items-center gap-2 text-sm">
+																<Checkbox
+																	checked={formValues.masterDNSUpload?.includes(String(index))}
+																	onCheckedChange={(checked) =>
+																		form.setValue(
+																			"masterDNSUpload",
+																			checked === true
+																				? [...(formValues.masterDNSUpload || []), String(index)]
+																				: (formValues.masterDNSUpload || []).filter((item) => item !== String(index)),
+																			{ shouldDirty: true },
+																		)
+																	}
+																/>
+																<span>{name}</span>
+															</label>
+														))}
+													</div>
+												</FormControl>
+												<FormControl>
+													<FormLabel>{t("inbounds.masterdns.downloadCompression")}</FormLabel>
+													<div className="flex flex-row flex-wrap items-center gap-4">
+														{["OFF", "ZSTD", "LZ4", "ZLIB"].map((name, index) => (
+															<label key={name} className="flex cursor-pointer items-center gap-2 text-sm">
+																<Checkbox
+																	checked={formValues.masterDNSDownload?.includes(String(index))}
+																	onCheckedChange={(checked) =>
+																		form.setValue(
+																			"masterDNSDownload",
+																			checked === true
+																				? [...(formValues.masterDNSDownload || []), String(index)]
+																				: (formValues.masterDNSDownload || []).filter((item) => item !== String(index)),
+																			{ shouldDirty: true },
+																		)
+																	}
+																/>
+																<span>{name}</span>
+															</label>
+														))}
+													</div>
+												</FormControl>
+											</div>
+											<FormControl>
+												<FormLabel>{t("inbounds.masterdns.extra")}</FormLabel>
+												<Textarea rows={4} {...register("masterDNSExtra")} className="font-mono" placeholder="SESSION_TIMEOUT_SECONDS = 300.0" />
+												<FieldDescription>{t("inbounds.masterdns.extraHelp")}</FieldDescription>
+											</FormControl>
 											</div>
 										)}
 										{currentProtocol === "web" && (

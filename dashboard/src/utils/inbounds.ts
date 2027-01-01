@@ -241,6 +241,19 @@ export type InboundFormValues = {
 	masterDNSDomain: string;
 	masterDNSEncryption: string;
 	masterDNSKey: string;
+	masterDNSMode: string;
+	masterDNSForwardIP: string;
+	masterDNSForwardPort: string;
+	masterDNSExternalSocks: boolean;
+	masterDNSSocksUser: string;
+	masterDNSSocksPass: string;
+	masterDNSUpstreams: string;
+	masterDNSUpload: string[];
+	masterDNSDownload: string[];
+	masterDNSMaxSessions: string;
+	masterDNSMaxStreams: string;
+	masterDNSLogLevel: string;
+	masterDNSExtra: string;
 
 	// sniffing
 	sniffingEnabled: boolean;
@@ -1232,9 +1245,13 @@ export const validateInboundFormFields = (
 			errors.port = "MasterDNS requires port 53.";
 		}
 		if (
-			!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(
-				values.masterDNSDomain.trim(),
-			)
+			!values.masterDNSDomain
+				.split(",")
+				.every((domain) =>
+					/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(
+						domain.trim(),
+					),
+				)
 		) {
 			errors.masterDNSDomain = "A delegated DNS domain is required.";
 		}
@@ -1243,6 +1260,29 @@ export const validateInboundFormFields = (
 		if (key.length !== keyLength || !/^[0-9a-f]+$/i.test(key)) {
 			errors.masterDNSKey = `Key must contain ${keyLength} hexadecimal characters.`;
 		}
+		const usesForward =
+			values.masterDNSMode === "TCP" || values.masterDNSExternalSocks;
+		if (usesForward && !values.masterDNSForwardIP.trim()) {
+			errors.masterDNSForwardIP = "Forward address is required.";
+		}
+		const forwardPort = Number(values.masterDNSForwardPort);
+		if (usesForward && !(forwardPort >= 1 && forwardPort <= 65535)) {
+			errors.masterDNSForwardPort = "Forward port is required.";
+		}
+		const sessionsError = validateIntegerRange(
+			values.masterDNSMaxSessions,
+			"Maximum sessions",
+			1,
+			255,
+		);
+		if (sessionsError) errors.masterDNSMaxSessions = sessionsError;
+		const streamsError = validateIntegerRange(
+			values.masterDNSMaxStreams,
+			"Streams per session",
+			1,
+			1_000_000,
+		);
+		if (streamsError) errors.masterDNSMaxStreams = streamsError;
 	}
 	if (values.protocol === "web") {
 		if (values.port !== "443") {
@@ -2246,6 +2286,19 @@ export const createDefaultInboundForm = (
 	masterDNSDomain: "",
 	masterDNSEncryption: "5",
 	masterDNSKey: generateMasterDNSKey("5"),
+	masterDNSMode: "SOCKS5",
+	masterDNSForwardIP: "",
+	masterDNSForwardPort: "",
+	masterDNSExternalSocks: false,
+	masterDNSSocksUser: "",
+	masterDNSSocksPass: "",
+	masterDNSUpstreams: "1.1.1.1:53, 1.0.0.1:53",
+	masterDNSUpload: ["0", "1", "2", "3"],
+	masterDNSDownload: ["0", "1", "2", "3"],
+	masterDNSMaxSessions: "255",
+	masterDNSMaxStreams: "2000",
+	masterDNSLogLevel: "WARN",
+	masterDNSExtra: "",
 	sniffingEnabled: supportsSniffing(protocol),
 	sniffingDestinations: ["http", "tls"],
 	sniffingRouteOnly: false,
@@ -2824,6 +2877,30 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 			settings.encryption_method ?? base.masterDNSEncryption,
 		),
 		masterDNSKey: settings.encryption_key ?? base.masterDNSKey,
+		masterDNSMode: settings.protocol_type ?? base.masterDNSMode,
+		masterDNSForwardIP: settings.forward_ip ?? base.masterDNSForwardIP,
+		masterDNSForwardPort: toInputValue(
+			settings.forward_port ?? base.masterDNSForwardPort,
+		),
+		masterDNSExternalSocks: Boolean(
+			settings.external_socks5 ?? base.masterDNSExternalSocks,
+		),
+		masterDNSSocksUser: settings.socks5_user ?? base.masterDNSSocksUser,
+		masterDNSSocksPass: settings.socks5_pass ?? base.masterDNSSocksPass,
+		masterDNSUpstreams:
+			settings.dns_upstreams?.join(", ") ?? base.masterDNSUpstreams,
+		masterDNSUpload:
+			settings.upload_compression?.map(String) ?? base.masterDNSUpload,
+		masterDNSDownload:
+			settings.download_compression?.map(String) ?? base.masterDNSDownload,
+		masterDNSMaxSessions: toInputValue(
+			settings.max_sessions ?? base.masterDNSMaxSessions,
+		),
+		masterDNSMaxStreams: toInputValue(
+			settings.max_streams ?? base.masterDNSMaxStreams,
+		),
+		masterDNSLogLevel: settings.log_level ?? base.masterDNSLogLevel,
+		masterDNSExtra: settings.extra_options ?? base.masterDNSExtra,
 		sniffingEnabled: Boolean(sniffing.enabled ?? base.sniffingEnabled),
 		sniffingDestinations:
 			Array.isArray(sniffing.destOverride) && sniffing.destOverride.length
@@ -4752,6 +4829,27 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.domain = values.masterDNSDomain.trim().toLowerCase();
 			base.encryption_method = Number(values.masterDNSEncryption);
 			base.encryption_key = values.masterDNSKey.trim();
+			base.protocol_type = values.masterDNSMode;
+			base.external_socks5 =
+				values.masterDNSMode === "SOCKS5" && values.masterDNSExternalSocks;
+			if (values.masterDNSMode === "TCP" || base.external_socks5) {
+				base.forward_ip = values.masterDNSForwardIP.trim();
+				base.forward_port = Number(values.masterDNSForwardPort);
+			}
+			if (base.external_socks5 && values.masterDNSSocksUser) {
+				base.socks5_user = values.masterDNSSocksUser;
+				base.socks5_pass = values.masterDNSSocksPass;
+			}
+			base.dns_upstreams = values.masterDNSUpstreams
+				.split(",")
+				.map((server) => server.trim())
+				.filter(Boolean);
+			base.upload_compression = values.masterDNSUpload.map(Number).sort();
+			base.download_compression = values.masterDNSDownload.map(Number).sort();
+			base.max_sessions = parseOptionalNumber(values.masterDNSMaxSessions);
+			base.max_streams = parseOptionalNumber(values.masterDNSMaxStreams);
+			base.log_level = values.masterDNSLogLevel;
+			base.extra_options = values.masterDNSExtra.trim() || undefined;
 			break;
 		case "http": {
 			const accounts = values.httpAccounts
