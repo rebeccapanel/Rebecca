@@ -1246,6 +1246,7 @@
 	"inbounds.vaydns.dnstt": "dnstt client compatibility",
 	"inbounds.cottendns.help": "CottenDNS is a DNS tunnel based on MasterDNS, used on port 53. Delegate the domain to this node with an NS record. Users connect with WhiteDNS using the link below. It has no hosts and no per-user traffic accounting. Several DNS tunnels can run on one node if each has its own domain.",
 	"inbounds.cottendns.maxSessions": "Maximum sessions (up to 65535)",
+	"inbounds.cottendns.maxSessionsHelp": "How many client sessions can be connected at the same time, up to 65535.",
 	"inbounds.cottendns.extraHelp": "Other server settings, one KEY = value per line, using the names from CottenDNS server_config.toml. Keys that have their own field are rejected.",
 	"inbounds.cottendns.advertiseDomains": "Advertised domains",
 	"inbounds.cottendns.advertiseDomainsHelp": "Extra domains the server tells clients about so they can switch to them. Separate with commas. Each one must also be delegated to this node and added to the tunnel domain field.",

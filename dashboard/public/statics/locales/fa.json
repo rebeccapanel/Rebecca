@@ -1245,6 +1245,7 @@
 	"inbounds.vaydns.dnstt": "سازگاری با کلاینت dnstt",
 	"inbounds.cottendns.help": "CottenDNS یک تونل DNS برپایه‌ی MasterDNS است و روی پورت ۵۳ کار می‌کند. دامنه را با رکورد NS به همین نود واگذار کنید. کاربران با لینک پایین در WhiteDNS وصل می‌شوند. هاست و حساب مصرف جداگانه برای کاربران ندارد. چند تونل DNS می‌توانند روی یک نود اجرا شوند، به شرطی که هر کدام دامنه‌ی خودش را داشته باشد.",
 	"inbounds.cottendns.maxSessions": "حداکثر نشست‌ها (تا ۶۵۵۳۵)",
+	"inbounds.cottendns.maxSessionsHelp": "تعداد نشست کلاینتی که هم‌زمان می‌توانند وصل باشند، تا ۶۵۵۳۵.",
 	"inbounds.cottendns.extraHelp": "سایر تنظیمات سرور، هر خط به شکل KEY = value و با نام‌های فایل server_config.toml مربوط به CottenDNS. کلیدهایی که فیلد جدا دارند رد می‌شوند.",
 	"inbounds.cottendns.advertiseDomains": "دامنه‌های اعلامی",
 	"inbounds.cottendns.advertiseDomainsHelp": "دامنه‌های اضافه‌ای که سرور به کلاینت‌ها معرفی می‌کند تا بتوانند به آن‌ها بروند. با کاما جدا کنید. هر کدام باید به همین نود واگذار و در فیلد دامنه‌ی تونل هم اضافه شده باشد.",

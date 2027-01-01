@@ -38,6 +38,7 @@
 	"inbounds.vaydns.dnstt": "兼容 dnstt 客户端",
 	"inbounds.cottendns.help": "CottenDNS 是基于 MasterDNS 的 DNS 隧道，使用 53 端口。用 NS 记录把域名委派给该节点。用户通过下面的链接在 WhiteDNS 中连接。没有主机配置，也不按用户统计流量。 只要各用不同域名，一个节点可运行多个 DNS 隧道。",
 	"inbounds.cottendns.maxSessions": "最大会话数（最多 65535）",
+	"inbounds.cottendns.maxSessionsHelp": "可同时连接的客户端会话数，最多 65535。",
 	"inbounds.cottendns.extraHelp": "其他服务器设置，每行一个 KEY = value，名称取自 CottenDNS 的 server_config.toml。已有单独字段的键会被拒绝。",
 	"inbounds.cottendns.advertiseDomains": "通告域名",
 	"inbounds.cottendns.advertiseDomainsHelp": "服务器告知客户端可切换使用的额外域名，用逗号分隔。每个域名都需委派给该节点并填入隧道域名字段。",

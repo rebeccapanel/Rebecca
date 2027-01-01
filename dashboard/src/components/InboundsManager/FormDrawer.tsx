@@ -2671,7 +2671,7 @@ export const InboundFormModal: FC<Props> = ({
 													/>
 												</FormControl>
 												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxSessions)}>
-													<FormLabel helpKey="inbounds.masterdns.maxSessionsHelp">{t(`inbounds.${currentProtocol}.maxSessions`)}</FormLabel>
+													<FormLabel helpKey={`inbounds.${currentProtocol}.maxSessionsHelp`}>{t(`inbounds.${currentProtocol}.maxSessions`)}</FormLabel>
 													<Input {...register("masterDNSMaxSessions")} placeholder="255" />
 													<FieldError>{fieldValidationErrors.masterDNSMaxSessions}</FieldError>
 												</FormControl>
