@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/rsa"
@@ -48,6 +49,16 @@ func (s *Server) handleXrayHelperPath(w http.ResponseWriter, r *http.Request) {
 		s.handleOVSelfSigned(w)
 	case "/api/xray/anyconnect-self-signed", "/xray/anyconnect-self-signed":
 		s.handleAnyConnectSelfSigned(w, r)
+	case "/api/xray/soar-keypair", "/xray/soar-keypair":
+		public, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Failed to generate a Soar key pair")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"private_key": base64.StdEncoding.EncodeToString(private.Seed()),
+			"public_key":  base64.StdEncoding.EncodeToString(public),
+		})
 	case "/api/xray/wg-keypair", "/xray/wg-keypair":
 		s.handleWGKeypair(w)
 	case "/api/xray/mldsa65", "/xray/mldsa65":

@@ -2,13 +2,17 @@ package xrayconfig
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 )
 
 func isDNSTunnelProtocol(protocol string) bool {
-	protocol = normalizeProxyProtocol(protocol)
-	return protocol == MasterDNSProtocol || protocol == VayDNSProtocol || protocol == DNSTTProtocol
+	switch normalizeProxyProtocol(protocol) {
+	case MasterDNSProtocol, CottenDNSProtocol, VayDNSProtocol, DNSTTProtocol, SlipstreamProtocol, SoarProtocol:
+		return true
+	}
+	return false
 }
 
 func countDNSTunnelInbounds(config map[string]any) int {
@@ -21,18 +25,44 @@ func countDNSTunnelInbounds(config map[string]any) int {
 	return count
 }
 
+func validateDNSTunnelConflicts(config map[string]any) error {
+	domains := map[string]string{}
+	fallback := ""
+	for _, inbound := range listOfMaps(config["inbounds"]) {
+		protocol := normalizeProxyProtocol(jsonvalue.String(inbound["protocol"]))
+		if !isDNSTunnelProtocol(protocol) {
+			continue
+		}
+		tag := jsonvalue.String(inbound["tag"])
+		settings := mapValue(inbound["settings"])
+		for _, domain := range strings.Split(strings.ToLower(jsonvalue.String(settings["domain"])), ",") {
+			domain = strings.TrimSuffix(strings.TrimSpace(domain), ".")
+			if domain == "" {
+				continue
+			}
+			if owner, exists := domains[domain]; exists {
+				return fmt.Errorf("invalid inbound %q: domain %s is already used by DNS tunnel %q on this node", tag, domain, owner)
+			}
+			domains[domain] = tag
+		}
+		if (protocol == VayDNSProtocol || protocol == SlipstreamProtocol) && strings.TrimSpace(jsonvalue.String(settings["fallback"])) != "" {
+			if fallback != "" {
+				return fmt.Errorf("invalid inbound %q: only one DNS tunnel per node can set a fallback, %q already does", tag, fallback)
+			}
+			fallback = tag
+		}
+	}
+	return nil
+}
+
 func validateDNSTunnelPlacement(targetID string, config map[string]any) error {
-	count := countDNSTunnelInbounds(config)
-	if count == 0 {
+	if countDNSTunnelInbounds(config) == 0 {
 		return nil
 	}
 	if targetID == MasterTargetID {
 		return fmt.Errorf("invalid inbound: a DNS tunnel cannot be added to the default configuration, select a single node")
 	}
-	if count > 1 {
-		return fmt.Errorf("invalid inbound: only one DNS tunnel inbound is allowed per node")
-	}
-	return nil
+	return validateDNSTunnelConflicts(config)
 }
 
 func validateDNSTunnelTargets(inbound map[string]any, targetIDs []string) error {

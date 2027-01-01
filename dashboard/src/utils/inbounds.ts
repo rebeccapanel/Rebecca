@@ -34,8 +34,11 @@ export type Protocol =
 	| "mtproto"
 	| "web"
 	| "masterdns"
+	| "cottendns"
 	| "vaydns"
 	| "dnstt"
+	| "slipstream"
+	| "soar"
 	| "openvpn"
 	| "wireguard"
 	| "amneziawg"
@@ -276,6 +279,22 @@ export type InboundFormValues = {
 	vayDNSRecordType: string;
 	vayDNSFallback: string;
 	vayDNSTCP: boolean;
+	cottenAdvertiseDomains: string;
+	cottenZoneNS: string;
+	cottenFECDownload: boolean;
+	cottenTCP: boolean;
+	slipstreamCertificate: string;
+	slipstreamCertificateKey: string;
+	slipstreamMaxConnections: string;
+	slipstreamIdleTimeout: string;
+	soarPrivateKey: string;
+	soarPublicKey: string;
+	soarAllowPorts: string;
+	soarMaxSessions: string;
+	soarMemoryLimit: string;
+	soarAccess: string;
+	soarTCP: boolean;
+	soarVerbose: boolean;
 
 	// sniffing
 	sniffingEnabled: boolean;
@@ -668,8 +687,11 @@ export const protocolOptions: Protocol[] = [
 	"mtproto",
 	"web",
 	"masterdns",
+	"cottendns",
 	"vaydns",
 	"dnstt",
+	"slipstream",
+	"soar",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -701,9 +723,7 @@ export const protocolSupportsHosts = (protocol: string): boolean =>
 	!HOSTLESS_PROTOCOLS.includes(protocol as Protocol) &&
 	protocol !== "mtproto" &&
 	protocol !== "web" &&
-	protocol !== "masterdns" &&
-	protocol !== "vaydns" &&
-	protocol !== "dnstt";
+	!isDNSTunnel(protocol);
 export const shadowsocksNetworkOptions: InboundFormValues["shadowsocksNetwork"][] =
 	["tcp,udp", "tcp", "udp"];
 export const streamNetworks: StreamNetwork[] = [
@@ -809,8 +829,29 @@ export const generateMasterDNSKey = (method: string): string =>
 export const isKeyTunnel = (protocol: string): boolean =>
 	protocol === "vaydns" || protocol === "dnstt";
 
+export const isMasterDNSCore = (protocol: string): boolean =>
+	protocol === "masterdns" || protocol === "cottendns";
+
+export const isForwardTunnel = (protocol: string): boolean =>
+	isKeyTunnel(protocol) || protocol === "slipstream";
+
+export const DNS_TUNNEL_PROTOCOLS = [
+	"masterdns",
+	"cottendns",
+	"vaydns",
+	"dnstt",
+	"slipstream",
+	"soar",
+];
+
 export const isDNSTunnel = (protocol: string): boolean =>
-	protocol === "masterdns" || isKeyTunnel(protocol);
+	DNS_TUNNEL_PROTOCOLS.includes(protocol);
+
+const splitList = (value: string): string[] =>
+	value
+		.split(",")
+		.map((item) => item.trim().toLowerCase())
+		.filter(Boolean);
 
 const isHostname = (value: string): boolean =>
 	/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(value.trim());
@@ -957,8 +998,11 @@ const ASCII_TAG_PROTOCOLS = new Set([
 	"mtproto",
 	"web",
 	"masterdns",
+	"cottendns",
 	"vaydns",
 	"dnstt",
+	"slipstream",
+	"soar",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -1320,10 +1364,11 @@ export const validateInboundFormFields = (
 		);
 		if (maxConnectionsError) errors.mtMaxConnections = maxConnectionsError;
 	}
-	if (values.protocol === "masterdns") {
-		if (values.port !== "53") {
-			errors.port = "MasterDNS requires port 53.";
-		}
+	if (isDNSTunnel(values.protocol) && values.port !== "53") {
+		errors.port = "DNS tunnels require port 53.";
+	}
+	if (isMasterDNSCore(values.protocol)) {
+		const cotten = values.protocol === "cottendns";
 		if (
 			!values.masterDNSDomain
 				.split(",")
@@ -1353,21 +1398,53 @@ export const validateInboundFormFields = (
 			values.masterDNSMaxSessions,
 			"Maximum sessions",
 			1,
-			255,
+			cotten ? 65535 : 255,
 		);
 		if (sessionsError) errors.masterDNSMaxSessions = sessionsError;
 		const streamsError = validateIntegerRange(
 			values.masterDNSMaxStreams,
 			"Streams per session",
-			1,
-			1_000_000,
+			cotten ? 16 : 1,
+			cotten ? 65535 : 1_000_000,
 		);
 		if (streamsError) errors.masterDNSMaxStreams = streamsError;
-	}
-	if (isKeyTunnel(values.protocol)) {
-		if (values.port !== "53") {
-			errors.port = "DNS tunnels require port 53.";
+		if (cotten) {
+			for (const field of ["cottenAdvertiseDomains", "cottenZoneNS"] as const) {
+				if (!splitList(values[field]).every(isHostname)) {
+					errors[field] = "Use domain names separated by commas.";
+				}
+			}
 		}
+	}
+	if (values.protocol === "soar") {
+		if (!isHostname(values.vayDNSDomain)) {
+			errors.vayDNSDomain = "A delegated DNS domain is required.";
+		}
+		if (!values.soarPrivateKey) {
+			errors.soarPublicKey = "Generate a key pair.";
+		}
+		const ports = values.soarAllowPorts.replace(/\s/g, "");
+		if (
+			ports &&
+			ports !== "any" &&
+			!ports.split(",").every((port) => Number(port) >= 1 && Number(port) <= 65535)
+		) {
+			errors.soarAllowPorts = "Use any or a list of ports.";
+		}
+		if (values.soarMaxSessions.trim()) {
+			const error = validateIntegerRange(
+				values.soarMaxSessions,
+				"Maximum sessions",
+				1,
+				32768,
+			);
+			if (error) errors.soarMaxSessions = error;
+		}
+		if (values.soarMemoryLimit.trim() && !(Number(values.soarMemoryLimit) >= 64)) {
+			errors.soarMemoryLimit = "Use at least 64 MB or leave empty.";
+		}
+	}
+	if (isForwardTunnel(values.protocol)) {
 		if (
 			!values.vayDNSDomain.split(",").every(isHostname) ||
 			(values.protocol === "dnstt" && values.vayDNSDomain.includes(","))
@@ -1386,13 +1463,37 @@ export const validateInboundFormFields = (
 				errors.vayDNSPassword = "Proxy password is required.";
 			}
 		}
-		const mtuError = validateIntegerRange(
-			values.vayDNSMTU,
-			"MTU",
-			values.protocol === "dnstt" ? 512 : 377,
-			4096,
-		);
+		const mtuError = isKeyTunnel(values.protocol)
+			? validateIntegerRange(
+					values.vayDNSMTU,
+					"MTU",
+					values.protocol === "dnstt" ? 512 : 377,
+					4096,
+				)
+			: undefined;
 		if (mtuError) errors.vayDNSMTU = mtuError;
+	}
+	if (values.protocol === "slipstream") {
+		if (
+			Boolean(values.slipstreamCertificate.trim()) !==
+			Boolean(values.slipstreamCertificateKey.trim())
+		) {
+			errors.slipstreamCertificateKey = "Set both certificate and key or neither.";
+		}
+		for (const field of ["slipstreamMaxConnections", "slipstreamIdleTimeout"] as const) {
+			if (values[field].trim() && !/^\d+$/.test(values[field].trim())) {
+				errors[field] = "Use a whole number.";
+			}
+		}
+	}
+	if (values.protocol === "vaydns" || values.protocol === "slipstream") {
+		const fallback = values.vayDNSFallback.trim();
+		if (
+			fallback &&
+			!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(fallback)
+		) {
+			errors.vayDNSFallback = "Fallback address must be host:port.";
+		}
 	}
 	if (values.protocol === "vaydns") {
 		for (const field of ["vayDNSIdleTimeout", "vayDNSKeepalive"] as const) {
@@ -1419,13 +1520,6 @@ export const validateInboundFormFields = (
 		const idSize = values.vayDNSClientIDSize.trim();
 		if (idSize && !/^[1-9]\d*$/.test(idSize)) {
 			errors.vayDNSClientIDSize = "Client ID size must be a positive number.";
-		}
-		const fallback = values.vayDNSFallback.trim();
-		if (
-			fallback &&
-			!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(fallback)
-		) {
-			errors.vayDNSFallback = "Fallback address must be host:port.";
 		}
 	}
 	if (values.protocol === "web") {
@@ -2462,6 +2556,22 @@ export const createDefaultInboundForm = (
 	vayDNSRecordType: "",
 	vayDNSFallback: "",
 	vayDNSTCP: true,
+	cottenAdvertiseDomains: "",
+	cottenZoneNS: "",
+	cottenFECDownload: false,
+	cottenTCP: true,
+	slipstreamCertificate: "",
+	slipstreamCertificateKey: "",
+	slipstreamMaxConnections: "",
+	slipstreamIdleTimeout: "",
+	soarPrivateKey: "",
+	soarPublicKey: "",
+	soarAllowPorts: "80,443",
+	soarMaxSessions: "",
+	soarMemoryLimit: "",
+	soarAccess: "",
+	soarTCP: true,
+	soarVerbose: false,
 	sniffingEnabled: supportsSniffing(protocol),
 	sniffingDestinations: ["http", "tls"],
 	sniffingRouteOnly: false,
@@ -3077,6 +3187,34 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 		...parseVayDNSFlags(settings.extra_options),
 		vayDNSFallback: settings.fallback ?? base.vayDNSFallback,
 		vayDNSTCP: !settings.disable_tcp,
+		cottenAdvertiseDomains:
+			settings.advertise_domains?.join(", ") ?? base.cottenAdvertiseDomains,
+		cottenZoneNS: settings.zone_ns?.join(", ") ?? base.cottenZoneNS,
+		cottenFECDownload: Boolean(settings.fec_download),
+		cottenTCP: !settings.disable_tcp,
+		slipstreamCertificate: settings.certificate ?? base.slipstreamCertificate,
+		slipstreamCertificateKey:
+			settings.certificate_key ?? base.slipstreamCertificateKey,
+		slipstreamMaxConnections: toInputValue(
+			settings.max_connections ?? base.slipstreamMaxConnections,
+		),
+		slipstreamIdleTimeout: toInputValue(
+			settings.idle_timeout_seconds ?? base.slipstreamIdleTimeout,
+		),
+		soarPrivateKey:
+			raw.protocol === "soar" ? (settings.private_key ?? "") : base.soarPrivateKey,
+		soarPublicKey:
+			raw.protocol === "soar" ? (settings.public_key ?? "") : base.soarPublicKey,
+		soarAllowPorts: settings.allow_ports ?? base.soarAllowPorts,
+		soarMaxSessions: toInputValue(
+			settings.max_sessions ?? base.soarMaxSessions,
+		),
+		soarMemoryLimit: toInputValue(
+			settings.memory_limit_mb ?? base.soarMemoryLimit,
+		),
+		soarAccess: settings.access ?? base.soarAccess,
+		soarTCP: !settings.disable_tcp,
+		soarVerbose: Boolean(settings.verbose),
 		sniffingEnabled: Boolean(sniffing.enabled ?? base.sniffingEnabled),
 		sniffingDestinations:
 			Array.isArray(sniffing.destOverride) && sniffing.destOverride.length
@@ -5022,6 +5160,38 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 				base.disable_tcp = !values.vayDNSTCP || undefined;
 			}
 			break;
+		case "slipstream":
+			base.domain = values.vayDNSDomain.trim().toLowerCase();
+			base.upstream_mode = values.vayDNSUpstreamMode;
+			if (values.vayDNSUpstreamMode === "custom") {
+				base.upstream = values.vayDNSUpstream.trim();
+			} else {
+				base.username = values.vayDNSUsername;
+				base.password = values.vayDNSPassword;
+			}
+			base.certificate = values.slipstreamCertificate.trim() || undefined;
+			base.certificate_key =
+				values.slipstreamCertificateKey.trim() || undefined;
+			base.max_connections = parseOptionalNumber(
+				values.slipstreamMaxConnections,
+			);
+			base.idle_timeout_seconds = parseOptionalNumber(
+				values.slipstreamIdleTimeout,
+			);
+			base.fallback = values.vayDNSFallback.trim() || undefined;
+			break;
+		case "soar":
+			base.domain = values.vayDNSDomain.trim().toLowerCase();
+			base.private_key = values.soarPrivateKey;
+			base.public_key = values.soarPublicKey;
+			base.allow_ports = values.soarAllowPorts.replace(/\s/g, "") || undefined;
+			base.max_sessions = parseOptionalNumber(values.soarMaxSessions);
+			base.memory_limit_mb = parseOptionalNumber(values.soarMemoryLimit);
+			base.access = values.soarAccess || undefined;
+			base.disable_tcp = !values.soarTCP || undefined;
+			base.verbose = values.soarVerbose || undefined;
+			break;
+		case "cottendns":
 		case "masterdns":
 			base.domain = values.masterDNSDomain.trim().toLowerCase();
 			base.encryption_method = Number(values.masterDNSEncryption);
@@ -5047,6 +5217,12 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.max_streams = parseOptionalNumber(values.masterDNSMaxStreams);
 			base.log_level = values.masterDNSLogLevel;
 			base.extra_options = values.masterDNSExtra.trim() || undefined;
+			if (values.protocol === "cottendns") {
+				base.advertise_domains = splitList(values.cottenAdvertiseDomains);
+				base.zone_ns = splitList(values.cottenZoneNS);
+				base.fec_download = values.cottenFECDownload || undefined;
+				base.disable_tcp = !values.cottenTCP || undefined;
+			}
 			break;
 		case "http": {
 			const accounts = values.httpAccounts
@@ -5344,9 +5520,7 @@ export const buildInboundPayload = (
 		values.protocol !== "ssh" &&
 		values.protocol !== "mtproto" &&
 		values.protocol !== "web" &&
-		values.protocol !== "masterdns" &&
-		values.protocol !== "vaydns" &&
-		values.protocol !== "dnstt";
+		!isDNSTunnel(values.protocol);
 	const streamSettings = supportsStream
 		? buildStreamSettings(values, options)
 		: undefined;

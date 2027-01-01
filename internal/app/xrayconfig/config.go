@@ -32,12 +32,15 @@ var proxyProtocols = map[string]struct{}{
 }
 
 var auxiliaryInboundProtocols = map[string]struct{}{
-	"ssh":     {},
-	"mtproto": {},
-	"web":     {},
-	"masterdns": {},
-	"vaydns":    {},
-	"dnstt":     {},
+	"ssh":        {},
+	"mtproto":    {},
+	"web":        {},
+	"masterdns":  {},
+	"vaydns":     {},
+	"dnstt":      {},
+	"cottendns":  {},
+	"slipstream": {},
+	"soar":       {},
 }
 
 var virtualTunnelProtocols = map[string]struct{}{
@@ -1654,8 +1657,8 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
-	if countDNSTunnelInbounds(c.raw) > 1 {
-		return fmt.Errorf("invalid inbound: only one DNS tunnel inbound is allowed per node")
+	if err := validateDNSTunnelConflicts(c.raw); err != nil {
+		return err
 	}
 
 	seenOutboundTags := map[string]struct{}{}
@@ -1775,6 +1778,12 @@ func validateAuxiliaryInbound(tag, protocol string, inbound map[string]any) erro
 	switch protocol {
 	case MasterDNSProtocol:
 		return validateMasterDNSSettings(tag, port, settings)
+	case CottenDNSProtocol:
+		return validateDNSCoreSettings(tag, port, settings, true)
+	case SlipstreamProtocol:
+		return validateSlipstreamSettings(tag, port, settings)
+	case SoarProtocol:
+		return validateSoarSettings(tag, port, settings)
 	case DNSTTProtocol:
 		return validateDNSTTSettings(tag, port, settings)
 	case VayDNSProtocol:

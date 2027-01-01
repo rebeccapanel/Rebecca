@@ -54,6 +54,7 @@ var mcpExtraEndpoints = []string{
 	"GET /api/xray/reality-keypair Generate a REALITY key pair",
 	"GET /api/xray/reality-shortid Generate a REALITY short id",
 	"GET /api/xray/wg-keypair Generate a WireGuard key pair",
+	"GET /api/xray/soar-keypair Generate a Soar key pair",
 	"GET /api/xray/vlessenc Generate VLESS encryption keys",
 	"GET /api/xray/mldsa65 Generate ML-DSA-65 keys",
 	"GET /api/xray/ech Generate ECH keys",

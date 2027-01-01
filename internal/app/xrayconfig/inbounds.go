@@ -924,6 +924,9 @@ func validatePortAvailable(config map[string]any, inbound map[string]any, skipTa
 		if skipTag != "" && tag == skipTag {
 			continue
 		}
+		if isDNSTunnelProtocol(jsonvalue.String(inbound["protocol"])) && isDNSTunnelProtocol(jsonvalue.String(existing["protocol"])) {
+			continue
+		}
 		for _, existingPort := range inboundRuntimePorts(existing) {
 			for _, port := range ports {
 				if existingPort == port {

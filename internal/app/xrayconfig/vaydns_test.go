@@ -26,9 +26,9 @@ func TestVayDNSRules(t *testing.T) {
 	if err := validateDNSTunnelTargets(inbound, []string{MasterTargetID}); err == nil {
 		t.Fatal("default target accepted")
 	}
-	other := map[string]any{"protocol": "masterdns"}
+	other := map[string]any{"protocol": "masterdns", "settings": map[string]any{"domain": "T.example.com."}}
 	if err := validateDNSTunnelPlacement("node:1", map[string]any{"inbounds": []any{inbound, other}}); err == nil {
-		t.Fatal("two DNS tunnels accepted on one node")
+		t.Fatal("two DNS tunnels accepted on one domain")
 	}
 	settings["upstream_mode"], settings["upstream"] = "custom", "127.0.0.1:1080"
 	delete(settings, "password")

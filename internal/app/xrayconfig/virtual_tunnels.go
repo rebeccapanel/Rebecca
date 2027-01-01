@@ -64,7 +64,7 @@ func SupportsHostPort(protocol string) bool {
 
 func InboundSupportsHosts(protocol string) bool {
 	switch normalizeProxyProtocol(protocol) {
-	case "mtproto", "web", MasterDNSProtocol, VayDNSProtocol, DNSTTProtocol:
+	case "mtproto", "web", MasterDNSProtocol, VayDNSProtocol, DNSTTProtocol, CottenDNSProtocol, SlipstreamProtocol, SoarProtocol:
 		return false
 	default:
 		return !IsXrayServiceInboundProtocol(protocol)
