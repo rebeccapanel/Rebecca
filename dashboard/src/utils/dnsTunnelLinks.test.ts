@@ -9,9 +9,8 @@ const input: DNSTunnelLinkInput = {
 	masterDNSEncryption: "5",
 	publicKey: "cd".repeat(32),
 	soarPublicKey: "cHVibGlj",
-	username: "user",
-	password: "pass",
-	builtinProxy: true,
+	method: "socks5",
+	login: { username: "user", password: "pass" },
 	dnsttCompat: false,
 	recordType: "",
 	idleTimeout: "1m30s",
@@ -42,13 +41,25 @@ describe("DNS tunnel client links", () => {
 		const links = buildDNSTunnelLinks({
 			...input,
 			protocol: "dnstt",
-			builtinProxy: false,
+			method: "custom",
 		});
 		expect(links.map((link) => decode(link.link).split("|")[1])).toEqual([
 			"dnstt",
 			"sayedns",
 		]);
 		expect(decode(links[0].link).split("|")[12]).toBe("");
+	});
+
+	it("builds SSH-over-tunnel SlipNet profiles", () => {
+		const links = buildDNSTunnelLinks({
+			...input,
+			protocol: "dnstt",
+			method: "ssh",
+		});
+		const fields = decode(links[0].link).split("|");
+		expect(fields[1]).toBe("dnstt_ssh");
+		expect([fields[14], fields[15], fields[16]]).toEqual(["1", "user", "pass"]);
+		expect(decode(links[1].link).split("|")[1]).toBe("sayedns_ssh");
 	});
 
 	it("builds WhiteDNS and Unbar profiles", () => {

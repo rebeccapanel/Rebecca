@@ -64,7 +64,7 @@ Row actions are **Edit**, **Reset usage**, and **Delete**. Selecting rows with t
 | **Listen address** | empty (placeholder `::`) | Interface address to bind. Empty listens on all interfaces. Set `127.0.0.1` when a reverse proxy or [HAProxy](../haproxy/) on the same server is the only intended entry point. Hidden for TUN, which has no socket. |
 | **Tags** | none | Organizational labels for filtering the list. Never sent to clients. |
 | **Port** | random 10000–64999, **Random** button re-rolls | Listen port. A warning appears for ports that are commonly blocked by servers/firewalls. VMess, VLESS, Trojan, Shadowsocks, and Hysteria accept several comma-separated ports (`443,8443`); each port becomes its own client link. Fixed for L2TP (1701), IKEv2 (500), GRE (47 — an IP protocol number, not a port), and WEB (443); PPTP must be 1723. TUN has no port. |
-| **Protocol** | VLESS | One of the 23 protocols below. Switching protocol applies that protocol's defaults. It cannot be changed after creation — clone or create a new inbound instead. |
+| **Protocol** | VLESS | One of the 29 protocols below. Switching protocol applies that protocol's defaults. It cannot be changed after creation — clone or create a new inbound instead. |
 | **Inbound usage coefficient** | `1` (0.01–100) | Multiplier applied to this inbound's traffic before it counts against user quota: billed usage = raw traffic × inbound coefficient × node coefficient. Values other than 1 need up-to-date nodes; older nodes cannot identify the inbound and count 1×. |
 
 ### The JSON tab
@@ -97,7 +97,7 @@ The **Note** section at the end of the dialog stores an admin-only note (up to 4
 
 ## Protocol comparison
 
-Rebecca offers 23 protocols. There is no TUIC inbound; the closest equivalents are Hysteria2 and MASQUE. There is no protocol literally named dokodemo-door — **Tunnel** is that Xray inbound. **Mixed** is the SOCKS/HTTP combined proxy, and **HTTP** is a standalone HTTP proxy inbound (not the HTTP transport).
+Rebecca offers 29 protocols. There is no TUIC inbound; the closest equivalents are Hysteria2 and MASQUE. There is no protocol literally named dokodemo-door — **Tunnel** is that Xray inbound. **Mixed** is the SOCKS/HTTP combined proxy, and **HTTP** is a standalone HTTP proxy inbound (not the HTTP transport).
 
 | Protocol | Kind | Hosts / subscription | User credentials | Best for | Watch out |
 | --- | --- | --- | --- | --- | --- |
@@ -110,6 +110,12 @@ Rebecca offers 23 protocols. There is no TUIC inbound; the closest equivalents a
 | SSH | Forwarding proxy | Yes | Per-user | Networks that allow SSH-shaped traffic | Forwarding only — no shell, no file transfer |
 | MTProto | Telegram MTProxy | No | Shared secret | Telegram-only access | No hosts, no per-user quota |
 | WEB | Telegram WEB proxy | No | Shared secret | Telegram over a website-shaped endpoint | Needs a dedicated clean node; owns TCP 80 and 443 |
+| MasterDNS | DNS tunnel | No | One shared key per inbound | Networks where only DNS works | Port 53, own domain, single node, no per-user usage |
+| CottenDNS | DNS tunnel | No | One shared key per inbound | Same, with more tuning | Same as MasterDNS |
+| VayDNS | DNS tunnel | No | One shared public key and proxy login | Same, with many tuning options | Same as MasterDNS |
+| dnstt | DNS tunnel | No | One shared public key and proxy login | Same; works with many iOS clients | Single domain; same as MasterDNS |
+| Slipstream | DNS tunnel | No | One shared proxy login | Same, QUIC based | Unmaintained upstream; needs Ubuntu 22.04 or Debian 12 or newer |
+| Soar | DNS tunnel | No | None (public key only) | Same, with an access limit by country | No login at all: anyone with the domain and key can use it |
 | OpenVPN | Virtual tunnel | Yes (profile) | Per-user username/password | Maximum device compatibility | Slower; profile files are credentials when credentials are embedded |
 | WireGuard | Virtual tunnel | Yes (profile) | Per-user key pair | Fast, modern, battery-friendly full tunnel | UDP only; easily fingerprinted without obfuscation |
 | AmneziaWG | Virtual tunnel | Yes (profile) | Per-user key pair | WireGuard where its handshake is blocked | Needs AmneziaWG clients; parameter changes force profile re-download |
@@ -365,6 +371,39 @@ A website-shaped Telegram proxy. It needs a clean, dedicated Ubuntu/Debian x86_6
 - **ACME contact email** — required valid email for the certificate account.
 - **Proxy secret** — generated 32 hex characters.
 - **Fallback website upstream (optional)** — empty serves a generated website to ordinary visitors; or a loopback HTTP URL with port, for example `http://127.0.0.1:3000`, to front your own site.
+
+## DNS tunnel protocols
+
+MasterDNS, CottenDNS, VayDNS, dnstt, Slipstream and Soar carry traffic inside DNS queries, for networks where only DNS still works. They have no Stream settings and no sniffing, need ASCII tags, and always use **port 53** of the node's main address.
+
+- **Inbound only.** They take no hosts, no subscription entry and no Rebecca users, and usage per user is not recorded. The connection details (domain and key or public key) are the same for everyone who uses the inbound, so keep them private.
+- **One node only.** Add each inbound to a single node; the default configuration is not allowed. The node must run Rebecca Node 1.11.0 or newer.
+- **Several tunnels on one node** are allowed. They share port 53 and the node tells them apart by domain, so each needs its own delegated domain (nested ones such as `t.example.com` and `a.t.example.com` also work; the same domain twice is rejected). Only one tunnel per node can set a fallback.
+- **The server resolver keeps working.** DNS queries that are not for a tunnel domain and come from the server itself or a private network go to `systemd-resolved`; queries from the internet for other names are refused. Removing the inbounds restores the previous state.
+- **DNS records.** Delegate the domain to the node: an `NS` record for the tunnel domain pointing at a name such as `ns.example.com`, and an `A` record for that name pointing at the node's IP. Port 53 UDP and TCP must be reachable.
+- **Client links.** The form shows ready links to copy, built from the values in the form, so save the inbound before sharing them: `masterdns://`, `cottendns://` and `soar://` for WhiteDNS, `slipnet://` for SlipNet (dnstt, NoizDNS, VayDNS, Slipstream) and `unbar://` for Unbar (Soar).
+
+| Protocol | Clients | Behind the tunnel | Notes |
+| --- | --- | --- | --- |
+| MasterDNS | WhiteDNS, MasterDnsVPN | Built-in SOCKS5, a fixed TCP address, or your own SOCKS5 proxy | Key in hex; encryption method XOR, ChaCha20 or AES-128/192/256-GCM; up to 255 sessions |
+| CottenDNS | WhiteDNS, CottenDNS client | Same as MasterDNS | Adds advertised domains, zone nameservers, download error correction and DNS over TCP; up to 65,535 sessions |
+| VayDNS | vaydns-client, SlipNet | Built-in SOCKS5 with a login, or a custom `host:port` | Public key; many tuning options; DNS over TCP; fallback address for non-DNS packets |
+| dnstt | dnstt-client, SlipNet, NoizDNS, NPV Tunnel, HTTP Injector, AnyBridge | Same as VayDNS | Single domain; public key; MTU |
+| Slipstream | SlipNet | Same as VayDNS | Rust, QUIC based, no longer maintained by its author; needs Ubuntu 22.04 or Debian 12 or newer on the node; optional TLS certificate |
+| Soar | WhiteDNS, Unbar | The node connects to the destination itself | No login: anyone with the domain and public key can use it. Public addresses only, on the allowed ports |
+
+Every option has its own field with an info icon. Common ones:
+
+- **Tunnel domain** — the delegated domain; several domains separated by commas where the protocol allows it.
+- **Proxy behind the tunnel** — the **Method** decides what the tunnel connects to, and the node sets it up for you:
+  - **Built-in SOCKS5 with users** (dnstt, VayDNS, Slipstream) — the node runs a SOCKS5 proxy with the users you list. MasterDNS and CottenDNS use the proxy of the core itself, without users.
+  - **SSH** — the node creates restricted system users (no shell, forwarding only), adds a `Match Group` block to `sshd_config`, validates it with `sshd -t` and reloads SSH; it reverts the file if SSH rejects it. These users can only sign in from the node itself, so they work through the tunnel and not over the public SSH port. OpenSSH must be installed on the node. Removing the inbound removes the users and the block. Client links use the SlipNet `…_ssh` profiles.
+  - **Local Xray inbound** — pick a SOCKS or Mixed inbound on the same node. Tunnel traffic goes into it, so Xray routing and outbounds apply, and users log in with that inbound's accounts.
+  - **Custom address** — `host:port` as seen from the node, for example `127.0.0.1:22` or your own proxy. MasterDNS and CottenDNS keep their TCP and external SOCKS5 options here.
+  - **Users** — one username and password per line; each user gets their own client link. Usage per user is not recorded.
+- **Keys** — a generate button creates a new key pair; old client configs stop working after that. For Soar the key pair is created by the panel.
+- **Soar options** — allowed destination ports (`80,443` by default or `any`), maximum sessions, memory limit, DNS over TCP, debug log, and **Who may connect**: everyone, only resolvers in Iran, or Iran plus well-known public resolvers. The node downloads the address lists from RIPEstat, Google and Cloudflare, refreshes them daily, and allows everyone until the first download succeeds.
+- **Extra server options** (MasterDNS, CottenDNS, VayDNS) — one `KEY = value` per line for settings that have no field; keys that have their own field are rejected.
 
 ## Virtual-tunnel protocols
 

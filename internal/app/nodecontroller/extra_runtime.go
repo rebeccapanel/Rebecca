@@ -81,6 +81,9 @@ func (r Repository) extraRuntime(ctx context.Context, nodeID int64, inbounds []m
 			Port:     jsonvalue.Int(inbound["port"]),
 			Settings: OVRuntimeSettings(inbound),
 		}
+		if xrayconfig.IsDNSTunnelProtocol(protocol) {
+			item.Settings = xrayconfig.ResolveDNSTunnelXray(protocol, item.Settings, inbounds)
+		}
 		if protocol == xrayconfig.SSTPProtocol || protocol == xrayconfig.AWGProtocol || protocol == xrayconfig.GREProtocol {
 			item.TunnelTag = xrayconfig.RuntimeTunnelTagForProtocol(protocol, tag)
 			item.TunnelPort = xrayconfig.RuntimeTunnelPortForInbound(inbound, usedPorts)

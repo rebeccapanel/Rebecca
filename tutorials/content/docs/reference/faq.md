@@ -170,7 +170,7 @@ Common causes, in order:
 
 - The host is disabled and **Show inactive hosts** is off.
 - Your role's section access does not include Hosts. The Hosts section is off by default for standard and reseller admins; a sudo or full-access admin must grant it in your permissions.
-- The inbound is MTProto or Web: those never take hosts and do not appear in the host form's inbound selector.
+- The inbound is MTProto, Web or a DNS tunnel (MasterDNS, CottenDNS, VayDNS, dnstt, Slipstream, Soar): those never take hosts and do not appear in the host form's inbound selector.
 - Inbound secrets are redacted for you: private keys, passwords, and PSKs are only returned to full-access admins and sudo admins with the Xray permission. The inbound itself still works and can still carry hosts.
 - The host belongs to a service that is not assigned to you (MyHosts and service views only show your services).
 

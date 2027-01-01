@@ -67,18 +67,14 @@ func validateTunnelDomains(settings map[string]any) error {
 }
 
 func validateTunnelUpstream(settings map[string]any) error {
-	if jsonvalue.String(settings["upstream_mode"]) == "custom" {
+	if DNSTunnelMethod(settings) == DNSMethodCustom {
 		host, port, err := net.SplitHostPort(strings.TrimSpace(jsonvalue.String(settings["upstream"])))
 		if number, _ := strconv.Atoi(port); err != nil || host == "" || number < 1 || number > 65535 {
 			return errors.New("upstream must be host:port")
 		}
 		return nil
 	}
-	user, password := jsonvalue.String(settings["username"]), jsonvalue.String(settings["password"])
-	if user == "" || password == "" || len(user) > 255 || len(password) > 255 {
-		return errors.New("built-in proxy requires a username and password")
-	}
-	return nil
+	return validateDNSMethod(settings, true)
 }
 
 func validateVayDNSSettings(tag string, port int, settings map[string]any) error {

@@ -24,7 +24,7 @@ So the normal workflow is: create the inbound, create one or more hosts for it, 
 ## Before you start
 
 - The **Inbounds & Hosts** page has two tabs and opens on **Inbounds**; switch to **Hosts** (the tab is also reflected in the page hash, `#hosts`). Managing hosts needs the **Hosts** section permission (`sections.hosts`); sudo and full-access admins always have it. Without it the page shows "You do not have permission to manage host or inbound settings." This permission is global: an admin who has it manages every host, not only the hosts of their own services. See [Roles](../roles/).
-- **Add host** stays disabled until at least one host-capable inbound exists. MTProto and Web inbounds never take hosts and do not appear in the **Inbound** selector.
+- **Add host** stays disabled until at least one host-capable inbound exists. MTProto, Web and DNS tunnel (MasterDNS, CottenDNS, VayDNS, dnstt, Slipstream, Soar) inbounds never take hosts and do not appear in the **Inbound** selector.
 - When an inbound that supports hosts is created and has no host yet, Rebecca automatically creates a default host with remark `Rebecca ({USERNAME}) [{PROTOCOL} - {TRANSPORT}]` and address `{SERVER_IP}`. Edit that host or add your own; you do not have to keep it. The exception is a service inbound (`setservice-<service_id>`): it must stay without hosts — see [Service inbound auto-assign](../service-auto-inbound/).
 - A host has **no priority or weight field**. Order is decided only by the service's host order and, for a standard/reseller admin's users, by MyHosts. The order of rows on this page is just a list view (inbound tag, then host ID, then remark) and has no effect on subscriptions.
 
