@@ -12,23 +12,33 @@ export const DNSTunnelLinks = ({ values }: { values: InboundFormValues }) => {
 	const { t } = useTranslation();
 	const core =
 		values.protocol === "masterdns" || values.protocol === "cottendns";
-	const links = buildDNSTunnelLinks({
-		protocol: values.protocol,
-		name: values.tag,
-		domain: (core ? values.masterDNSDomain : values.vayDNSDomain) || "",
-		masterDNSKey: values.masterDNSKey || "",
-		masterDNSEncryption: values.masterDNSEncryption,
-		publicKey: values.vayDNSPublicKey || "",
-		soarPublicKey: values.soarPublicKey || "",
-		username: values.vayDNSUsername || "",
-		password: values.vayDNSPassword || "",
-		builtinProxy: values.vayDNSUpstreamMode !== "custom",
-		dnsttCompat: values.vayDNSDnsttCompat,
-		recordType: values.vayDNSRecordType || "",
-		idleTimeout: values.vayDNSIdleTimeout || "",
-		keepalive: values.vayDNSKeepalive || "",
-		clientIDSize: values.vayDNSClientIDSize || "",
-	});
+	const master = core;
+	const perUser =
+		!master &&
+		values.protocol !== "soar" &&
+		(values.dnsMethod === "socks5" || values.dnsMethod === "ssh");
+	const logins = perUser ? values.dnsUsers : [undefined];
+	const links = logins.flatMap((login) =>
+		buildDNSTunnelLinks({
+			protocol: values.protocol,
+			name: values.tag,
+			domain: (core ? values.masterDNSDomain : values.vayDNSDomain) || "",
+			masterDNSKey: values.masterDNSKey || "",
+			masterDNSEncryption: values.masterDNSEncryption,
+			publicKey: values.vayDNSPublicKey || "",
+			soarPublicKey: values.soarPublicKey || "",
+			method: values.dnsMethod,
+			login: login?.username ? login : undefined,
+			dnsttCompat: values.vayDNSDnsttCompat,
+			recordType: values.vayDNSRecordType || "",
+			idleTimeout: values.vayDNSIdleTimeout || "",
+			keepalive: values.vayDNSKeepalive || "",
+			clientIDSize: values.vayDNSClientIDSize || "",
+		}).map((item) => ({
+			...item,
+			label: login?.username ? `${login.username} · ${item.label}` : item.label,
+		})),
+	);
 	if (!links.length) return null;
 	return (
 		<div className="flex flex-col gap-2">

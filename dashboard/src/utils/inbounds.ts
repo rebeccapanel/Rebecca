@@ -262,10 +262,10 @@ export type InboundFormValues = {
 	vayDNSDomain: string;
 	vayDNSPrivateKey: string;
 	vayDNSPublicKey: string;
-	vayDNSUpstreamMode: string;
+	dnsMethod: string;
+	dnsUsers: { username: string; password: string }[];
+	dnsXrayInbound: string;
 	vayDNSUpstream: string;
-	vayDNSUsername: string;
-	vayDNSPassword: string;
 	vayDNSMTU: string;
 	vayDNSLogLevel: string;
 	vayDNSDnsttCompat: boolean;
@@ -777,6 +777,11 @@ const toInputValue = (value: unknown): string => {
 	return "";
 };
 
+export const newDNSUser = (): { username: string; password: string } => ({
+	username: `rb${randomLowerAndNum(8)}`,
+	password: randomLowerAndNum(24),
+});
+
 const randomLowerAndNum = (length: number): string => {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
 	const bytes = new Uint8Array(length);
@@ -846,6 +851,24 @@ export const DNS_TUNNEL_PROTOCOLS = [
 
 export const isDNSTunnel = (protocol: string): boolean =>
 	DNS_TUNNEL_PROTOCOLS.includes(protocol);
+
+const applyDNSMethod = (
+	base: Record<string, unknown>,
+	values: InboundFormValues,
+) => {
+	const master = isMasterDNSCore(values.protocol);
+	base.method = values.dnsMethod;
+	if (values.dnsMethod === "ssh" || (values.dnsMethod === "socks5" && !master)) {
+		base.users = values.dnsUsers.map((user) => ({
+			username: user.username.trim(),
+			password: user.password,
+		}));
+	} else if (values.dnsMethod === "xray") {
+		base.xray_inbound = values.dnsXrayInbound;
+	} else if (values.dnsMethod === "custom" && !master) {
+		base.upstream = values.vayDNSUpstream.trim();
+	}
+};
 
 const splitList = (value: string): string[] =>
 	value
@@ -1386,7 +1409,8 @@ export const validateInboundFormFields = (
 			errors.masterDNSKey = `Key must contain ${keyLength} hexadecimal characters.`;
 		}
 		const usesForward =
-			values.masterDNSMode === "TCP" || values.masterDNSExternalSocks;
+			values.dnsMethod === "custom" &&
+			(values.masterDNSMode === "TCP" || values.masterDNSExternalSocks);
 		if (usesForward && !values.masterDNSForwardIP.trim()) {
 			errors.masterDNSForwardIP = "Forward address is required.";
 		}
@@ -1444,6 +1468,32 @@ export const validateInboundFormFields = (
 			errors.soarMemoryLimit = "Use at least 64 MB or leave empty.";
 		}
 	}
+	if (isDNSTunnel(values.protocol) && values.protocol !== "soar") {
+		const master = isMasterDNSCore(values.protocol);
+		const needsUsers =
+			values.dnsMethod === "ssh" || (values.dnsMethod === "socks5" && !master);
+		if (needsUsers) {
+			const names = new Set<string>();
+			if (!values.dnsUsers.length) {
+				errors.dnsUsers = "Add at least one user.";
+			}
+			for (const user of values.dnsUsers) {
+				if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(user.username.trim())) {
+					errors.dnsUsers =
+						"Usernames use lowercase letters, digits, _ and -, up to 32 characters.";
+				} else if (names.has(user.username.trim())) {
+					errors.dnsUsers = "A username is listed twice.";
+				}
+				names.add(user.username.trim());
+				if (!user.password || /[\r\n]/.test(user.password)) {
+					errors.dnsUsers = "Every user needs a password on one line.";
+				}
+			}
+		}
+		if (values.dnsMethod === "xray" && !values.dnsXrayInbound) {
+			errors.dnsXrayInbound = "Choose the local Xray inbound.";
+		}
+	}
 	if (isForwardTunnel(values.protocol)) {
 		if (
 			!values.vayDNSDomain.split(",").every(isHostname) ||
@@ -1451,16 +1501,9 @@ export const validateInboundFormFields = (
 		) {
 			errors.vayDNSDomain = "A delegated DNS domain is required.";
 		}
-		if (values.vayDNSUpstreamMode === "custom") {
+		if (values.dnsMethod === "custom") {
 			if (!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(values.vayDNSUpstream.trim())) {
 				errors.vayDNSUpstream = "Proxy address must be host:port.";
-			}
-		} else {
-			if (!values.vayDNSUsername) {
-				errors.vayDNSUsername = "Proxy username is required.";
-			}
-			if (!values.vayDNSPassword) {
-				errors.vayDNSPassword = "Proxy password is required.";
 			}
 		}
 		const mtuError = isKeyTunnel(values.protocol)
@@ -2539,10 +2582,10 @@ export const createDefaultInboundForm = (
 	masterDNSExtra: "",
 	vayDNSDomain: "",
 	...vayDNSKeys(),
-	vayDNSUpstreamMode: "builtin",
+	dnsMethod: "socks5",
+	dnsUsers: [newDNSUser()],
+	dnsXrayInbound: "",
 	vayDNSUpstream: "",
-	vayDNSUsername: `rb-${randomLowerAndNum(8)}`,
-	vayDNSPassword: randomLowerAndNum(24),
 	vayDNSMTU: "1232",
 	vayDNSLogLevel: "warning",
 	vayDNSDnsttCompat: false,
@@ -3177,10 +3220,23 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 		vayDNSDomain: settings.domain ?? base.vayDNSDomain,
 		vayDNSPrivateKey: settings.private_key ?? base.vayDNSPrivateKey,
 		vayDNSPublicKey: settings.public_key ?? base.vayDNSPublicKey,
-		vayDNSUpstreamMode: settings.upstream_mode ?? base.vayDNSUpstreamMode,
+		dnsMethod:
+			settings.method ??
+			(settings.upstream_mode === "custom" ||
+			settings.protocol_type === "TCP" ||
+			settings.external_socks5
+				? "custom"
+				: "socks5"),
+		dnsUsers: Array.isArray(settings.users)
+			? settings.users.map((user: { username?: string; password?: string }) => ({
+					username: user.username ?? "",
+					password: user.password ?? "",
+				}))
+			: settings.username
+				? [{ username: settings.username, password: settings.password ?? "" }]
+				: base.dnsUsers,
+		dnsXrayInbound: settings.xray_inbound ?? base.dnsXrayInbound,
 		vayDNSUpstream: settings.upstream ?? base.vayDNSUpstream,
-		vayDNSUsername: settings.username ?? base.vayDNSUsername,
-		vayDNSPassword: settings.password ?? base.vayDNSPassword,
 		vayDNSMTU: toInputValue(settings.mtu ?? base.vayDNSMTU),
 		vayDNSLogLevel: settings.log_level ?? base.vayDNSLogLevel,
 		vayDNSDnsttCompat: Boolean(settings.dnstt_compat ?? base.vayDNSDnsttCompat),
@@ -5144,13 +5200,7 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.domain = values.vayDNSDomain.trim().toLowerCase();
 			base.private_key = values.vayDNSPrivateKey;
 			base.public_key = values.vayDNSPublicKey;
-			base.upstream_mode = values.vayDNSUpstreamMode;
-			if (values.vayDNSUpstreamMode === "custom") {
-				base.upstream = values.vayDNSUpstream.trim();
-			} else {
-				base.username = values.vayDNSUsername;
-				base.password = values.vayDNSPassword;
-			}
+			applyDNSMethod(base, values);
 			base.mtu = parseOptionalNumber(values.vayDNSMTU);
 			if (values.protocol === "vaydns") {
 				base.log_level = values.vayDNSLogLevel;
@@ -5162,13 +5212,7 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			break;
 		case "slipstream":
 			base.domain = values.vayDNSDomain.trim().toLowerCase();
-			base.upstream_mode = values.vayDNSUpstreamMode;
-			if (values.vayDNSUpstreamMode === "custom") {
-				base.upstream = values.vayDNSUpstream.trim();
-			} else {
-				base.username = values.vayDNSUsername;
-				base.password = values.vayDNSPassword;
-			}
+			applyDNSMethod(base, values);
 			base.certificate = values.slipstreamCertificate.trim() || undefined;
 			base.certificate_key =
 				values.slipstreamCertificateKey.trim() || undefined;
@@ -5196,16 +5240,22 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.domain = values.masterDNSDomain.trim().toLowerCase();
 			base.encryption_method = Number(values.masterDNSEncryption);
 			base.encryption_key = values.masterDNSKey.trim();
-			base.protocol_type = values.masterDNSMode;
-			base.external_socks5 =
-				values.masterDNSMode === "SOCKS5" && values.masterDNSExternalSocks;
-			if (values.masterDNSMode === "TCP" || base.external_socks5) {
-				base.forward_ip = values.masterDNSForwardIP.trim();
-				base.forward_port = Number(values.masterDNSForwardPort);
-			}
-			if (base.external_socks5 && values.masterDNSSocksUser) {
-				base.socks5_user = values.masterDNSSocksUser;
-				base.socks5_pass = values.masterDNSSocksPass;
+			applyDNSMethod(base, values);
+			if (values.dnsMethod === "custom") {
+				base.protocol_type = values.masterDNSMode;
+				base.external_socks5 =
+					values.masterDNSMode === "SOCKS5" && values.masterDNSExternalSocks;
+				if (values.masterDNSMode === "TCP" || base.external_socks5) {
+					base.forward_ip = values.masterDNSForwardIP.trim();
+					base.forward_port = Number(values.masterDNSForwardPort);
+				}
+				if (base.external_socks5 && values.masterDNSSocksUser) {
+					base.socks5_user = values.masterDNSSocksUser;
+					base.socks5_pass = values.masterDNSSocksPass;
+				}
+			} else {
+				base.protocol_type = "SOCKS5";
+				base.external_socks5 = false;
 			}
 			base.dns_upstreams = values.masterDNSUpstreams
 				.split(",")

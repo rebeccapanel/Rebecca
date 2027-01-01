@@ -47,6 +47,7 @@ import { useTranslation } from "react-i18next";
 import { canViewEntityNotes, type EntityNote } from "components/EntityNotePanel";
 import useGetUser from "hooks/useGetUser";
 import { fetch as apiFetch } from "service/http";
+import { DNSMethodFields } from "./DNSMethodFields";
 import { DNSTunnelLinks } from "./DNSTunnelLinks";
 import {
 	generateAnyConnectSelfSigned,
@@ -2612,7 +2613,9 @@ export const InboundFormModal: FC<Props> = ({
 														<FieldError>{fieldValidationErrors.masterDNSKey}</FieldError>
 													</FormControl>
 												</div>
+											<DNSMethodFields form={form} protocol={currentProtocol} errors={fieldValidationErrors} existingInbounds={existingInbounds} />
 											<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+												{formValues.dnsMethod === "custom" && (
 												<FormControl>
 													<FormLabel helpKey="inbounds.masterdns.modeHelp">{t("inbounds.masterdns.mode")}</FormLabel>
 													<SearchableTagSelect
@@ -2622,13 +2625,14 @@ export const InboundFormModal: FC<Props> = ({
 														onChange={(value) => form.setValue("masterDNSMode", String(value), { shouldDirty: true, shouldValidate: true })}
 													/>
 												</FormControl>
-												{formValues.masterDNSMode === "SOCKS5" && (
+												)}
+												{formValues.dnsMethod === "custom" && formValues.masterDNSMode === "SOCKS5" && (
 													<FormControl className="flex items-center">
 														<FormLabel className="mb-0" helpKey="inbounds.masterdns.externalSocksHelp">{t("inbounds.masterdns.externalSocks")}</FormLabel>
 														<Controller control={control} name="masterDNSExternalSocks" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
 													</FormControl>
 												)}
-												{(formValues.masterDNSMode === "TCP" || formValues.masterDNSExternalSocks) && (
+												{formValues.dnsMethod === "custom" && (formValues.masterDNSMode === "TCP" || formValues.masterDNSExternalSocks) && (
 													<>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardIP)}>
 															<FormLabel helpKey="inbounds.masterdns.forwardIPHelp">{t("inbounds.masterdns.forwardIP")}</FormLabel>
@@ -2642,7 +2646,7 @@ export const InboundFormModal: FC<Props> = ({
 														</FormControl>
 													</>
 												)}
-												{formValues.masterDNSMode === "SOCKS5" && formValues.masterDNSExternalSocks && (
+												{formValues.dnsMethod === "custom" && formValues.masterDNSMode === "SOCKS5" && formValues.masterDNSExternalSocks && (
 													<>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksUser)}>
 															<FormLabel helpKey="inbounds.masterdns.socksUserHelp">{t("inbounds.masterdns.socksUser")}</FormLabel>
@@ -2780,35 +2784,9 @@ export const InboundFormModal: FC<Props> = ({
 														</div>
 													</FormControl>
 )}
-													<FormControl>
-														<FormLabel helpKey="inbounds.vaydns.proxyHelp">{t("inbounds.vaydns.proxy")}</FormLabel>
-														<SearchableTagSelect
-															value={formValues.vayDNSUpstreamMode}
-															options={[{ value: "builtin", label: t("inbounds.vaydns.builtin") }, { value: "custom", label: t("inbounds.vaydns.custom") }]}
-															placeholder={t("inbounds.vaydns.proxy")}
-															onChange={(value) => form.setValue("vayDNSUpstreamMode", String(value), { shouldDirty: true, shouldValidate: true })}
-														/>
-													</FormControl>
-													{formValues.vayDNSUpstreamMode === "custom" ? (
-														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSUpstream)}>
-															<FormLabel helpKey="inbounds.vaydns.upstreamHelp">{t("inbounds.vaydns.upstream")}</FormLabel>
-															<Input {...register("vayDNSUpstream")} placeholder="127.0.0.1:1080" />
-															<FieldError>{fieldValidationErrors.vayDNSUpstream}</FieldError>
-														</FormControl>
-													) : (
-														<>
-															<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSUsername)}>
-																<FormLabel helpKey="inbounds.vaydns.usernameHelp">{t("inbounds.vaydns.username")}</FormLabel>
-																<Input {...register("vayDNSUsername")} />
-																<FieldError>{fieldValidationErrors.vayDNSUsername}</FieldError>
-															</FormControl>
-															<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSPassword)}>
-																<FormLabel helpKey="inbounds.vaydns.passwordHelp">{t("inbounds.vaydns.password")}</FormLabel>
-																<Input {...register("vayDNSPassword")} />
-																<FieldError>{fieldValidationErrors.vayDNSPassword}</FieldError>
-															</FormControl>
-														</>
-													)}
+													</div>
+												<DNSMethodFields form={form} protocol={currentProtocol} errors={fieldValidationErrors} existingInbounds={existingInbounds} />
+												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 													{isKeyTunnel(currentProtocol) && (
 <FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSMTU)}>
 														<FormLabel helpKey={`inbounds.${currentProtocol}.mtuHelp`}>{t("inbounds.vaydns.mtu")}</FormLabel>

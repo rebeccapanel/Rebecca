@@ -395,7 +395,12 @@ MasterDNS, CottenDNS, VayDNS, dnstt, Slipstream and Soar carry traffic inside DN
 Every option has its own field with an info icon. Common ones:
 
 - **Tunnel domain** — the delegated domain; several domains separated by commas where the protocol allows it.
-- **Proxy behind the tunnel** — **Built-in SOCKS5** (the node runs a proxy and you set a username and password) or **Custom address** (`host:port` as seen from the node, for example an SSH port `127.0.0.1:22` or your own proxy).
+- **Proxy behind the tunnel** — the **Method** decides what the tunnel connects to, and the node sets it up for you:
+  - **Built-in SOCKS5 with users** (dnstt, VayDNS, Slipstream) — the node runs a SOCKS5 proxy with the users you list. MasterDNS and CottenDNS use the proxy of the core itself, without users.
+  - **SSH** — the node creates restricted system users (no shell, forwarding only), adds a `Match Group` block to `sshd_config`, validates it with `sshd -t` and reloads SSH; it reverts the file if SSH rejects it. These users can only sign in from the node itself, so they work through the tunnel and not over the public SSH port. OpenSSH must be installed on the node. Removing the inbound removes the users and the block. Client links use the SlipNet `…_ssh` profiles.
+  - **Local Xray inbound** — pick a SOCKS or Mixed inbound on the same node. Tunnel traffic goes into it, so Xray routing and outbounds apply, and users log in with that inbound's accounts.
+  - **Custom address** — `host:port` as seen from the node, for example `127.0.0.1:22` or your own proxy. MasterDNS and CottenDNS keep their TCP and external SOCKS5 options here.
+  - **Users** — one username and password per line; each user gets their own client link. Usage per user is not recorded.
 - **Keys** — a generate button creates a new key pair; old client configs stop working after that. For Soar the key pair is created by the panel.
 - **Soar options** — allowed destination ports (`80,443` by default or `any`), maximum sessions, memory limit, DNS over TCP, debug log, and **Who may connect**: everyone, only resolvers in Iran, or Iran plus well-known public resolvers. The node downloads the address lists from RIPEstat, Google and Cloudflare, refreshes them daily, and allows everyone until the first download succeeds.
 - **Extra server options** (MasterDNS, CottenDNS, VayDNS) — one `KEY = value` per line for settings that have no field; keys that have their own field are rejected.

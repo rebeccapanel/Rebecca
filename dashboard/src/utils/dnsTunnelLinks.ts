@@ -6,9 +6,8 @@ export type DNSTunnelLinkInput = {
 	masterDNSEncryption: string;
 	publicKey: string;
 	soarPublicKey: string;
-	username: string;
-	password: string;
-	builtinProxy: boolean;
+	method: string;
+	login?: { username: string; password: string };
 	dnsttCompat: boolean;
 	recordType: string;
 	idleTimeout: string;
@@ -102,13 +101,18 @@ const slipNetLink = (
 	for (const [index, value] of Object.entries(slipNetDefaults)) {
 		set(Number(index), value);
 	}
-	set(1, type);
+	const ssh = input.method === "ssh" && Boolean(input.login);
+	set(1, ssh ? `${type}_ssh` : type);
 	set(2, name);
 	set(3, domain);
 	if (type !== "ss") set(11, input.publicKey);
-	if (input.builtinProxy) {
-		set(12, input.username);
-		set(13, input.password);
+	if (input.login && ssh) {
+		set(14, "1");
+		set(15, input.login.username);
+		set(16, input.login.password);
+	} else if (input.login && input.method === "socks5") {
+		set(12, input.login.username);
+		set(13, input.login.password);
 	}
 	if (type === "vaydns") {
 		set(41, input.dnsttCompat ? "1" : "0");
