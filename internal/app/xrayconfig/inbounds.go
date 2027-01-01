@@ -182,6 +182,9 @@ func (r Repository) CreateInbound(ctx context.Context, payload map[string]any) (
 		return InboundMutationResult{}, err
 	}
 	tag := jsonvalue.String(inbound["tag"])
+	if err := validateDNSTunnelTargets(inbound, targetIDs); err != nil {
+		return InboundMutationResult{}, err
+	}
 
 	tx, err := r.beginConfigWrite(ctx)
 	if err != nil {
@@ -280,6 +283,9 @@ func (r Repository) UpdateInbound(ctx context.Context, tag string, payload map[s
 		return InboundMutationResult{}, err
 	}
 	if err := r.ensureSingleL2TPInboundTx(ctx, tx, inbound, tag); err != nil {
+		return InboundMutationResult{}, err
+	}
+	if err := validateDNSTunnelTargets(inbound, targetIDs); err != nil {
 		return InboundMutationResult{}, err
 	}
 	targetSet := make(map[string]bool, len(targetIDs))
@@ -916,6 +922,9 @@ func validatePortAvailable(config map[string]any, inbound map[string]any, skipTa
 	for _, existing := range listOfMaps(config["inbounds"]) {
 		tag := jsonvalue.String(existing["tag"])
 		if skipTag != "" && tag == skipTag {
+			continue
+		}
+		if isDNSTunnelProtocol(jsonvalue.String(inbound["protocol"])) && isDNSTunnelProtocol(jsonvalue.String(existing["protocol"])) {
 			continue
 		}
 		for _, existingPort := range inboundRuntimePorts(existing) {

@@ -27,6 +27,8 @@ import {
 import { SearchableTagSelect } from "./common/SearchableTagSelect";
 
 type FinalMaskEditorProps = {
+	/** Full outbound JSON has no inherited host layers to filter. */
+	standalone?: boolean;
 	value: FinalMaskObject | null;
 	onChange: (value: FinalMaskObject | null) => void;
 	capabilities: FinalMaskCapabilities;
@@ -1675,6 +1677,7 @@ const QuicParamsEditor: FC<{
 };
 
 export const FinalMaskEditor: FC<FinalMaskEditorProps> = ({
+	standalone = false,
 	value,
 	onChange,
 	capabilities,
@@ -1682,7 +1685,7 @@ export const FinalMaskEditor: FC<FinalMaskEditorProps> = ({
 	const { t } = useTranslation();
 	if (!capabilities.supported) return null;
 	const client = capabilities.client;
-	const current = (client ? sanitizeFinalMask(value, capabilities) : value) ?? {};
+	const current = (client && !standalone ? sanitizeFinalMask(value, capabilities) : value) ?? {};
 	const hasExclusiveUdp = Array.isArray(current.udp)
 		? current.udp.some((layer) => isFirstUdpMask(layer.type, client))
 		: false;

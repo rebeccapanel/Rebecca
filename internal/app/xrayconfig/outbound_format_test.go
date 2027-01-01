@@ -86,3 +86,54 @@ func TestPortableClientOutbound(t *testing.T) {
 		t.Fatalf("unprotected public outbound must keep its format: %#v", plain)
 	}
 }
+
+func TestFlatEndpointsOnLegacyCores(t *testing.T) {
+	for _, p := range []string{"vless", "vmess", "http", "socks", "trojan", "shadowsocks"} {
+		t.Run(p, func(t *testing.T) {
+			raw := "[" + `{"protocol":"` + p + `","settings":{"address":"localhost","port":443,"level":2,"email":"a@b","user":"u","pass":"p","id":"u","password":"p","headers":{"X":"1"}}}` + "]"
+			old := AdaptOutboundsJSON(raw, "25.8.29")
+			if !strings.Contains(old, "\""+nestedOutboundKey(p)+"\"") {
+				t.Fatal(old)
+			}
+			restored := AdaptOutboundsJSON(old, "26.12.22")
+			for _, field := range []string{`"address":"localhost"`, `"port":443`, `"email":"a@b"`, `"level":2`, `"headers":{"X":"1"}`} {
+				if !strings.Contains(restored, field) {
+					t.Fatal(restored)
+				}
+			}
+			if strings.Contains(AdaptOutboundsJSON(raw, "25.10.15"), "\""+nestedOutboundKey(p)+"\"") {
+				t.Fatal("unnecessary downgrade")
+			}
+		})
+	}
+}
+func TestOutboundVersionIsolation(t *testing.T) {
+	payload := formatPayload(t, `{"outbounds":[{"protocol":"direct","tag":"d","settings":{"firewall":[{"action":"block","delay":"5-15"}]}}]}`)
+	old, _ := firstOutbound(t, payload, "26.9.30")
+	if !strings.Contains(old, `"finalRules"`) || !strings.Contains(old, `"blockDelay":"5-15"`) {
+		t.Fatal(old)
+	}
+	modern, _ := firstOutbound(t, payload, "26.12.22")
+	if !strings.Contains(modern, `"firewall"`) || strings.Contains(modern, "blockDelay") {
+		t.Fatal(modern)
+	}
+	_, warning := firstOutbound(t, payload, "25.8.29")
+	if !strings.Contains(warning, "firewall rules") {
+		t.Fatal(warning)
+	}
+}
+func TestOutboundConstraints(t *testing.T) {
+	for _, raw := range []string{
+		`{"protocol":"dns","settings":{"rules":[{"action":"drop","rCode":65536}]}}`,
+		`{"protocol":"dns","settings":{"rules":{} }}`,
+		`{"protocol":"freedom","settings":{"firewall":[{"action":"allow","delay":4}]}}`,
+		`{"protocol":"masque","settings":{"port":0}}`,
+		`{"protocol":"vless","settings":{"multiplex":{"maxInnerConns":32768}}}`,
+		`{"protocol":"vmess","streamSettings":{"method":"xdrive"}}`,
+		`{"protocol":"http","streamSettings":{"network":"masque"}}`,
+	} {
+		if err := validateExecutableOutbound(formatPayload(t, raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

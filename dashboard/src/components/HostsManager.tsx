@@ -26,7 +26,7 @@ import { FieldHint } from "components/ui/field-hint";
 import { FormField } from "components/ui/form-field";
 import { OverviewBand } from "components/ui/overview-band";
 import { SegmentedControl } from "components/ui/segmented-control";
-import { tlsAlpnOptions } from "utils/inbounds";
+import { isDNSTunnel, tlsAlpnOptions } from "utils/inbounds";
 import { Input as UiInput } from "components/ui/input";
 import { Badge as UiBadge } from "components/ui/badge";
 import { Switch as UiSwitch } from "components/ui/switch";
@@ -1604,7 +1604,7 @@ export const HostsManager: FC = () => {
 		const options: InboundOption[] = [];
 		inbounds.forEach((list) => {
 			list.forEach((inbound) => {
-				if (["mtproto", "web"].includes(inbound.protocol.toLowerCase())) {
+				if (["mtproto", "web"].includes(inbound.protocol.toLowerCase()) || isDNSTunnel(inbound.protocol.toLowerCase())) {
 					return;
 				}
 				const network = normalizeHostNetwork(inbound.method || inbound.network);

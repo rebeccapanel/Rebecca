@@ -32,9 +32,15 @@ var proxyProtocols = map[string]struct{}{
 }
 
 var auxiliaryInboundProtocols = map[string]struct{}{
-	"ssh":     {},
-	"mtproto": {},
-	"web":     {},
+	"ssh":        {},
+	"mtproto":    {},
+	"web":        {},
+	"masterdns":  {},
+	"vaydns":     {},
+	"dnstt":      {},
+	"cottendns":  {},
+	"slipstream": {},
+	"soar":       {},
 }
 
 var virtualTunnelProtocols = map[string]struct{}{
@@ -202,7 +208,7 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 	atLeast261010, _ := xrayVersionAtLeast(coreVersion, 26, 10, 10)
 	atLeast261017, _ := xrayVersionAtLeast(coreVersion, 26, 10, 17)
 	useSessionIDFields := atLeast26622
-	flatOutbounds := UsesFlatOutbounds(coreVersion)
+	var outboundWarnings []string
 	var multiEndpointTags, unsupportedMuxTags []string
 	skippedLocalOSRules := 0
 	var droppedMasqueTags []string
@@ -319,7 +325,7 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 		if atLeast26930 && normalizeXDNSFinalMaskForXrayVersion(stream, false, atLeast261010) {
 			xdnsAdaptedTags = append(xdnsAdaptedTags, label)
 		}
-		if !atLeast2698 && strings.EqualFold(jsonvalue.String(outbound["protocol"]), "blackhole") {
+		if !atLeast2698 && oneOf(strings.ToLower(jsonvalue.String(outbound["protocol"])), "blackhole", "block") {
 			response := mapValue(mapValue(outbound["settings"])["response"])
 			if strings.EqualFold(jsonvalue.String(response["type"]), "custom") {
 				response["type"] = "none"
@@ -376,14 +382,15 @@ func NormalizePayloadForXrayVersion(payload map[string]any, coreVersion string) 
 		case fragmentUnknownVersion:
 			unknownFragmentTags = append(unknownFragmentTags, label)
 		}
-		switch adaptOutboundFormat(outbound, flatOutbounds) {
+		outboundWarnings = append(outboundWarnings, outboundVersionWarnings(outbound, coreVersion, label)...)
+		switch adaptOutboundForVersion(outbound, coreVersion) {
 		case outboundFormatMultipleEndpoints:
 			multiEndpointTags = append(multiEndpointTags, label)
 		case outboundFormatMuxUnsupported:
 			unsupportedMuxTags = append(unsupportedMuxTags, label)
 		}
 	}
-	warnings := make([]string, 0, 12)
+	warnings := outboundWarnings
 	if len(multiEndpointTags) > 0 {
 		warnings = append(warnings, fmt.Sprintf("Xray after 26.11.9 accepts one server and one user per outbound; split these outbounds: %s", strings.Join(multiEndpointTags, ", ")))
 	}
@@ -552,7 +559,7 @@ func normalizeModernOutbound(outbound map[string]any) bool {
 		delete(outbound, "proxySettings")
 		changed = true
 	}
-	if strings.EqualFold(jsonvalue.String(outbound["protocol"]), "freedom") {
+	if oneOf(strings.ToLower(jsonvalue.String(outbound["protocol"])), "freedom", "direct") {
 		if _, ok := sockopt["addressPortStrategy"]; ok {
 			delete(sockopt, "addressPortStrategy")
 			changed = true
@@ -1650,6 +1657,9 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
+	if err := validateDNSTunnelConflicts(c.raw); err != nil {
+		return err
+	}
 
 	seenOutboundTags := map[string]struct{}{}
 	for _, outbound := range outbounds {
@@ -1766,6 +1776,18 @@ func validateAuxiliaryInbound(tag, protocol string, inbound map[string]any) erro
 	}
 	settings := mapValue(inbound["settings"])
 	switch protocol {
+	case MasterDNSProtocol:
+		return validateMasterDNSSettings(tag, port, settings)
+	case CottenDNSProtocol:
+		return validateDNSCoreSettings(tag, port, settings, true)
+	case SlipstreamProtocol:
+		return validateSlipstreamSettings(tag, port, settings)
+	case SoarProtocol:
+		return validateSoarSettings(tag, port, settings)
+	case DNSTTProtocol:
+		return validateDNSTTSettings(tag, port, settings)
+	case VayDNSProtocol:
+		return validateVayDNSSettings(tag, port, settings)
 	case "ssh":
 		limit := jsonvalue.Int(settings["user_limit"])
 		if limit < 0 || limit > 64 {

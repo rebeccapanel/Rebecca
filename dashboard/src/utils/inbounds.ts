@@ -33,6 +33,12 @@ export type Protocol =
 	| "ssh"
 	| "mtproto"
 	| "web"
+	| "masterdns"
+	| "cottendns"
+	| "vaydns"
+	| "dnstt"
+	| "slipstream"
+	| "soar"
 	| "openvpn"
 	| "wireguard"
 	| "amneziawg"
@@ -237,6 +243,58 @@ export type InboundFormValues = {
 	webACMEEmail: string;
 	webSecret: string;
 	webSiteUpstream: string;
+	masterDNSDomain: string;
+	masterDNSEncryption: string;
+	masterDNSKey: string;
+	masterDNSMode: string;
+	masterDNSForwardIP: string;
+	masterDNSForwardPort: string;
+	masterDNSExternalSocks: boolean;
+	masterDNSSocksUser: string;
+	masterDNSSocksPass: string;
+	masterDNSUpstreams: string;
+	masterDNSUpload: string[];
+	masterDNSDownload: string[];
+	masterDNSMaxSessions: string;
+	masterDNSMaxStreams: string;
+	masterDNSLogLevel: string;
+	masterDNSExtra: string;
+	vayDNSDomain: string;
+	vayDNSPrivateKey: string;
+	vayDNSPublicKey: string;
+	vayDNSUpstreamMode: string;
+	vayDNSUpstream: string;
+	vayDNSUsername: string;
+	vayDNSPassword: string;
+	vayDNSMTU: string;
+	vayDNSLogLevel: string;
+	vayDNSDnsttCompat: boolean;
+	vayDNSIdleTimeout: string;
+	vayDNSKeepalive: string;
+	vayDNSMaxSilentMemory: string;
+	vayDNSQueueSize: string;
+	vayDNSKCPWindow: string;
+	vayDNSQueueOverflow: string;
+	vayDNSClientIDSize: string;
+	vayDNSRecordType: string;
+	vayDNSFallback: string;
+	vayDNSTCP: boolean;
+	cottenAdvertiseDomains: string;
+	cottenZoneNS: string;
+	cottenFECDownload: boolean;
+	cottenTCP: boolean;
+	slipstreamCertificate: string;
+	slipstreamCertificateKey: string;
+	slipstreamMaxConnections: string;
+	slipstreamIdleTimeout: string;
+	soarPrivateKey: string;
+	soarPublicKey: string;
+	soarAllowPorts: string;
+	soarMaxSessions: string;
+	soarMemoryLimit: string;
+	soarAccess: string;
+	soarTCP: boolean;
+	soarVerbose: boolean;
 
 	// sniffing
 	sniffingEnabled: boolean;
@@ -628,6 +686,12 @@ export const protocolOptions: Protocol[] = [
 	"ssh",
 	"mtproto",
 	"web",
+	"masterdns",
+	"cottendns",
+	"vaydns",
+	"dnstt",
+	"slipstream",
+	"soar",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -658,7 +722,8 @@ export const HOSTLESS_PROTOCOLS: Protocol[] = [
 export const protocolSupportsHosts = (protocol: string): boolean =>
 	!HOSTLESS_PROTOCOLS.includes(protocol as Protocol) &&
 	protocol !== "mtproto" &&
-	protocol !== "web";
+	protocol !== "web" &&
+	!isDNSTunnel(protocol);
 export const shadowsocksNetworkOptions: InboundFormValues["shadowsocksNetwork"][] =
 	["tcp,udp", "tcp", "udp"];
 export const streamNetworks: StreamNetwork[] = [
@@ -752,6 +817,88 @@ const randomPortText = (): string => {
 	return "443";
 };
 
+const masterDNSKeyLength = (method: string): number => {
+	if (method === "3") return 16;
+	if (method === "4") return 24;
+	return 32;
+};
+
+export const generateMasterDNSKey = (method: string): string =>
+	randomHex(masterDNSKeyLength(method) / 2);
+
+export const isKeyTunnel = (protocol: string): boolean =>
+	protocol === "vaydns" || protocol === "dnstt";
+
+export const isMasterDNSCore = (protocol: string): boolean =>
+	protocol === "masterdns" || protocol === "cottendns";
+
+export const isForwardTunnel = (protocol: string): boolean =>
+	isKeyTunnel(protocol) || protocol === "slipstream";
+
+export const DNS_TUNNEL_PROTOCOLS = [
+	"masterdns",
+	"cottendns",
+	"vaydns",
+	"dnstt",
+	"slipstream",
+	"soar",
+];
+
+export const isDNSTunnel = (protocol: string): boolean =>
+	DNS_TUNNEL_PROTOCOLS.includes(protocol);
+
+const splitList = (value: string): string[] =>
+	value
+		.split(",")
+		.map((item) => item.trim().toLowerCase())
+		.filter(Boolean);
+
+const isHostname = (value: string): boolean =>
+	/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(value.trim());
+
+const base64ToHex = (value: string): string =>
+	Array.from(atob(value), (char) =>
+		char.charCodeAt(0).toString(16).padStart(2, "0"),
+	).join("");
+
+const VAYDNS_FLAGS = [
+	["idle-timeout", "vayDNSIdleTimeout"],
+	["keepalive", "vayDNSKeepalive"],
+	["max-silent-memory", "vayDNSMaxSilentMemory"],
+	["queue-size", "vayDNSQueueSize"],
+	["kcp-window-size", "vayDNSKCPWindow"],
+	["queue-overflow", "vayDNSQueueOverflow"],
+	["clientid-size", "vayDNSClientIDSize"],
+	["record-type", "vayDNSRecordType"],
+] as const;
+
+type VayDNSFlagValues = Record<(typeof VAYDNS_FLAGS)[number][1], string>;
+
+const parseVayDNSFlags = (options: unknown): VayDNSFlagValues => {
+	const lines = new Map(
+		String(options ?? "")
+			.split("\n")
+			.map((line) => line.split("=").map((part) => part.trim()))
+			.map(([name, value]) => [name, value ?? ""]),
+	);
+	return Object.fromEntries(
+		VAYDNS_FLAGS.map(([name, field]) => [field, lines.get(name) ?? ""]),
+	) as VayDNSFlagValues;
+};
+
+const buildVayDNSFlags = (values: VayDNSFlagValues): string | undefined =>
+	VAYDNS_FLAGS.filter(([, field]) => values[field].trim())
+		.map(([name, field]) => `${name} = ${values[field].trim()}`)
+		.join("\n") || undefined;
+
+export const vayDNSKeys = () => {
+	const pair = generateWireguardKeypair();
+	return {
+		vayDNSPrivateKey: base64ToHex(pair.privateKey),
+		vayDNSPublicKey: base64ToHex(pair.publicKey),
+	};
+};
+
 const defaultPortText = (protocol: Protocol): string => {
 	if (protocol === "l2tp") return "1701";
 	if (protocol === "pptp") return "1723";
@@ -761,6 +908,7 @@ const defaultPortText = (protocol: Protocol): string => {
 	if (protocol === "amneziawg") return "51820";
 	if (protocol === "gre") return "47";
 	if (protocol === "web") return "443";
+	if (isDNSTunnel(protocol)) return "53";
 	return randomPortText();
 };
 
@@ -849,6 +997,12 @@ const ASCII_TAG_PROTOCOLS = new Set([
 	"ssh",
 	"mtproto",
 	"web",
+	"masterdns",
+	"cottendns",
+	"vaydns",
+	"dnstt",
+	"slipstream",
+	"soar",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -1209,6 +1363,164 @@ export const validateInboundFormFields = (
 			1_000_000,
 		);
 		if (maxConnectionsError) errors.mtMaxConnections = maxConnectionsError;
+	}
+	if (isDNSTunnel(values.protocol) && values.port !== "53") {
+		errors.port = "DNS tunnels require port 53.";
+	}
+	if (isMasterDNSCore(values.protocol)) {
+		const cotten = values.protocol === "cottendns";
+		if (
+			!values.masterDNSDomain
+				.split(",")
+				.every((domain) =>
+					/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(
+						domain.trim(),
+					),
+				)
+		) {
+			errors.masterDNSDomain = "A delegated DNS domain is required.";
+		}
+		const keyLength = masterDNSKeyLength(values.masterDNSEncryption);
+		const key = values.masterDNSKey.trim();
+		if (key.length !== keyLength || !/^[0-9a-f]+$/i.test(key)) {
+			errors.masterDNSKey = `Key must contain ${keyLength} hexadecimal characters.`;
+		}
+		const usesForward =
+			values.masterDNSMode === "TCP" || values.masterDNSExternalSocks;
+		if (usesForward && !values.masterDNSForwardIP.trim()) {
+			errors.masterDNSForwardIP = "Forward address is required.";
+		}
+		const forwardPort = Number(values.masterDNSForwardPort);
+		if (usesForward && !(forwardPort >= 1 && forwardPort <= 65535)) {
+			errors.masterDNSForwardPort = "Forward port is required.";
+		}
+		const sessionsError = validateIntegerRange(
+			values.masterDNSMaxSessions,
+			"Maximum sessions",
+			1,
+			cotten ? 65535 : 255,
+		);
+		if (sessionsError) errors.masterDNSMaxSessions = sessionsError;
+		const streamsError = validateIntegerRange(
+			values.masterDNSMaxStreams,
+			"Streams per session",
+			cotten ? 16 : 1,
+			cotten ? 65535 : 1_000_000,
+		);
+		if (streamsError) errors.masterDNSMaxStreams = streamsError;
+		if (cotten) {
+			for (const field of ["cottenAdvertiseDomains", "cottenZoneNS"] as const) {
+				if (!splitList(values[field]).every(isHostname)) {
+					errors[field] = "Use domain names separated by commas.";
+				}
+			}
+		}
+	}
+	if (values.protocol === "soar") {
+		if (!isHostname(values.vayDNSDomain)) {
+			errors.vayDNSDomain = "A delegated DNS domain is required.";
+		}
+		if (!values.soarPrivateKey) {
+			errors.soarPublicKey = "Generate a key pair.";
+		}
+		const ports = values.soarAllowPorts.replace(/\s/g, "");
+		if (
+			ports &&
+			ports !== "any" &&
+			!ports.split(",").every((port) => Number(port) >= 1 && Number(port) <= 65535)
+		) {
+			errors.soarAllowPorts = "Use any or a list of ports.";
+		}
+		if (values.soarMaxSessions.trim()) {
+			const error = validateIntegerRange(
+				values.soarMaxSessions,
+				"Maximum sessions",
+				1,
+				32768,
+			);
+			if (error) errors.soarMaxSessions = error;
+		}
+		if (values.soarMemoryLimit.trim() && !(Number(values.soarMemoryLimit) >= 64)) {
+			errors.soarMemoryLimit = "Use at least 64 MB or leave empty.";
+		}
+	}
+	if (isForwardTunnel(values.protocol)) {
+		if (
+			!values.vayDNSDomain.split(",").every(isHostname) ||
+			(values.protocol === "dnstt" && values.vayDNSDomain.includes(","))
+		) {
+			errors.vayDNSDomain = "A delegated DNS domain is required.";
+		}
+		if (values.vayDNSUpstreamMode === "custom") {
+			if (!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(values.vayDNSUpstream.trim())) {
+				errors.vayDNSUpstream = "Proxy address must be host:port.";
+			}
+		} else {
+			if (!values.vayDNSUsername) {
+				errors.vayDNSUsername = "Proxy username is required.";
+			}
+			if (!values.vayDNSPassword) {
+				errors.vayDNSPassword = "Proxy password is required.";
+			}
+		}
+		const mtuError = isKeyTunnel(values.protocol)
+			? validateIntegerRange(
+					values.vayDNSMTU,
+					"MTU",
+					values.protocol === "dnstt" ? 512 : 377,
+					4096,
+				)
+			: undefined;
+		if (mtuError) errors.vayDNSMTU = mtuError;
+	}
+	if (values.protocol === "slipstream") {
+		if (
+			Boolean(values.slipstreamCertificate.trim()) !==
+			Boolean(values.slipstreamCertificateKey.trim())
+		) {
+			errors.slipstreamCertificateKey = "Set both certificate and key or neither.";
+		}
+		for (const field of ["slipstreamMaxConnections", "slipstreamIdleTimeout"] as const) {
+			if (values[field].trim() && !/^\d+$/.test(values[field].trim())) {
+				errors[field] = "Use a whole number.";
+			}
+		}
+	}
+	if (values.protocol === "vaydns" || values.protocol === "slipstream") {
+		const fallback = values.vayDNSFallback.trim();
+		if (
+			fallback &&
+			!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(fallback)
+		) {
+			errors.vayDNSFallback = "Fallback address must be host:port.";
+		}
+	}
+	if (values.protocol === "vaydns") {
+		for (const field of ["vayDNSIdleTimeout", "vayDNSKeepalive"] as const) {
+			const value = values[field].trim();
+			if (value && !/^(\d+(ms|s|m|h))+$/.test(value)) {
+				errors[field] = "Use a duration such as 10s or 2m.";
+			}
+		}
+		const memory = values.vayDNSMaxSilentMemory.trim();
+		if (memory && !/^(auto|none|\d+)$/.test(memory)) {
+			errors.vayDNSMaxSilentMemory = "Use auto, none or a size in MB.";
+		}
+		const queue = values.vayDNSQueueSize.trim();
+		if (queue && !(/^\d+$/.test(queue) && Number(queue) >= 32)) {
+			errors.vayDNSQueueSize = "Queue size must be at least 32.";
+		}
+		const window = values.vayDNSKCPWindow.trim();
+		if (
+			window &&
+			!(/^\d+$/.test(window) && Number(window) <= Number(queue || 512))
+		) {
+			errors.vayDNSKCPWindow = "KCP window must not exceed the queue size.";
+		}
+		const idSize = values.vayDNSClientIDSize.trim();
+		if (idSize && !/^[1-9]\d*$/.test(idSize)) {
+			errors.vayDNSClientIDSize = "Client ID size must be a positive number.";
+		}
 	}
 	if (values.protocol === "web") {
 		if (values.port !== "443") {
@@ -2209,6 +2521,57 @@ export const createDefaultInboundForm = (
 	webACMEEmail: "",
 	webSecret: randomHex(),
 	webSiteUpstream: "",
+	masterDNSDomain: "",
+	masterDNSEncryption: "5",
+	masterDNSKey: generateMasterDNSKey("5"),
+	masterDNSMode: "SOCKS5",
+	masterDNSForwardIP: "",
+	masterDNSForwardPort: "",
+	masterDNSExternalSocks: false,
+	masterDNSSocksUser: "",
+	masterDNSSocksPass: "",
+	masterDNSUpstreams: "1.1.1.1:53, 1.0.0.1:53",
+	masterDNSUpload: ["0", "1", "2", "3"],
+	masterDNSDownload: ["0", "1", "2", "3"],
+	masterDNSMaxSessions: "255",
+	masterDNSMaxStreams: "2000",
+	masterDNSLogLevel: "WARN",
+	masterDNSExtra: "",
+	vayDNSDomain: "",
+	...vayDNSKeys(),
+	vayDNSUpstreamMode: "builtin",
+	vayDNSUpstream: "",
+	vayDNSUsername: `rb-${randomLowerAndNum(8)}`,
+	vayDNSPassword: randomLowerAndNum(24),
+	vayDNSMTU: "1232",
+	vayDNSLogLevel: "warning",
+	vayDNSDnsttCompat: false,
+	vayDNSIdleTimeout: "",
+	vayDNSKeepalive: "",
+	vayDNSMaxSilentMemory: "",
+	vayDNSQueueSize: "",
+	vayDNSKCPWindow: "",
+	vayDNSQueueOverflow: "",
+	vayDNSClientIDSize: "",
+	vayDNSRecordType: "",
+	vayDNSFallback: "",
+	vayDNSTCP: true,
+	cottenAdvertiseDomains: "",
+	cottenZoneNS: "",
+	cottenFECDownload: false,
+	cottenTCP: true,
+	slipstreamCertificate: "",
+	slipstreamCertificateKey: "",
+	slipstreamMaxConnections: "",
+	slipstreamIdleTimeout: "",
+	soarPrivateKey: "",
+	soarPublicKey: "",
+	soarAllowPorts: "80,443",
+	soarMaxSessions: "",
+	soarMemoryLimit: "",
+	soarAccess: "",
+	soarTCP: true,
+	soarVerbose: false,
 	sniffingEnabled: supportsSniffing(protocol),
 	sniffingDestinations: ["http", "tls"],
 	sniffingRouteOnly: false,
@@ -2782,6 +3145,76 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 		webACMEEmail: settings.acme_email ?? base.webACMEEmail,
 		webSecret: settings.secret ?? base.webSecret,
 		webSiteUpstream: settings.site_upstream ?? base.webSiteUpstream,
+		masterDNSDomain: settings.domain ?? base.masterDNSDomain,
+		masterDNSEncryption: toInputValue(
+			settings.encryption_method ?? base.masterDNSEncryption,
+		),
+		masterDNSKey: settings.encryption_key ?? base.masterDNSKey,
+		masterDNSMode: settings.protocol_type ?? base.masterDNSMode,
+		masterDNSForwardIP: settings.forward_ip ?? base.masterDNSForwardIP,
+		masterDNSForwardPort: toInputValue(
+			settings.forward_port ?? base.masterDNSForwardPort,
+		),
+		masterDNSExternalSocks: Boolean(
+			settings.external_socks5 ?? base.masterDNSExternalSocks,
+		),
+		masterDNSSocksUser: settings.socks5_user ?? base.masterDNSSocksUser,
+		masterDNSSocksPass: settings.socks5_pass ?? base.masterDNSSocksPass,
+		masterDNSUpstreams:
+			settings.dns_upstreams?.join(", ") ?? base.masterDNSUpstreams,
+		masterDNSUpload:
+			settings.upload_compression?.map(String) ?? base.masterDNSUpload,
+		masterDNSDownload:
+			settings.download_compression?.map(String) ?? base.masterDNSDownload,
+		masterDNSMaxSessions: toInputValue(
+			settings.max_sessions ?? base.masterDNSMaxSessions,
+		),
+		masterDNSMaxStreams: toInputValue(
+			settings.max_streams ?? base.masterDNSMaxStreams,
+		),
+		masterDNSLogLevel: settings.log_level ?? base.masterDNSLogLevel,
+		masterDNSExtra: settings.extra_options ?? base.masterDNSExtra,
+		vayDNSDomain: settings.domain ?? base.vayDNSDomain,
+		vayDNSPrivateKey: settings.private_key ?? base.vayDNSPrivateKey,
+		vayDNSPublicKey: settings.public_key ?? base.vayDNSPublicKey,
+		vayDNSUpstreamMode: settings.upstream_mode ?? base.vayDNSUpstreamMode,
+		vayDNSUpstream: settings.upstream ?? base.vayDNSUpstream,
+		vayDNSUsername: settings.username ?? base.vayDNSUsername,
+		vayDNSPassword: settings.password ?? base.vayDNSPassword,
+		vayDNSMTU: toInputValue(settings.mtu ?? base.vayDNSMTU),
+		vayDNSLogLevel: settings.log_level ?? base.vayDNSLogLevel,
+		vayDNSDnsttCompat: Boolean(settings.dnstt_compat ?? base.vayDNSDnsttCompat),
+		...parseVayDNSFlags(settings.extra_options),
+		vayDNSFallback: settings.fallback ?? base.vayDNSFallback,
+		vayDNSTCP: !settings.disable_tcp,
+		cottenAdvertiseDomains:
+			settings.advertise_domains?.join(", ") ?? base.cottenAdvertiseDomains,
+		cottenZoneNS: settings.zone_ns?.join(", ") ?? base.cottenZoneNS,
+		cottenFECDownload: Boolean(settings.fec_download),
+		cottenTCP: !settings.disable_tcp,
+		slipstreamCertificate: settings.certificate ?? base.slipstreamCertificate,
+		slipstreamCertificateKey:
+			settings.certificate_key ?? base.slipstreamCertificateKey,
+		slipstreamMaxConnections: toInputValue(
+			settings.max_connections ?? base.slipstreamMaxConnections,
+		),
+		slipstreamIdleTimeout: toInputValue(
+			settings.idle_timeout_seconds ?? base.slipstreamIdleTimeout,
+		),
+		soarPrivateKey:
+			raw.protocol === "soar" ? (settings.private_key ?? "") : base.soarPrivateKey,
+		soarPublicKey:
+			raw.protocol === "soar" ? (settings.public_key ?? "") : base.soarPublicKey,
+		soarAllowPorts: settings.allow_ports ?? base.soarAllowPorts,
+		soarMaxSessions: toInputValue(
+			settings.max_sessions ?? base.soarMaxSessions,
+		),
+		soarMemoryLimit: toInputValue(
+			settings.memory_limit_mb ?? base.soarMemoryLimit,
+		),
+		soarAccess: settings.access ?? base.soarAccess,
+		soarTCP: !settings.disable_tcp,
+		soarVerbose: Boolean(settings.verbose),
 		sniffingEnabled: Boolean(sniffing.enabled ?? base.sniffingEnabled),
 		sniffingDestinations:
 			Array.isArray(sniffing.destOverride) && sniffing.destOverride.length
@@ -4706,6 +5139,91 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.secret = values.webSecret.trim();
 			base.site_upstream = values.webSiteUpstream.trim() || undefined;
 			break;
+		case "dnstt":
+		case "vaydns":
+			base.domain = values.vayDNSDomain.trim().toLowerCase();
+			base.private_key = values.vayDNSPrivateKey;
+			base.public_key = values.vayDNSPublicKey;
+			base.upstream_mode = values.vayDNSUpstreamMode;
+			if (values.vayDNSUpstreamMode === "custom") {
+				base.upstream = values.vayDNSUpstream.trim();
+			} else {
+				base.username = values.vayDNSUsername;
+				base.password = values.vayDNSPassword;
+			}
+			base.mtu = parseOptionalNumber(values.vayDNSMTU);
+			if (values.protocol === "vaydns") {
+				base.log_level = values.vayDNSLogLevel;
+				base.dnstt_compat = values.vayDNSDnsttCompat;
+				base.extra_options = buildVayDNSFlags(values);
+				base.fallback = values.vayDNSFallback.trim() || undefined;
+				base.disable_tcp = !values.vayDNSTCP || undefined;
+			}
+			break;
+		case "slipstream":
+			base.domain = values.vayDNSDomain.trim().toLowerCase();
+			base.upstream_mode = values.vayDNSUpstreamMode;
+			if (values.vayDNSUpstreamMode === "custom") {
+				base.upstream = values.vayDNSUpstream.trim();
+			} else {
+				base.username = values.vayDNSUsername;
+				base.password = values.vayDNSPassword;
+			}
+			base.certificate = values.slipstreamCertificate.trim() || undefined;
+			base.certificate_key =
+				values.slipstreamCertificateKey.trim() || undefined;
+			base.max_connections = parseOptionalNumber(
+				values.slipstreamMaxConnections,
+			);
+			base.idle_timeout_seconds = parseOptionalNumber(
+				values.slipstreamIdleTimeout,
+			);
+			base.fallback = values.vayDNSFallback.trim() || undefined;
+			break;
+		case "soar":
+			base.domain = values.vayDNSDomain.trim().toLowerCase();
+			base.private_key = values.soarPrivateKey;
+			base.public_key = values.soarPublicKey;
+			base.allow_ports = values.soarAllowPorts.replace(/\s/g, "") || undefined;
+			base.max_sessions = parseOptionalNumber(values.soarMaxSessions);
+			base.memory_limit_mb = parseOptionalNumber(values.soarMemoryLimit);
+			base.access = values.soarAccess || undefined;
+			base.disable_tcp = !values.soarTCP || undefined;
+			base.verbose = values.soarVerbose || undefined;
+			break;
+		case "cottendns":
+		case "masterdns":
+			base.domain = values.masterDNSDomain.trim().toLowerCase();
+			base.encryption_method = Number(values.masterDNSEncryption);
+			base.encryption_key = values.masterDNSKey.trim();
+			base.protocol_type = values.masterDNSMode;
+			base.external_socks5 =
+				values.masterDNSMode === "SOCKS5" && values.masterDNSExternalSocks;
+			if (values.masterDNSMode === "TCP" || base.external_socks5) {
+				base.forward_ip = values.masterDNSForwardIP.trim();
+				base.forward_port = Number(values.masterDNSForwardPort);
+			}
+			if (base.external_socks5 && values.masterDNSSocksUser) {
+				base.socks5_user = values.masterDNSSocksUser;
+				base.socks5_pass = values.masterDNSSocksPass;
+			}
+			base.dns_upstreams = values.masterDNSUpstreams
+				.split(",")
+				.map((server) => server.trim())
+				.filter(Boolean);
+			base.upload_compression = values.masterDNSUpload.map(Number).sort();
+			base.download_compression = values.masterDNSDownload.map(Number).sort();
+			base.max_sessions = parseOptionalNumber(values.masterDNSMaxSessions);
+			base.max_streams = parseOptionalNumber(values.masterDNSMaxStreams);
+			base.log_level = values.masterDNSLogLevel;
+			base.extra_options = values.masterDNSExtra.trim() || undefined;
+			if (values.protocol === "cottendns") {
+				base.advertise_domains = splitList(values.cottenAdvertiseDomains);
+				base.zone_ns = splitList(values.cottenZoneNS);
+				base.fec_download = values.cottenFECDownload || undefined;
+				base.disable_tcp = !values.cottenTCP || undefined;
+			}
+			break;
 		case "http": {
 			const accounts = values.httpAccounts
 				.map(formToAccount)
@@ -5001,7 +5519,8 @@ export const buildInboundPayload = (
 		values.protocol !== "anyconnect" &&
 		values.protocol !== "ssh" &&
 		values.protocol !== "mtproto" &&
-		values.protocol !== "web";
+		values.protocol !== "web" &&
+		!isDNSTunnel(values.protocol);
 	const streamSettings = supportsStream
 		? buildStreamSettings(values, options)
 		: undefined;

@@ -36,6 +36,10 @@ func (s *Server) handleCoreConfig(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
+		if err := xrayconfig.ValidateExecutableOutbounds(payload); err != nil {
+			writeConfigError(w, err)
+			return
+		}
 		config, err := s.configRepo.SaveTargetRawConfig(r.Context(), target, payload)
 		if err != nil {
 			writeConfigError(w, err)
@@ -113,7 +117,7 @@ func writeConfigError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "Node not found")
 	case strings.Contains(lowered, "config doesn't have"), strings.Contains(lowered, "all inbounds"), strings.Contains(lowered, "all outbounds"), strings.Contains(lowered, "duplicate"):
 		writeError(w, http.StatusBadRequest, detail)
-	case strings.Contains(lowered, "invalid inbound"), strings.Contains(lowered, "xpaddingbytes"), strings.Contains(lowered, "realitysettings"), strings.Contains(lowered, "port must"):
+	case strings.Contains(lowered, "invalid inbound"), strings.Contains(lowered, "invalid outbound"), strings.Contains(lowered, "xpaddingbytes"), strings.Contains(lowered, "realitysettings"), strings.Contains(lowered, "port must"):
 		writeError(w, http.StatusBadRequest, detail)
 	case strings.Contains(lowered, "tls certificate"):
 		writeError(w, http.StatusBadRequest, detail)

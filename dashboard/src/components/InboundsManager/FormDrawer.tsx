@@ -1,6 +1,6 @@
 import { TagsSelect } from "components/labels/TagsSelect";
 import { useLabelItems, useTags } from "service/labels";
-import { Field, FieldDescription, FieldError, FieldLabel } from "components/ui/field";
+import { Field, FieldDescription, FieldError } from "components/ui/field";
 import { Input } from "components/ui/input";
 import { Textarea } from "components/ui/textarea";
 import { Switch } from "components/ui/switch";
@@ -19,12 +19,12 @@ import { CircleAlert, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import { FieldHint } from "components/ui/field-hint";
 import { NumberField } from "components/ui/number-field";
 import { SegmentedControl } from "components/ui/segmented-control";
-import { InboundSectionNav } from "./InboundSectionNav";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "components/ui/dialog";
+import { FormLabel, FormControl, ProxyFormHeader, proxyDialogClass } from "../xray/ProxyForm";
+import { Dialog, DialogContent, DialogFooter } from "components/ui/dialog";
 import { inboundEntityPage } from "components/entityPage/EntityOverviews";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "components/ui/tabs";
+import { Tabs, TabsContent } from "components/ui/tabs";
 import { buttonVariants } from "components/ui/button";
-import { Network, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { Plus, RefreshCw, Sparkles } from "lucide-react";
 import type { ComponentProps, ComponentPropsWithoutRef } from "react";
 import { cn } from "lib/cn";
 
@@ -47,6 +47,7 @@ import { useTranslation } from "react-i18next";
 import { canViewEntityNotes, type EntityNote } from "components/EntityNotePanel";
 import useGetUser from "hooks/useGetUser";
 import { fetch as apiFetch } from "service/http";
+import { DNSTunnelLinks } from "./DNSTunnelLinks";
 import {
 	generateAnyConnectSelfSigned,
 	generateEchCert,
@@ -80,6 +81,12 @@ import {
 	createDefaultInboundForm,
 	createDefaultTlsCertificate,
 	createDefaultWireguardPeer,
+	generateMasterDNSKey,
+	isDNSTunnel,
+	isForwardTunnel,
+	isKeyTunnel,
+	isMasterDNSCore,
+	vayDNSKeys,
 	HOSTLESS_PROTOCOLS,
 	type InboundFormValues,
 	protocolLabel,
@@ -131,26 +138,6 @@ import {
 } from "utils/xrayRawFields";
 import { XhttpDownloadFields } from "./XhttpDownloadFields";
 import { DeleteConfirmDialog } from "../dialogs/ConfirmDialog";
-
-const FormLabel = ({ helpKey, className, children, ...props }: ComponentPropsWithoutRef<typeof FieldLabel> & { helpKey?: string }) => {
-	const { t } = useTranslation();
-	return (
-		<FieldLabel {...props} className={cn("font-semibold after:content-none", className)}>
-			<span className="inline-flex items-center gap-1.5">
-				{children}
-				{helpKey ? <FieldHint>{t(helpKey)}</FieldHint> : null}
-			</span>
-		</FieldLabel>
-	);
-};
-
-const FormControl = ({ className, isInvalid, isRequired, required, ...props }: ComponentPropsWithoutRef<typeof Field> & { isInvalid?: boolean; isRequired?: boolean; required?: boolean }) => {
-	const classes = (className ?? "").split(/\s+/);
-	const isToggleRow = classes.includes("flex") && classes.includes("items-center");
-	return (
-		<Field {...props} onClick={(event) => { props.onClick?.(event); const target = event.target as HTMLElement; if (isToggleRow && target.closest("label") && !target.closest("button, input")) event.currentTarget.querySelector<HTMLElement>("[role='switch']")?.click(); }} data-invalid={isInvalid || undefined} className={cn(isToggleRow && "flex flex-row items-center justify-between gap-4 rounded-lg border bg-card/40 px-3 py-2.5", className)} />
-	);
-};
 
 const FormNumberField = ({
 	control,
@@ -578,7 +565,8 @@ export const InboundFormModal: FC<Props> = ({
 		currentProtocol !== "anyconnect" &&
 		currentProtocol !== "ssh" &&
 		currentProtocol !== "mtproto" &&
-		currentProtocol !== "web";
+		currentProtocol !== "web" &&
+		!isDNSTunnel(currentProtocol);
 	const defaultVlessAuthLabels = useMemo(
 		() => ["X25519, not Post-Quantum", "ML-KEM-768, Post-Quantum"],
 		[],
@@ -975,12 +963,15 @@ export const InboundFormModal: FC<Props> = ({
 			setPortWarning(null);
 			return;
 		}
-		if (inboundPortNumbers(portValue).some((port) => BLOCKED_PORTS.has(port))) {
+		if (
+			!isDNSTunnel(currentProtocol) &&
+			inboundPortNumbers(portValue).some((port) => BLOCKED_PORTS.has(port))
+		) {
 			setPortWarning(t("inbounds.portWarningBlocked"));
 		} else {
 			setPortWarning(null);
 		}
-	}, [BLOCKED_PORTS, portValue, t]);
+	}, [BLOCKED_PORTS, currentProtocol, portValue, t]);
 
 	// Validation against existing inbounds
 	useEffect(() => {
@@ -1211,6 +1202,19 @@ export const InboundFormModal: FC<Props> = ({
 			toast.error(t("generate.failed"), { description: error?.data?.detail || error?.message });
 		} finally {
 			setSelfSignedLoading(null);
+		}
+	};
+
+	const generateSoarKeys = async () => {
+		try {
+			const keys = await apiFetch<{ private_key: string; public_key: string }>(
+				"/xray/soar-keypair",
+			);
+			const options = { shouldDirty: true, shouldValidate: true };
+			form.setValue("soarPrivateKey", keys.private_key, options);
+			form.setValue("soarPublicKey", keys.public_key, options);
+		} catch (error) {
+			toast.error(t("generate.failed"), { description: error instanceof Error ? error.message : undefined });
 		}
 	};
 
@@ -1594,29 +1598,9 @@ export const InboundFormModal: FC<Props> = ({
 				if (!next) onClose();
 			}}
 		>
-			<DialogContent className="flex max-h-[min(860px,calc(100dvh-8rem))] flex-col gap-0 overflow-clip p-0 sm:max-w-4xl max-md:inset-x-3 max-md:top-3 max-md:bottom-3 max-md:max-h-none max-md:w-auto max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 inbound-form-modal">
+			<DialogContent className={proxyDialogClass}>
 				<Tabs value={String(activeTab)} onValueChange={(value) => setActiveTab(Number(value))} className="flex min-h-0 flex-1 flex-col">
-					<div className="flex flex-col gap-2 border-b bg-background px-4 pb-2 pt-3 pe-12 md:gap-3 md:px-5 md:pb-3 md:pt-4">
-						<div className="flex min-w-0 items-center gap-3">
-							<div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-								<Network className="size-4" />
-							</div>
-							<div className="min-w-0">
-								<DialogTitle className="truncate text-base font-semibold">
-									{mode === "create" ? t("inbounds.add") : mode === "clone" ? t("inbounds.cloneTitle") : t("inbounds.edit")}
-								</DialogTitle>
-								<DialogDescription className="truncate text-xs text-muted-foreground">
-									{protocolLabel(String(currentProtocol))}
-								</DialogDescription>
-							</div>
-						</div>
-						<TabsList className="grid w-full grid-cols-3">
-							<TabsTrigger value="0">{t("form")}</TabsTrigger>
-							<TabsTrigger value="1">{t("json")}</TabsTrigger>
-							<TabsTrigger value="2">{t("inbounds.targets")}</TabsTrigger>
-						</TabsList>
-						{activeTab === 0 ? <InboundSectionNav containerRef={formBodyRef} resetKey={activeTab} /> : null}
-					</div>
+					<ProxyFormHeader activeTab={activeTab} formBodyRef={formBodyRef} title={mode === "create" ? t("inbounds.add") : mode === "clone" ? t("inbounds.cloneTitle") : t("inbounds.edit")} protocol={protocolLabel(String(currentProtocol))} targetsLabel={t("inbounds.targets")} />
 					<div ref={formBodyRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-5 md:py-4">
 							<TabsContent value="0" forceMount className="mt-0 data-[state=inactive]:hidden">
 								<div className="flex flex-col items-stretch gap-6">
@@ -1664,7 +1648,7 @@ export const InboundFormModal: FC<Props> = ({
 												<Input
 													{...register("port", { required: true })}
 													placeholder={supportsMultiplePorts(currentProtocol) ? "443,8443" : "443"}
-													disabled={currentProtocol === "l2tp" || currentProtocol === "ikev2" || currentProtocol === "gre" || currentProtocol === "web"}
+													disabled={currentProtocol === "l2tp" || currentProtocol === "ikev2" || currentProtocol === "gre" || currentProtocol === "web" || isDNSTunnel(currentProtocol)}
 													aria-invalid={!!portError || !!fieldValidationErrors.port}
 												/>
 												<div className="flex flex-row items-center gap-2 justify-between mt-1">
@@ -1672,7 +1656,8 @@ export const InboundFormModal: FC<Props> = ({
 															currentProtocol === "l2tp" ||
 															currentProtocol === "ikev2" ||
 															currentProtocol === "gre" ||
-															currentProtocol === "web"
+															currentProtocol === "web" ||
+															isDNSTunnel(currentProtocol)
 														} variant="ghost" size="xs">{<Sparkles className="w-[16px] h-[16px]" />}
 														{t("inbounds.randomPort")}
 													</Button>
@@ -1782,7 +1767,8 @@ export const InboundFormModal: FC<Props> = ({
 															});
 														}
 														if (
-															["ssh", "mtproto", "web"].includes(nextProtocol)
+															["ssh", "mtproto", "web"].includes(nextProtocol) ||
+															isDNSTunnel(nextProtocol)
 														) {
 															form.setValue("streamNetwork", "tcp", {
 																shouldDirty: true,
@@ -1791,6 +1777,21 @@ export const InboundFormModal: FC<Props> = ({
 																shouldDirty: true,
 															});
 															form.setValue("sniffingEnabled", false, {
+																shouldDirty: true,
+															});
+														}
+														if (nextProtocol === "soar" && !form.getValues("soarPrivateKey")) {
+															void generateSoarKeys();
+														}
+														if (isDNSTunnel(nextProtocol)) {
+															form.setValue("port", "53", {
+																shouldDirty: true,
+																shouldValidate: true,
+															});
+															const nodeIds = (
+																form.getValues("targetIds") || []
+															).filter((id) => id !== "master");
+															form.setValue("targetIds", nodeIds.slice(0, 1), {
 																shouldDirty: true,
 															});
 														}
@@ -1947,37 +1948,39 @@ export const InboundFormModal: FC<Props> = ({
 													}}
 												/>
 											</FormControl>
-											<FormControl required isInvalid={Boolean(
-													fieldValidationErrors.usageCoefficient,
-												)}>
-												<div className="mb-1 flex min-w-0 items-center gap-1.5"><FormLabel className="mb-0">{t("inbounds.usageCoefficient")}</FormLabel><FieldHint>{t("inbounds.usageCoefficientHelp")}</FieldHint></div>
-												<Controller
-													control={control}
-													name="usageCoefficient"
-													render={({ field }) => (
-														<NumberField doneLabel={t("common.done")} inputMode="decimal"
-															value={field.value ?? "1"}
-															onChange={(value) => field.onChange(value)}
-															min={0.01}
-															max={100}
-															step={0.01}
-														/>
+											{!isDNSTunnel(currentProtocol) && (
+												<FormControl required isInvalid={Boolean(
+														fieldValidationErrors.usageCoefficient,
+													)}>
+													<div className="mb-1 flex min-w-0 items-center gap-1.5"><FormLabel className="mb-0">{t("inbounds.usageCoefficient")}</FormLabel><FieldHint>{t("inbounds.usageCoefficientHelp")}</FieldHint></div>
+													<Controller
+														control={control}
+														name="usageCoefficient"
+														render={({ field }) => (
+															<NumberField doneLabel={t("common.done")} inputMode="decimal"
+																value={field.value ?? "1"}
+																onChange={(value) => field.onChange(value)}
+																min={0.01}
+																max={100}
+																step={0.01}
+															/>
+														)}
+													/>
+													{Number(formValues.usageCoefficient) !== 1 && (
+														<Alert className="mt-2 rounded-md">
+															<TriangleAlert className="size-4" aria-hidden="true" />
+															<AlertDescription className="text-[0.75rem]">
+																{t("inbounds.usageCoefficientNodeWarning")}
+															</AlertDescription>
+														</Alert>
 													)}
-												/>
-												{Number(formValues.usageCoefficient) !== 1 && (
-													<Alert className="mt-2 rounded-md">
-														<TriangleAlert className="size-4" aria-hidden="true" />
-														<AlertDescription className="text-[0.75rem]">
-															{t("inbounds.usageCoefficientNodeWarning")}
-														</AlertDescription>
-													</Alert>
-												)}
-												{fieldValidationErrors.usageCoefficient && (
-													<p className="text-[0.75rem] text-red-500 mt-1">
-														{fieldValidationErrors.usageCoefficient}
-													</p>
-												)}
-											</FormControl>
+													{fieldValidationErrors.usageCoefficient && (
+														<p className="text-[0.75rem] text-red-500 mt-1">
+															{fieldValidationErrors.usageCoefficient}
+														</p>
+													)}
+												</FormControl>
+											)}
 											{currentProtocol === "vless" && (
 											<FormControl>
 												<FormLabel helpKey="inbounds.vless.flowHelp">{t("inbounds.vless.flow")}</FormLabel>
@@ -2557,6 +2560,429 @@ export const InboundFormModal: FC<Props> = ({
 												)}
 											</div>
 										)}
+										{isMasterDNSCore(currentProtocol) && (
+											<div className="flex flex-col gap-4">
+												<Alert className="rounded-md">
+													<TriangleAlert className="size-4" aria-hidden="true" />
+													<AlertDescription className="text-[0.875rem]">
+														{t(`inbounds.${currentProtocol}.help`)}
+													</AlertDescription>
+												</Alert>
+												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+													<FormControl required isInvalid={Boolean(fieldValidationErrors.masterDNSDomain)}>
+														<FormLabel helpKey="inbounds.masterdns.domainHelp">{t("inbounds.masterdns.domain")}</FormLabel>
+														<Input {...register("masterDNSDomain")} placeholder="v.example.com" />
+														<FieldError>{fieldValidationErrors.masterDNSDomain}</FieldError>
+													</FormControl>
+													<FormControl>
+														<FormLabel helpKey="inbounds.masterdns.encryptionHelp">{t("inbounds.masterdns.encryption")}</FormLabel>
+														<SearchableTagSelect
+															value={formValues.masterDNSEncryption || "5"}
+															options={[
+																{ value: "1", label: "XOR" },
+																{ value: "2", label: "ChaCha20" },
+																{ value: "3", label: "AES-128-GCM" },
+																{ value: "4", label: "AES-192-GCM" },
+																{ value: "5", label: "AES-256-GCM" },
+															]}
+															placeholder={t("inbounds.masterdns.encryption")}
+															onChange={(value) => {
+																form.setValue("masterDNSEncryption", String(value), {
+																	shouldDirty: true,
+																	shouldValidate: true,
+																});
+																form.setValue("masterDNSKey", generateMasterDNSKey(String(value)), {
+																	shouldDirty: true,
+																	shouldValidate: true,
+																});
+															}}
+														/>
+													</FormControl>
+													<FormControl required isInvalid={Boolean(fieldValidationErrors.masterDNSKey)}>
+														<FormLabel helpKey="inbounds.masterdns.keyHelp">{t("inbounds.masterdns.key")}</FormLabel>
+														<div className="flex flex-row items-center gap-2">
+															<Input {...register("masterDNSKey")} className="font-mono" />
+															<Button aria-label={t("inbounds.generateSecret")} onClick={() =>
+																	form.setValue("masterDNSKey", generateMasterDNSKey(formValues.masterDNSEncryption), {
+																		shouldDirty: true,
+																		shouldValidate: true,
+																	})
+																} size="sm" className="size-8 p-0">{<Sparkles className="w-[16px]" />}</Button>
+														</div>
+														<FieldError>{fieldValidationErrors.masterDNSKey}</FieldError>
+													</FormControl>
+												</div>
+											<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+												<FormControl>
+													<FormLabel helpKey="inbounds.masterdns.modeHelp">{t("inbounds.masterdns.mode")}</FormLabel>
+													<SearchableTagSelect
+														value={formValues.masterDNSMode}
+														options={["SOCKS5", "TCP"]}
+														placeholder={t("inbounds.masterdns.mode")}
+														onChange={(value) => form.setValue("masterDNSMode", String(value), { shouldDirty: true, shouldValidate: true })}
+													/>
+												</FormControl>
+												{formValues.masterDNSMode === "SOCKS5" && (
+													<FormControl className="flex items-center">
+														<FormLabel className="mb-0" helpKey="inbounds.masterdns.externalSocksHelp">{t("inbounds.masterdns.externalSocks")}</FormLabel>
+														<Controller control={control} name="masterDNSExternalSocks" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+													</FormControl>
+												)}
+												{(formValues.masterDNSMode === "TCP" || formValues.masterDNSExternalSocks) && (
+													<>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardIP)}>
+															<FormLabel helpKey="inbounds.masterdns.forwardIPHelp">{t("inbounds.masterdns.forwardIP")}</FormLabel>
+															<Input {...register("masterDNSForwardIP")} placeholder="127.0.0.1" />
+															<FieldError>{fieldValidationErrors.masterDNSForwardIP}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardPort)}>
+															<FormLabel helpKey="inbounds.masterdns.forwardPortHelp">{t("inbounds.masterdns.forwardPort")}</FormLabel>
+															<Input {...register("masterDNSForwardPort")} placeholder="1080" />
+															<FieldError>{fieldValidationErrors.masterDNSForwardPort}</FieldError>
+														</FormControl>
+													</>
+												)}
+												{formValues.masterDNSMode === "SOCKS5" && formValues.masterDNSExternalSocks && (
+													<>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksUser)}>
+															<FormLabel helpKey="inbounds.masterdns.socksUserHelp">{t("inbounds.masterdns.socksUser")}</FormLabel>
+															<Input {...register("masterDNSSocksUser")} placeholder="" />
+															<FieldError>{fieldValidationErrors.masterDNSSocksUser}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksPass)}>
+															<FormLabel helpKey="inbounds.masterdns.socksPassHelp">{t("inbounds.masterdns.socksPass")}</FormLabel>
+															<Input {...register("masterDNSSocksPass")} placeholder="" />
+															<FieldError>{fieldValidationErrors.masterDNSSocksPass}</FieldError>
+														</FormControl>
+													</>
+												)}
+												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSUpstreams)}>
+													<FormLabel helpKey="inbounds.masterdns.upstreamsHelp">{t("inbounds.masterdns.upstreams")}</FormLabel>
+													<Input {...register("masterDNSUpstreams")} placeholder="1.1.1.1:53, 1.0.0.1:53" />
+													<FieldError>{fieldValidationErrors.masterDNSUpstreams}</FieldError>
+												</FormControl>
+												<FormControl>
+													<FormLabel helpKey="inbounds.masterdns.logLevelHelp">{t("inbounds.masterdns.logLevel")}</FormLabel>
+													<SearchableTagSelect
+														value={formValues.masterDNSLogLevel}
+														options={["ERROR", "WARN", "INFO", "DEBUG"]}
+														placeholder={t("inbounds.masterdns.logLevel")}
+														onChange={(value) => form.setValue("masterDNSLogLevel", String(value), { shouldDirty: true, shouldValidate: true })}
+													/>
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxSessions)}>
+													<FormLabel helpKey={`inbounds.${currentProtocol}.maxSessionsHelp`}>{t(`inbounds.${currentProtocol}.maxSessions`)}</FormLabel>
+													<Input {...register("masterDNSMaxSessions")} placeholder="255" />
+													<FieldError>{fieldValidationErrors.masterDNSMaxSessions}</FieldError>
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxStreams)}>
+													<FormLabel helpKey="inbounds.masterdns.maxStreamsHelp">{t("inbounds.masterdns.maxStreams")}</FormLabel>
+													<Input {...register("masterDNSMaxStreams")} placeholder="2000" />
+													<FieldError>{fieldValidationErrors.masterDNSMaxStreams}</FieldError>
+												</FormControl>
+												<FormControl>
+													<FormLabel helpKey="inbounds.masterdns.uploadCompressionHelp">{t("inbounds.masterdns.uploadCompression")}</FormLabel>
+													<div className="flex flex-row flex-wrap items-center gap-4">
+														{["OFF", "ZSTD", "LZ4", "ZLIB"].map((name, index) => (
+															<label key={name} className="flex cursor-pointer items-center gap-2 text-sm">
+																<Checkbox
+																	checked={formValues.masterDNSUpload?.includes(String(index))}
+																	onCheckedChange={(checked) =>
+																		form.setValue(
+																			"masterDNSUpload",
+																			checked === true
+																				? [...(formValues.masterDNSUpload || []), String(index)]
+																				: (formValues.masterDNSUpload || []).filter((item) => item !== String(index)),
+																			{ shouldDirty: true },
+																		)
+																	}
+																/>
+																<span>{name}</span>
+															</label>
+														))}
+													</div>
+												</FormControl>
+												<FormControl>
+													<FormLabel helpKey="inbounds.masterdns.downloadCompressionHelp">{t("inbounds.masterdns.downloadCompression")}</FormLabel>
+													<div className="flex flex-row flex-wrap items-center gap-4">
+														{["OFF", "ZSTD", "LZ4", "ZLIB"].map((name, index) => (
+															<label key={name} className="flex cursor-pointer items-center gap-2 text-sm">
+																<Checkbox
+																	checked={formValues.masterDNSDownload?.includes(String(index))}
+																	onCheckedChange={(checked) =>
+																		form.setValue(
+																			"masterDNSDownload",
+																			checked === true
+																				? [...(formValues.masterDNSDownload || []), String(index)]
+																				: (formValues.masterDNSDownload || []).filter((item) => item !== String(index)),
+																			{ shouldDirty: true },
+																		)
+																	}
+																/>
+																<span>{name}</span>
+															</label>
+														))}
+													</div>
+												</FormControl>
+											</div>
+											<FormControl>
+												<FormLabel helpKey={`inbounds.${currentProtocol}.extraHelp`}>{t("inbounds.masterdns.extra")}</FormLabel>
+												<Textarea rows={4} {...register("masterDNSExtra")} className="font-mono" placeholder="SESSION_TIMEOUT_SECONDS = 300.0" />
+																							</FormControl>
+												{currentProtocol === "cottendns" && (
+													<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+														<FormControl isInvalid={Boolean(fieldValidationErrors.cottenAdvertiseDomains)}>
+															<FormLabel helpKey="inbounds.cottendns.advertiseDomainsHelp">{t("inbounds.cottendns.advertiseDomains")}</FormLabel>
+															<Input {...register("cottenAdvertiseDomains")} placeholder="v2.example.com" />
+															<FieldError>{fieldValidationErrors.cottenAdvertiseDomains}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.cottenZoneNS)}>
+															<FormLabel helpKey="inbounds.cottendns.zoneNSHelp">{t("inbounds.cottendns.zoneNS")}</FormLabel>
+															<Input {...register("cottenZoneNS")} placeholder="ns.example.com" />
+															<FieldError>{fieldValidationErrors.cottenZoneNS}</FieldError>
+														</FormControl>
+														<FormControl className="flex items-center">
+															<FormLabel className="mb-0" helpKey="inbounds.cottendns.fecDownloadHelp">{t("inbounds.cottendns.fecDownload")}</FormLabel>
+															<Controller control={control} name="cottenFECDownload" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+														</FormControl>
+														<FormControl className="flex items-center">
+															<FormLabel className="mb-0" helpKey="inbounds.cottendns.tcpHelp">{t("inbounds.cottendns.tcp")}</FormLabel>
+															<Controller control={control} name="cottenTCP" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+														</FormControl>
+													</div>
+												)}
+											</div>
+										)}
+										{isForwardTunnel(currentProtocol) && (
+											<div className="flex flex-col gap-4">
+												<Alert className="rounded-md">
+													<TriangleAlert className="size-4" aria-hidden="true" />
+													<AlertDescription className="text-[0.875rem]">
+														{t(`inbounds.${currentProtocol}.help`)}
+													</AlertDescription>
+												</Alert>
+												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+													<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSDomain)}>
+														<FormLabel helpKey={`inbounds.${currentProtocol}.domainHelp`}>{t("inbounds.vaydns.domain")}</FormLabel>
+														<Input {...register("vayDNSDomain")} placeholder="t.example.com" />
+														<FieldError>{fieldValidationErrors.vayDNSDomain}</FieldError>
+													</FormControl>
+													{isKeyTunnel(currentProtocol) && (
+<FormControl>
+														<FormLabel helpKey={`inbounds.${currentProtocol}.publicKeyHelp`}>{t("inbounds.vaydns.publicKey")}</FormLabel>
+														<div className="flex flex-row items-center gap-2">
+															<Input value={formValues.vayDNSPublicKey || ""} readOnly className="font-mono" />
+															<Button aria-label={t("inbounds.generateSecret")} onClick={() => {
+																	const keys = vayDNSKeys();
+																	form.setValue("vayDNSPrivateKey", keys.vayDNSPrivateKey, { shouldDirty: true });
+																	form.setValue("vayDNSPublicKey", keys.vayDNSPublicKey, { shouldDirty: true });
+																}} size="sm" className="size-8 p-0">{<Sparkles className="w-[16px]" />}</Button>
+														</div>
+													</FormControl>
+)}
+													<FormControl>
+														<FormLabel helpKey="inbounds.vaydns.proxyHelp">{t("inbounds.vaydns.proxy")}</FormLabel>
+														<SearchableTagSelect
+															value={formValues.vayDNSUpstreamMode}
+															options={[{ value: "builtin", label: t("inbounds.vaydns.builtin") }, { value: "custom", label: t("inbounds.vaydns.custom") }]}
+															placeholder={t("inbounds.vaydns.proxy")}
+															onChange={(value) => form.setValue("vayDNSUpstreamMode", String(value), { shouldDirty: true, shouldValidate: true })}
+														/>
+													</FormControl>
+													{formValues.vayDNSUpstreamMode === "custom" ? (
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSUpstream)}>
+															<FormLabel helpKey="inbounds.vaydns.upstreamHelp">{t("inbounds.vaydns.upstream")}</FormLabel>
+															<Input {...register("vayDNSUpstream")} placeholder="127.0.0.1:1080" />
+															<FieldError>{fieldValidationErrors.vayDNSUpstream}</FieldError>
+														</FormControl>
+													) : (
+														<>
+															<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSUsername)}>
+																<FormLabel helpKey="inbounds.vaydns.usernameHelp">{t("inbounds.vaydns.username")}</FormLabel>
+																<Input {...register("vayDNSUsername")} />
+																<FieldError>{fieldValidationErrors.vayDNSUsername}</FieldError>
+															</FormControl>
+															<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSPassword)}>
+																<FormLabel helpKey="inbounds.vaydns.passwordHelp">{t("inbounds.vaydns.password")}</FormLabel>
+																<Input {...register("vayDNSPassword")} />
+																<FieldError>{fieldValidationErrors.vayDNSPassword}</FieldError>
+															</FormControl>
+														</>
+													)}
+													{isKeyTunnel(currentProtocol) && (
+<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSMTU)}>
+														<FormLabel helpKey={`inbounds.${currentProtocol}.mtuHelp`}>{t("inbounds.vaydns.mtu")}</FormLabel>
+														<Input {...register("vayDNSMTU")} placeholder="1232" />
+														<FieldError>{fieldValidationErrors.vayDNSMTU}</FieldError>
+													</FormControl>
+)}
+													{currentProtocol === "vaydns" && (
+														<FormControl>
+															<FormLabel helpKey="inbounds.vaydns.logLevelHelp">{t("inbounds.vaydns.logLevel")}</FormLabel>
+															<SearchableTagSelect
+																value={formValues.vayDNSLogLevel}
+																options={["error", "warning", "info", "debug"]}
+																placeholder={t("inbounds.vaydns.logLevel")}
+																onChange={(value) => form.setValue("vayDNSLogLevel", String(value), { shouldDirty: true, shouldValidate: true })}
+															/>
+														</FormControl>
+													)}
+													{currentProtocol === "vaydns" && (
+														<FormControl className="flex items-center">
+															<FormLabel className="mb-0" helpKey="inbounds.vaydns.dnsttHelp">{t("inbounds.vaydns.dnstt")}</FormLabel>
+															<Controller control={control} name="vayDNSDnsttCompat" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+														</FormControl>
+													)}
+												</div>
+												{currentProtocol === "vaydns" && (
+													<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSIdleTimeout)}>
+															<FormLabel helpKey="inbounds.vaydns.idleTimeoutHelp">{t("inbounds.vaydns.idleTimeout")}</FormLabel>
+															<Input {...register("vayDNSIdleTimeout")} placeholder="10s" />
+															<FieldError>{fieldValidationErrors.vayDNSIdleTimeout}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSKeepalive)}>
+															<FormLabel helpKey="inbounds.vaydns.keepaliveHelp">{t("inbounds.vaydns.keepalive")}</FormLabel>
+															<Input {...register("vayDNSKeepalive")} placeholder="2s" />
+															<FieldError>{fieldValidationErrors.vayDNSKeepalive}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSMaxSilentMemory)}>
+															<FormLabel helpKey="inbounds.vaydns.maxSilentMemoryHelp">{t("inbounds.vaydns.maxSilentMemory")}</FormLabel>
+															<Input {...register("vayDNSMaxSilentMemory")} placeholder="auto" />
+															<FieldError>{fieldValidationErrors.vayDNSMaxSilentMemory}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSQueueSize)}>
+															<FormLabel helpKey="inbounds.vaydns.queueSizeHelp">{t("inbounds.vaydns.queueSize")}</FormLabel>
+															<Input {...register("vayDNSQueueSize")} placeholder="512" />
+															<FieldError>{fieldValidationErrors.vayDNSQueueSize}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSKCPWindow)}>
+															<FormLabel helpKey="inbounds.vaydns.kcpWindowHelp">{t("inbounds.vaydns.kcpWindow")}</FormLabel>
+															<Input {...register("vayDNSKCPWindow")} placeholder="0" />
+															<FieldError>{fieldValidationErrors.vayDNSKCPWindow}</FieldError>
+														</FormControl>
+														<FormControl>
+															<FormLabel helpKey="inbounds.vaydns.queueOverflowHelp">{t("inbounds.vaydns.queueOverflow")}</FormLabel>
+															<SearchableTagSelect
+																value={formValues.vayDNSQueueOverflow || ""}
+																options={[{ value: "", label: t("default") }, { value: "drop", label: "drop" }, { value: "block", label: "block" }]}
+																placeholder={t("default")}
+																onChange={(value) => form.setValue("vayDNSQueueOverflow", String(value), { shouldDirty: true, shouldValidate: true })}
+															/>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSClientIDSize)}>
+															<FormLabel helpKey="inbounds.vaydns.clientIDSizeHelp">{t("inbounds.vaydns.clientIDSize")}</FormLabel>
+															<Input {...register("vayDNSClientIDSize")} placeholder="" />
+															<FieldError>{fieldValidationErrors.vayDNSClientIDSize}</FieldError>
+														</FormControl>
+														<FormControl>
+															<FormLabel helpKey="inbounds.vaydns.recordTypeHelp">{t("inbounds.vaydns.recordType")}</FormLabel>
+															<SearchableTagSelect
+																value={formValues.vayDNSRecordType || ""}
+																options={[{ value: "", label: t("default") }, { value: "txt", label: "txt" }, { value: "cname", label: "cname" }, { value: "a", label: "a" }, { value: "aaaa", label: "aaaa" }, { value: "mx", label: "mx" }, { value: "ns", label: "ns" }, { value: "srv", label: "srv" }, { value: "null", label: "null" }, { value: "caa", label: "caa" }, { value: "https", label: "https" }, { value: "ptr", label: "ptr" }, { value: "private", label: "private" }]}
+																placeholder={t("default")}
+																onChange={(value) => form.setValue("vayDNSRecordType", String(value), { shouldDirty: true, shouldValidate: true })}
+															/>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSFallback)}>
+															<FormLabel helpKey="inbounds.vaydns.fallbackHelp">{t("inbounds.vaydns.fallback")}</FormLabel>
+															<Input {...register("vayDNSFallback")} placeholder="127.0.0.1:8888" />
+															<FieldError>{fieldValidationErrors.vayDNSFallback}</FieldError>
+														</FormControl>
+														<FormControl className="flex items-center">
+															<FormLabel className="mb-0" helpKey="inbounds.vaydns.tcpHelp">{t("inbounds.vaydns.tcp")}</FormLabel>
+															<Controller control={control} name="vayDNSTCP" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+														</FormControl>
+													</div>
+												)}
+											</div>
+										)}
+										{currentProtocol === "slipstream" && (
+											<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+												<FormControl isInvalid={Boolean(fieldValidationErrors.slipstreamMaxConnections)}>
+													<FormLabel helpKey="inbounds.slipstream.maxConnectionsHelp">{t("inbounds.slipstream.maxConnections")}</FormLabel>
+													<Input {...register("slipstreamMaxConnections")} placeholder="256" />
+													<FieldError>{fieldValidationErrors.slipstreamMaxConnections}</FieldError>
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.slipstreamIdleTimeout)}>
+													<FormLabel helpKey="inbounds.slipstream.idleTimeoutHelp">{t("inbounds.slipstream.idleTimeout")}</FormLabel>
+													<Input {...register("slipstreamIdleTimeout")} placeholder="60" />
+													<FieldError>{fieldValidationErrors.slipstreamIdleTimeout}</FieldError>
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSFallback)}>
+													<FormLabel helpKey="inbounds.vaydns.fallbackHelp">{t("inbounds.vaydns.fallback")}</FormLabel>
+													<Input {...register("vayDNSFallback")} placeholder="127.0.0.1:8888" />
+													<FieldError>{fieldValidationErrors.vayDNSFallback}</FieldError>
+												</FormControl>
+												<FormControl>
+													<FormLabel helpKey="inbounds.slipstream.certificateHelp">{t("inbounds.slipstream.certificate")}</FormLabel>
+													<Textarea rows={4} {...register("slipstreamCertificate")} className="font-mono" dir="ltr" />
+												</FormControl>
+												<FormControl isInvalid={Boolean(fieldValidationErrors.slipstreamCertificateKey)}>
+													<FormLabel helpKey="inbounds.slipstream.certificateKeyHelp">{t("inbounds.slipstream.certificateKey")}</FormLabel>
+													<Textarea rows={4} {...register("slipstreamCertificateKey")} className="font-mono" dir="ltr" />
+													<FieldError>{fieldValidationErrors.slipstreamCertificateKey}</FieldError>
+												</FormControl>
+											</div>
+										)}
+										{currentProtocol === "soar" && (
+											<div className="flex flex-col gap-4">
+												<Alert className="rounded-md">
+													<TriangleAlert className="size-4" aria-hidden="true" />
+													<AlertDescription className="text-[0.875rem]">
+														{t("inbounds.soar.help")}
+													</AlertDescription>
+												</Alert>
+												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+													<FormControl required isInvalid={Boolean(fieldValidationErrors.vayDNSDomain)}>
+														<FormLabel helpKey="inbounds.soar.domainHelp">{t("inbounds.vaydns.domain")}</FormLabel>
+														<Input {...register("vayDNSDomain")} placeholder="t.example.com" />
+														<FieldError>{fieldValidationErrors.vayDNSDomain}</FieldError>
+													</FormControl>
+													<FormControl isInvalid={Boolean(fieldValidationErrors.soarPublicKey)}>
+														<FormLabel helpKey="inbounds.soar.publicKeyHelp">{t("inbounds.vaydns.publicKey")}</FormLabel>
+														<div className="flex flex-row items-center gap-2">
+															<Input value={formValues.soarPublicKey || ""} readOnly className="font-mono" dir="ltr" />
+															<Button type="button" aria-label={t("inbounds.generateSecret")} onClick={() => void generateSoarKeys()} size="sm" className="size-8 p-0">{<Sparkles className="w-[16px]" />}</Button>
+														</div>
+														<FieldError>{fieldValidationErrors.soarPublicKey}</FieldError>
+													</FormControl>
+													<FormControl isInvalid={Boolean(fieldValidationErrors.soarAllowPorts)}>
+														<FormLabel helpKey="inbounds.soar.allowPortsHelp">{t("inbounds.soar.allowPorts")}</FormLabel>
+														<Input {...register("soarAllowPorts")} placeholder="80,443" dir="ltr" />
+														<FieldError>{fieldValidationErrors.soarAllowPorts}</FieldError>
+													</FormControl>
+													<FormControl isInvalid={Boolean(fieldValidationErrors.soarMaxSessions)}>
+														<FormLabel helpKey="inbounds.soar.maxSessionsHelp">{t("inbounds.soar.maxSessions")}</FormLabel>
+														<Input {...register("soarMaxSessions")} placeholder="8192" />
+														<FieldError>{fieldValidationErrors.soarMaxSessions}</FieldError>
+													</FormControl>
+													<FormControl isInvalid={Boolean(fieldValidationErrors.soarMemoryLimit)}>
+														<FormLabel helpKey="inbounds.soar.memoryLimitHelp">{t("inbounds.soar.memoryLimit")}</FormLabel>
+														<Input {...register("soarMemoryLimit")} placeholder="1024" />
+														<FieldError>{fieldValidationErrors.soarMemoryLimit}</FieldError>
+													</FormControl>
+													<FormControl>
+														<FormLabel helpKey="inbounds.soar.accessHelp">{t("inbounds.soar.access")}</FormLabel>
+														<SearchableTagSelect
+															value={formValues.soarAccess || ""}
+															options={[{ value: "", label: t("inbounds.soar.accessAll") }, { value: "iran", label: t("inbounds.soar.accessIran") }, { value: "iran_public", label: t("inbounds.soar.accessIranPublic") }]}
+															placeholder={t("inbounds.soar.accessAll")}
+															onChange={(value) => form.setValue("soarAccess", String(value), { shouldDirty: true, shouldValidate: true })}
+														/>
+													</FormControl>
+													<FormControl className="flex items-center">
+														<FormLabel className="mb-0" helpKey="inbounds.soar.tcpHelp">{t("inbounds.soar.tcp")}</FormLabel>
+														<Controller control={control} name="soarTCP" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+													</FormControl>
+													<FormControl className="flex items-center">
+														<FormLabel className="mb-0" helpKey="inbounds.soar.verboseHelp">{t("inbounds.soar.verbose")}</FormLabel>
+														<Controller control={control} name="soarVerbose" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+													</FormControl>
+												</div>
+											</div>
+										)}
+										{isDNSTunnel(currentProtocol) && <DNSTunnelLinks values={formValues} />}
 										{currentProtocol === "web" && (
 											<div className="flex flex-col gap-4">
 												<Alert className="rounded-md">
@@ -6877,8 +7303,11 @@ export const InboundFormModal: FC<Props> = ({
 									name="targetIds"
 									rules={{
 										validate: (value) =>
-											Boolean(value?.length) ||
-											t("inbounds.error.targetsRequired"),
+											isDNSTunnel(currentProtocol)
+												? (value?.length === 1 && value[0] !== "master") ||
+													t("inbounds.masterdns.singleNode")
+												: Boolean(value?.length) ||
+													t("inbounds.error.targetsRequired"),
 									}}
 									render={({ field }) => {
 										const selectedIds: string[] = field.value || [];
@@ -6890,14 +7319,19 @@ export const InboundFormModal: FC<Props> = ({
 											customTargetIds.some((id) => selectedIds.includes(id));
 										return (
 											<div className="flex flex-col items-stretch gap-3">
-												{customTargetIds.length > 0 && (
+												{isDNSTunnel(currentProtocol) && (
+													<p className="text-[0.75rem] text-muted-foreground">
+														{t("inbounds.masterdns.singleNode")}
+													</p>
+												)}
+												{customTargetIds.length > 0 && !isDNSTunnel(currentProtocol) && (
 													<label className="flex cursor-pointer items-center gap-2 text-sm"><Checkbox checked={allCustomSelected || (someCustomSelected ? "indeterminate" : false)} onCheckedChange={() => field.onChange(allCustomSelected ? selectedIds.filter((id) => !customTargetIds.includes(id)) : [...selectedIds, ...customTargetIds.filter((id) => !selectedIds.includes(id))])} /><span>{t("inbounds.selectAllCustomNodes")}</span></label>
 												)}
 												<div className="flex flex-col gap-2">
 													<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-														{availableTargets.map((target) => (
+														{availableTargets.filter((target) => !isDNSTunnel(currentProtocol) || target.type !== "master").map((target) => (
 															<div key={target.id} className={cn("border rounded-md p-3", sectionBorder)}>
-																<label className="flex cursor-pointer items-center gap-2 text-sm"><Checkbox checked={selectedIds.includes(target.id)} onCheckedChange={(checked) => field.onChange(checked === true ? [...selectedIds, target.id] : selectedIds.filter((id) => id !== target.id))} /><span><div className="flex flex-row items-center gap-2">
+																<label className="flex cursor-pointer items-center gap-2 text-sm"><Checkbox checked={selectedIds.includes(target.id)} onCheckedChange={(checked) => field.onChange(checked === true ? isDNSTunnel(currentProtocol) ? [target.id] : [...selectedIds, target.id] : selectedIds.filter((id) => id !== target.id))} /><span><div className="flex flex-row items-center gap-2">
 																		<p>
 																			{target.type === "master"
 																				? t("default")
