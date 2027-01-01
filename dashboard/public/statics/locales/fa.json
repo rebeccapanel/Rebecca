@@ -1220,6 +1220,7 @@
 	"inbounds.masterdns.downloadCompression": "فشرده‌سازی دانلود",
 	"inbounds.masterdns.extra": "گزینه‌های اضافی سرور",
 	"inbounds.masterdns.extraHelp": "هر خط یک KEY = value با نام‌های فایل server_config.toml پروژه MasterDnsVPN.",
+	"inbounds.dnstt.help": "dnstt یک تونل DNS است که روی یک نود اجرا می‌شود و از پورت 53 آی‌پی اصلی آن استفاده می‌کند. یک دامنه را با رکورد NS به همان نود واگذار کنید. کاربران با dnstt-client و همین دامنه و کلید عمومی وصل می‌شوند. بقیه درخواست‌های DNS خود سرور و شبکه‌های خصوصی به systemd-resolved داده می‌شود. هاست ندارد و مصرف هر کاربر محاسبه نمی‌شود.",
 	"inbounds.vaydns.help": "VayDNS یک تونل DNS است که روی یک نود اجرا می‌شود و از پورت 53 (UDP و TCP) آی‌پی اصلی آن استفاده می‌کند. دامنه را با رکورد NS به همان نود واگذار کنید. کاربران با vaydns-client نسخه 0.4 و همین دامنه و کلید عمومی وصل می‌شوند. بقیه درخواست‌های DNS خود سرور و شبکه‌های خصوصی به systemd-resolved داده می‌شود. هاست ندارد و مصرف هر کاربر محاسبه نمی‌شود.",
 	"inbounds.vaydns.domain": "دامنه تونل",
 	"inbounds.vaydns.publicKey": "کلید عمومی برای کلاینت",

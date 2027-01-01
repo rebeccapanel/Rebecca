@@ -37,6 +37,7 @@ var auxiliaryInboundProtocols = map[string]struct{}{
 	"web":     {},
 	"masterdns": {},
 	"vaydns":    {},
+	"dnstt":     {},
 }
 
 var virtualTunnelProtocols = map[string]struct{}{
@@ -1774,6 +1775,8 @@ func validateAuxiliaryInbound(tag, protocol string, inbound map[string]any) erro
 	switch protocol {
 	case MasterDNSProtocol:
 		return validateMasterDNSSettings(tag, port, settings)
+	case DNSTTProtocol:
+		return validateDNSTTSettings(tag, port, settings)
 	case VayDNSProtocol:
 		return validateVayDNSSettings(tag, port, settings)
 	case "ssh":

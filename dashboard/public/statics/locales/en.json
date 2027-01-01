@@ -1221,6 +1221,7 @@
 	"inbounds.masterdns.downloadCompression": "Download compression",
 	"inbounds.masterdns.extra": "Extra server options",
 	"inbounds.masterdns.extraHelp": "One KEY = value per line, using the names from MasterDnsVPN server_config.toml.",
+	"inbounds.dnstt.help": "dnstt is a DNS tunnel that runs on one node and uses port 53 of its main IP. Delegate one domain to that node with an NS record. Users connect with dnstt-client using this domain and public key. Other DNS requests from the server itself and private networks are passed to systemd-resolved. It has no hosts and no per-user traffic accounting.",
 	"inbounds.vaydns.help": "VayDNS is a DNS tunnel that runs on one node and uses port 53 (UDP and TCP) of its main IP. Delegate the domain to that node with an NS record. Users connect with vaydns-client v0.4 using this domain and public key. Other DNS requests from the server itself and private networks are passed to systemd-resolved. It has no hosts and no per-user traffic accounting.",
 	"inbounds.vaydns.domain": "Tunnel domain",
 	"inbounds.vaydns.publicKey": "Public key for clients",

@@ -82,6 +82,7 @@ import {
 	createDefaultWireguardPeer,
 	generateMasterDNSKey,
 	isDNSTunnel,
+	isKeyTunnel,
 	vayDNSKeys,
 	HOSTLESS_PROTOCOLS,
 	type InboundFormValues,
@@ -1750,7 +1751,7 @@ export const InboundFormModal: FC<Props> = ({
 															});
 														}
 														if (
-															["ssh", "mtproto", "web", "masterdns", "vaydns"].includes(
+															["ssh", "mtproto", "web", "masterdns", "vaydns", "dnstt"].includes(
 																nextProtocol,
 															)
 														) {
@@ -2713,12 +2714,12 @@ export const InboundFormModal: FC<Props> = ({
 											</FormControl>
 											</div>
 										)}
-										{currentProtocol === "vaydns" && (
+										{isKeyTunnel(currentProtocol) && (
 											<div className="flex flex-col gap-4">
 												<Alert className="rounded-md">
 													<TriangleAlert className="size-4" aria-hidden="true" />
 													<AlertDescription className="text-[0.875rem]">
-														{t("inbounds.vaydns.help")}
+														{t(`inbounds.${currentProtocol}.help`)}
 													</AlertDescription>
 												</Alert>
 												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2772,25 +2773,31 @@ export const InboundFormModal: FC<Props> = ({
 														<Input {...register("vayDNSMTU")} placeholder="1232" />
 														<FieldError>{fieldValidationErrors.vayDNSMTU}</FieldError>
 													</FormControl>
-													<FormControl>
-														<FormLabel>{t("inbounds.vaydns.logLevel")}</FormLabel>
-														<SearchableTagSelect
-															value={formValues.vayDNSLogLevel}
-															options={["error", "warning", "info", "debug"]}
-															placeholder={t("inbounds.vaydns.logLevel")}
-															onChange={(value) => form.setValue("vayDNSLogLevel", String(value), { shouldDirty: true, shouldValidate: true })}
-														/>
-													</FormControl>
-													<FormControl className="flex items-center">
-														<FormLabel className="mb-0">{t("inbounds.vaydns.dnstt")}</FormLabel>
-														<Controller control={control} name="vayDNSDnsttCompat" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
-													</FormControl>
+													{currentProtocol === "vaydns" && (
+														<FormControl>
+															<FormLabel>{t("inbounds.vaydns.logLevel")}</FormLabel>
+															<SearchableTagSelect
+																value={formValues.vayDNSLogLevel}
+																options={["error", "warning", "info", "debug"]}
+																placeholder={t("inbounds.vaydns.logLevel")}
+																onChange={(value) => form.setValue("vayDNSLogLevel", String(value), { shouldDirty: true, shouldValidate: true })}
+															/>
+														</FormControl>
+													)}
+													{currentProtocol === "vaydns" && (
+														<FormControl className="flex items-center">
+															<FormLabel className="mb-0">{t("inbounds.vaydns.dnstt")}</FormLabel>
+															<Controller control={control} name="vayDNSDnsttCompat" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+														</FormControl>
+													)}
 												</div>
-												<FormControl>
-													<FormLabel>{t("inbounds.vaydns.extra")}</FormLabel>
-													<Textarea rows={3} {...register("vayDNSExtra")} className="font-mono" placeholder="queue-size = 1024" />
-													<FieldDescription>{t("inbounds.vaydns.extraHelp")}</FieldDescription>
-												</FormControl>
+												{currentProtocol === "vaydns" && (
+													<FormControl>
+														<FormLabel>{t("inbounds.vaydns.extra")}</FormLabel>
+														<Textarea rows={3} {...register("vayDNSExtra")} className="font-mono" placeholder="queue-size = 1024" />
+														<FieldDescription>{t("inbounds.vaydns.extraHelp")}</FieldDescription>
+													</FormControl>
+												)}
 											</div>
 										)}
 										{currentProtocol === "web" && (

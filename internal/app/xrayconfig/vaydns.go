@@ -14,7 +14,10 @@ import (
 	"github.com/rebeccapanel/rebecca/internal/app/jsonvalue"
 )
 
-const VayDNSProtocol = "vaydns"
+const (
+	VayDNSProtocol = "vaydns"
+	DNSTTProtocol  = "dnstt"
+)
 
 var (
 	vayDNSOptionLine = regexp.MustCompile(`^([a-z][a-z0-9-]*)\s*=\s*([A-Za-z0-9]+)$`)
@@ -24,30 +27,51 @@ var (
 	}
 )
 
-func validateVayDNSSettings(tag string, port int, settings map[string]any) error {
-	fail := func(reason string) error { return fmt.Errorf("invalid inbound %q: %s", tag, reason) }
+func validateDNSTTSettings(tag string, port int, settings map[string]any) error {
+	if err := validateKeyTunnelSettings(tag, "dnstt", port, settings); err != nil {
+		return err
+	}
+	if strings.Contains(jsonvalue.String(settings["domain"]), ",") {
+		return fmt.Errorf("invalid inbound %q: dnstt supports a single domain", tag)
+	}
+	if mtu := jsonvalue.Int(settings["mtu"]); mtu != 0 && (mtu < 512 || mtu > 4096) {
+		return fmt.Errorf("invalid inbound %q: dnstt MTU must be between 512 and 4096", tag)
+	}
+	return nil
+}
+
+func validateKeyTunnelSettings(tag, name string, port int, settings map[string]any) error {
+	fail := func(reason string) error { return fmt.Errorf("invalid inbound %q: %s %s", tag, name, reason) }
 	if port != MasterDNSPort {
-		return fail("VayDNS requires port 53")
+		return fail("requires port 53")
 	}
 	for _, domain := range strings.Split(strings.ToLower(jsonvalue.String(settings["domain"])), ",") {
 		if !isValidPublicHostname(strings.TrimSpace(domain)) {
-			return fail("VayDNS requires a delegated domain name")
+			return fail("requires a delegated domain name")
 		}
 	}
-	if err := validateVayDNSKeys(settings); err != nil {
+	if err := validateTunnelKeys(settings); err != nil {
 		return fail(err.Error())
 	}
 	if jsonvalue.String(settings["upstream_mode"]) == "custom" {
 		host, port, err := net.SplitHostPort(strings.TrimSpace(jsonvalue.String(settings["upstream"])))
 		if number, _ := strconv.Atoi(port); err != nil || host == "" || number < 1 || number > 65535 {
-			return fail("VayDNS upstream must be host:port")
+			return fail("upstream must be host:port")
 		}
 	} else {
 		user, password := jsonvalue.String(settings["username"]), jsonvalue.String(settings["password"])
 		if user == "" || password == "" || len(user) > 255 || len(password) > 255 {
-			return fail("the VayDNS built-in proxy requires a username and password")
+			return fail("built-in proxy requires a username and password")
 		}
 	}
+	return nil
+}
+
+func validateVayDNSSettings(tag string, port int, settings map[string]any) error {
+	if err := validateKeyTunnelSettings(tag, "VayDNS", port, settings); err != nil {
+		return err
+	}
+	fail := func(reason string) error { return fmt.Errorf("invalid inbound %q: %s", tag, reason) }
 	if mtu := jsonvalue.Int(settings["mtu"]); mtu != 0 && (mtu < 377 || mtu > 4096) {
 		return fail("VayDNS MTU must be between 377 and 4096")
 	}
@@ -67,17 +91,17 @@ func validateVayDNSSettings(tag string, port int, settings map[string]any) error
 	return nil
 }
 
-func validateVayDNSKeys(settings map[string]any) error {
+func validateTunnelKeys(settings map[string]any) error {
 	private, err := hex.DecodeString(jsonvalue.String(settings["private_key"]))
 	if err != nil {
-		return errors.New("VayDNS private key must contain 64 hexadecimal characters")
+		return errors.New("private key must contain 64 hexadecimal characters")
 	}
 	key, err := ecdh.X25519().NewPrivateKey(private)
 	if err != nil {
-		return errors.New("VayDNS private key must contain 64 hexadecimal characters")
+		return errors.New("private key must contain 64 hexadecimal characters")
 	}
 	if !strings.EqualFold(jsonvalue.String(settings["public_key"]), hex.EncodeToString(key.PublicKey().Bytes())) {
-		return errors.New("VayDNS public key does not match the private key")
+		return errors.New("public key does not match the private key")
 	}
 	return nil
 }

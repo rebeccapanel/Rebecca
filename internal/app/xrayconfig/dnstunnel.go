@@ -8,7 +8,7 @@ import (
 
 func isDNSTunnelProtocol(protocol string) bool {
 	protocol = normalizeProxyProtocol(protocol)
-	return protocol == MasterDNSProtocol || protocol == VayDNSProtocol
+	return protocol == MasterDNSProtocol || protocol == VayDNSProtocol || protocol == DNSTTProtocol
 }
 
 func countDNSTunnelInbounds(config map[string]any) int {

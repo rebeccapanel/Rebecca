@@ -13,6 +13,7 @@
 	"inbounds.masterdns.downloadCompression": "下载压缩",
 	"inbounds.masterdns.extra": "服务器附加选项",
 	"inbounds.masterdns.extraHelp": "每行一个 KEY = value，名称取自 MasterDnsVPN 的 server_config.toml。",
+	"inbounds.dnstt.help": "dnstt 是运行在单个节点上的 DNS 隧道，使用该节点主 IP 的 53 端口。请用 NS 记录将一个域名委派给该节点。用户使用 dnstt-client 以及此域名和公钥连接。服务器自身和私有网络的其他 DNS 请求会转给 systemd-resolved。它没有主机，也不统计单个用户的流量。",
 	"inbounds.vaydns.help": "VayDNS 是运行在单个节点上的 DNS 隧道，使用该节点主 IP 的 53 端口（UDP 和 TCP）。请用 NS 记录将域名委派给该节点。用户使用 vaydns-client v0.4 以及此域名和公钥连接。服务器自身和私有网络的其他 DNS 请求会转给 systemd-resolved。它没有主机，也不统计单个用户的流量。",
 	"inbounds.vaydns.domain": "隧道域名",
 	"inbounds.vaydns.publicKey": "客户端公钥",

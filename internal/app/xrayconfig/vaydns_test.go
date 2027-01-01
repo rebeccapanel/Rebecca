@@ -43,4 +43,16 @@ func TestVayDNSRules(t *testing.T) {
 		}
 		settings[name] = previous
 	}
+	settings["upstream_mode"], settings["upstream"], settings["extra_options"] = "custom", "127.0.0.1:1080", ""
+	inbound["protocol"] = "dnstt"
+	if err := validateExecutableInbound(inbound); err != nil {
+		t.Fatal(err)
+	}
+	settings["domain"] = "a.example.com,b.example.com"
+	if err := validateExecutableInbound(inbound); err == nil {
+		t.Fatal("dnstt accepted two domains")
+	}
+	if InboundSupportsHosts("dnstt") || !isDNSTunnelProtocol("dnstt") {
+		t.Fatal("dnstt must be a hostless DNS tunnel")
+	}
 }
