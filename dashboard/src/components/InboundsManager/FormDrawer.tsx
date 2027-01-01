@@ -2596,7 +2596,7 @@ export const InboundFormModal: FC<Props> = ({
 												</div>
 											<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 												<FormControl>
-													<FormLabel>{t("inbounds.masterdns.mode")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.modeHelp">{t("inbounds.masterdns.mode")}</FormLabel>
 													<SearchableTagSelect
 														value={formValues.masterDNSMode}
 														options={["SOCKS5", "TCP"]}
@@ -2606,19 +2606,19 @@ export const InboundFormModal: FC<Props> = ({
 												</FormControl>
 												{formValues.masterDNSMode === "SOCKS5" && (
 													<FormControl className="flex items-center">
-														<FormLabel className="mb-0">{t("inbounds.masterdns.externalSocks")}</FormLabel>
+														<FormLabel className="mb-0" helpKey="inbounds.masterdns.externalSocksHelp">{t("inbounds.masterdns.externalSocks")}</FormLabel>
 														<Controller control={control} name="masterDNSExternalSocks" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
 													</FormControl>
 												)}
 												{(formValues.masterDNSMode === "TCP" || formValues.masterDNSExternalSocks) && (
 													<>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardIP)}>
-															<FormLabel>{t("inbounds.masterdns.forwardIP")}</FormLabel>
+															<FormLabel helpKey="inbounds.masterdns.forwardIPHelp">{t("inbounds.masterdns.forwardIP")}</FormLabel>
 															<Input {...register("masterDNSForwardIP")} placeholder="127.0.0.1" />
 															<FieldError>{fieldValidationErrors.masterDNSForwardIP}</FieldError>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSForwardPort)}>
-															<FormLabel>{t("inbounds.masterdns.forwardPort")}</FormLabel>
+															<FormLabel helpKey="inbounds.masterdns.forwardPortHelp">{t("inbounds.masterdns.forwardPort")}</FormLabel>
 															<Input {...register("masterDNSForwardPort")} placeholder="1080" />
 															<FieldError>{fieldValidationErrors.masterDNSForwardPort}</FieldError>
 														</FormControl>
@@ -2627,24 +2627,24 @@ export const InboundFormModal: FC<Props> = ({
 												{formValues.masterDNSMode === "SOCKS5" && formValues.masterDNSExternalSocks && (
 													<>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksUser)}>
-															<FormLabel>{t("inbounds.masterdns.socksUser")}</FormLabel>
+															<FormLabel helpKey="inbounds.masterdns.socksUserHelp">{t("inbounds.masterdns.socksUser")}</FormLabel>
 															<Input {...register("masterDNSSocksUser")} placeholder="" />
 															<FieldError>{fieldValidationErrors.masterDNSSocksUser}</FieldError>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSSocksPass)}>
-															<FormLabel>{t("inbounds.masterdns.socksPass")}</FormLabel>
+															<FormLabel helpKey="inbounds.masterdns.socksPassHelp">{t("inbounds.masterdns.socksPass")}</FormLabel>
 															<Input {...register("masterDNSSocksPass")} placeholder="" />
 															<FieldError>{fieldValidationErrors.masterDNSSocksPass}</FieldError>
 														</FormControl>
 													</>
 												)}
 												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSUpstreams)}>
-													<FormLabel>{t("inbounds.masterdns.upstreams")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.upstreamsHelp">{t("inbounds.masterdns.upstreams")}</FormLabel>
 													<Input {...register("masterDNSUpstreams")} placeholder="1.1.1.1:53, 1.0.0.1:53" />
 													<FieldError>{fieldValidationErrors.masterDNSUpstreams}</FieldError>
 												</FormControl>
 												<FormControl>
-													<FormLabel>{t("inbounds.masterdns.logLevel")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.logLevelHelp">{t("inbounds.masterdns.logLevel")}</FormLabel>
 													<SearchableTagSelect
 														value={formValues.masterDNSLogLevel}
 														options={["ERROR", "WARN", "INFO", "DEBUG"]}
@@ -2653,17 +2653,17 @@ export const InboundFormModal: FC<Props> = ({
 													/>
 												</FormControl>
 												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxSessions)}>
-													<FormLabel>{t("inbounds.masterdns.maxSessions")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.maxSessionsHelp">{t("inbounds.masterdns.maxSessions")}</FormLabel>
 													<Input {...register("masterDNSMaxSessions")} placeholder="255" />
 													<FieldError>{fieldValidationErrors.masterDNSMaxSessions}</FieldError>
 												</FormControl>
 												<FormControl isInvalid={Boolean(fieldValidationErrors.masterDNSMaxStreams)}>
-													<FormLabel>{t("inbounds.masterdns.maxStreams")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.maxStreamsHelp">{t("inbounds.masterdns.maxStreams")}</FormLabel>
 													<Input {...register("masterDNSMaxStreams")} placeholder="2000" />
 													<FieldError>{fieldValidationErrors.masterDNSMaxStreams}</FieldError>
 												</FormControl>
 												<FormControl>
-													<FormLabel>{t("inbounds.masterdns.uploadCompression")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.uploadCompressionHelp">{t("inbounds.masterdns.uploadCompression")}</FormLabel>
 													<div className="flex flex-row flex-wrap items-center gap-4">
 														{["OFF", "ZSTD", "LZ4", "ZLIB"].map((name, index) => (
 															<label key={name} className="flex cursor-pointer items-center gap-2 text-sm">
@@ -2685,7 +2685,7 @@ export const InboundFormModal: FC<Props> = ({
 													</div>
 												</FormControl>
 												<FormControl>
-													<FormLabel>{t("inbounds.masterdns.downloadCompression")}</FormLabel>
+													<FormLabel helpKey="inbounds.masterdns.downloadCompressionHelp">{t("inbounds.masterdns.downloadCompression")}</FormLabel>
 													<div className="flex flex-row flex-wrap items-center gap-4">
 														{["OFF", "ZSTD", "LZ4", "ZLIB"].map((name, index) => (
 															<label key={name} className="flex cursor-pointer items-center gap-2 text-sm">
@@ -2708,10 +2708,9 @@ export const InboundFormModal: FC<Props> = ({
 												</FormControl>
 											</div>
 											<FormControl>
-												<FormLabel>{t("inbounds.masterdns.extra")}</FormLabel>
+												<FormLabel helpKey="inbounds.masterdns.extraHelp">{t("inbounds.masterdns.extra")}</FormLabel>
 												<Textarea rows={4} {...register("masterDNSExtra")} className="font-mono" placeholder="SESSION_TIMEOUT_SECONDS = 300.0" />
-												<FieldDescription>{t("inbounds.masterdns.extraHelp")}</FieldDescription>
-											</FormControl>
+																							</FormControl>
 											</div>
 										)}
 										{isKeyTunnel(currentProtocol) && (
@@ -2724,12 +2723,12 @@ export const InboundFormModal: FC<Props> = ({
 												</Alert>
 												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 													<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSDomain)}>
-														<FormLabel>{t("inbounds.vaydns.domain")}</FormLabel>
+														<FormLabel helpKey={`inbounds.${currentProtocol}.domainHelp`}>{t("inbounds.vaydns.domain")}</FormLabel>
 														<Input {...register("vayDNSDomain")} placeholder="t.example.com" />
 														<FieldError>{fieldValidationErrors.vayDNSDomain}</FieldError>
 													</FormControl>
 													<FormControl>
-														<FormLabel>{t("inbounds.vaydns.publicKey")}</FormLabel>
+														<FormLabel helpKey={`inbounds.${currentProtocol}.publicKeyHelp`}>{t("inbounds.vaydns.publicKey")}</FormLabel>
 														<div className="flex flex-row items-center gap-2">
 															<Input value={formValues.vayDNSPublicKey || ""} readOnly className="font-mono" />
 															<Button aria-label={t("inbounds.generateSecret")} onClick={() => {
@@ -2740,7 +2739,7 @@ export const InboundFormModal: FC<Props> = ({
 														</div>
 													</FormControl>
 													<FormControl>
-														<FormLabel>{t("inbounds.vaydns.proxy")}</FormLabel>
+														<FormLabel helpKey="inbounds.vaydns.proxyHelp">{t("inbounds.vaydns.proxy")}</FormLabel>
 														<SearchableTagSelect
 															value={formValues.vayDNSUpstreamMode}
 															options={[{ value: "builtin", label: t("inbounds.vaydns.builtin") }, { value: "custom", label: t("inbounds.vaydns.custom") }]}
@@ -2750,32 +2749,32 @@ export const InboundFormModal: FC<Props> = ({
 													</FormControl>
 													{formValues.vayDNSUpstreamMode === "custom" ? (
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSUpstream)}>
-															<FormLabel>{t("inbounds.vaydns.upstream")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.upstreamHelp">{t("inbounds.vaydns.upstream")}</FormLabel>
 															<Input {...register("vayDNSUpstream")} placeholder="127.0.0.1:1080" />
 															<FieldError>{fieldValidationErrors.vayDNSUpstream}</FieldError>
 														</FormControl>
 													) : (
 														<>
 															<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSUsername)}>
-																<FormLabel>{t("inbounds.vaydns.username")}</FormLabel>
+																<FormLabel helpKey="inbounds.vaydns.usernameHelp">{t("inbounds.vaydns.username")}</FormLabel>
 																<Input {...register("vayDNSUsername")} />
 																<FieldError>{fieldValidationErrors.vayDNSUsername}</FieldError>
 															</FormControl>
 															<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSPassword)}>
-																<FormLabel>{t("inbounds.vaydns.password")}</FormLabel>
+																<FormLabel helpKey="inbounds.vaydns.passwordHelp">{t("inbounds.vaydns.password")}</FormLabel>
 																<Input {...register("vayDNSPassword")} />
 																<FieldError>{fieldValidationErrors.vayDNSPassword}</FieldError>
 															</FormControl>
 														</>
 													)}
 													<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSMTU)}>
-														<FormLabel>{t("inbounds.vaydns.mtu")}</FormLabel>
+														<FormLabel helpKey={`inbounds.${currentProtocol}.mtuHelp`}>{t("inbounds.vaydns.mtu")}</FormLabel>
 														<Input {...register("vayDNSMTU")} placeholder="1232" />
 														<FieldError>{fieldValidationErrors.vayDNSMTU}</FieldError>
 													</FormControl>
 													{currentProtocol === "vaydns" && (
 														<FormControl>
-															<FormLabel>{t("inbounds.vaydns.logLevel")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.logLevelHelp">{t("inbounds.vaydns.logLevel")}</FormLabel>
 															<SearchableTagSelect
 																value={formValues.vayDNSLogLevel}
 																options={["error", "warning", "info", "debug"]}
@@ -2786,7 +2785,7 @@ export const InboundFormModal: FC<Props> = ({
 													)}
 													{currentProtocol === "vaydns" && (
 														<FormControl className="flex items-center">
-															<FormLabel className="mb-0">{t("inbounds.vaydns.dnstt")}</FormLabel>
+															<FormLabel className="mb-0" helpKey="inbounds.vaydns.dnsttHelp">{t("inbounds.vaydns.dnstt")}</FormLabel>
 															<Controller control={control} name="vayDNSDnsttCompat" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
 														</FormControl>
 													)}
@@ -2794,32 +2793,32 @@ export const InboundFormModal: FC<Props> = ({
 												{currentProtocol === "vaydns" && (
 													<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSIdleTimeout)}>
-															<FormLabel>{t("inbounds.vaydns.idleTimeout")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.idleTimeoutHelp">{t("inbounds.vaydns.idleTimeout")}</FormLabel>
 															<Input {...register("vayDNSIdleTimeout")} placeholder="10s" />
 															<FieldError>{fieldValidationErrors.vayDNSIdleTimeout}</FieldError>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSKeepalive)}>
-															<FormLabel>{t("inbounds.vaydns.keepalive")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.keepaliveHelp">{t("inbounds.vaydns.keepalive")}</FormLabel>
 															<Input {...register("vayDNSKeepalive")} placeholder="2s" />
 															<FieldError>{fieldValidationErrors.vayDNSKeepalive}</FieldError>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSMaxSilentMemory)}>
-															<FormLabel>{t("inbounds.vaydns.maxSilentMemory")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.maxSilentMemoryHelp">{t("inbounds.vaydns.maxSilentMemory")}</FormLabel>
 															<Input {...register("vayDNSMaxSilentMemory")} placeholder="auto" />
 															<FieldError>{fieldValidationErrors.vayDNSMaxSilentMemory}</FieldError>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSQueueSize)}>
-															<FormLabel>{t("inbounds.vaydns.queueSize")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.queueSizeHelp">{t("inbounds.vaydns.queueSize")}</FormLabel>
 															<Input {...register("vayDNSQueueSize")} placeholder="512" />
 															<FieldError>{fieldValidationErrors.vayDNSQueueSize}</FieldError>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSKCPWindow)}>
-															<FormLabel>{t("inbounds.vaydns.kcpWindow")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.kcpWindowHelp">{t("inbounds.vaydns.kcpWindow")}</FormLabel>
 															<Input {...register("vayDNSKCPWindow")} placeholder="0" />
 															<FieldError>{fieldValidationErrors.vayDNSKCPWindow}</FieldError>
 														</FormControl>
 														<FormControl>
-															<FormLabel>{t("inbounds.vaydns.queueOverflow")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.queueOverflowHelp">{t("inbounds.vaydns.queueOverflow")}</FormLabel>
 															<SearchableTagSelect
 																value={formValues.vayDNSQueueOverflow || ""}
 																options={[{ value: "", label: t("default") }, { value: "drop", label: "drop" }, { value: "block", label: "block" }]}
@@ -2828,12 +2827,12 @@ export const InboundFormModal: FC<Props> = ({
 															/>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSClientIDSize)}>
-															<FormLabel>{t("inbounds.vaydns.clientIDSize")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.clientIDSizeHelp">{t("inbounds.vaydns.clientIDSize")}</FormLabel>
 															<Input {...register("vayDNSClientIDSize")} placeholder="" />
 															<FieldError>{fieldValidationErrors.vayDNSClientIDSize}</FieldError>
 														</FormControl>
 														<FormControl>
-															<FormLabel>{t("inbounds.vaydns.recordType")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.recordTypeHelp">{t("inbounds.vaydns.recordType")}</FormLabel>
 															<SearchableTagSelect
 																value={formValues.vayDNSRecordType || ""}
 																options={[{ value: "", label: t("default") }, { value: "txt", label: "txt" }, { value: "cname", label: "cname" }, { value: "a", label: "a" }, { value: "aaaa", label: "aaaa" }, { value: "mx", label: "mx" }, { value: "ns", label: "ns" }, { value: "srv", label: "srv" }, { value: "null", label: "null" }, { value: "caa", label: "caa" }, { value: "https", label: "https" }, { value: "ptr", label: "ptr" }, { value: "private", label: "private" }]}
@@ -2842,12 +2841,12 @@ export const InboundFormModal: FC<Props> = ({
 															/>
 														</FormControl>
 														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSFallback)}>
-															<FormLabel>{t("inbounds.vaydns.fallback")}</FormLabel>
+															<FormLabel helpKey="inbounds.vaydns.fallbackHelp">{t("inbounds.vaydns.fallback")}</FormLabel>
 															<Input {...register("vayDNSFallback")} placeholder="127.0.0.1:8888" />
 															<FieldError>{fieldValidationErrors.vayDNSFallback}</FieldError>
 														</FormControl>
 														<FormControl className="flex items-center">
-															<FormLabel className="mb-0">{t("inbounds.vaydns.tcp")}</FormLabel>
+															<FormLabel className="mb-0" helpKey="inbounds.vaydns.tcpHelp">{t("inbounds.vaydns.tcp")}</FormLabel>
 															<Controller control={control} name="vayDNSTCP" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
 														</FormControl>
 													</div>
