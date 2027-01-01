@@ -20,6 +20,14 @@ import (
 
 const maxExternalAppResponseBytes = 64 << 20
 
+var externalAppNodeProxyTransport = newExternalAppNodeProxyTransport()
+
+func newExternalAppNodeProxyTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return transport
+}
+
 type externalAppAwareHandler struct {
 	apps *externalapps.Manager
 	next http.Handler
@@ -71,6 +79,7 @@ func serveExternalApp(manager *externalapps.Manager, w http.ResponseWriter, r *h
 		target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(record.Port))}
 		scheme := requestScheme(r)
 		proxy := &httputil.ReverseProxy{
+			Transport: externalAppNodeProxyTransport,
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(target)
 				pr.Out.Host = pr.In.Host
@@ -79,7 +88,12 @@ func serveExternalApp(manager *externalapps.Manager, w http.ResponseWriter, r *h
 					pr.Out.Header.Set("X-Forwarded-Proto", "https")
 				}
 			},
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				var maxBytesError *http.MaxBytesError
+				if errors.As(err, &maxBytesError) {
+					http.Error(w, "Request body is too large", http.StatusRequestEntityTooLarge)
+					return
+				}
 				http.Error(w, "Application is unavailable", http.StatusBadGateway)
 			},
 		}

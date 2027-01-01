@@ -1,14 +1,17 @@
 package externalapps
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -88,13 +91,13 @@ func TestRebeccaSellBotReleaseManifestMustBeSigned(t *testing.T) {
 
 func TestExtractRebeccaSellBotArchive(t *testing.T) {
 	validFiles := map[string]string{
-		"package.json":                 `{"scripts":{"start":"node dist/index.js","db:migrate":"node dist/infra/migrate.js"}}`,
-		"package-lock.json":            `{"name":"rsbot","lockfileVersion":3}`,
-		"dist/index.js":                "console.log('ok');",
-		"dist/infra/migrate.js":        "console.log('migrate');",
-		"dist/webapp/index.html":       "<html></html>",
+		"package.json":                    `{"scripts":{"start":"node dist/index.js","db:migrate":"node dist/infra/migrate.js"}}`,
+		"package-lock.json":               `{"name":"rsbot","lockfileVersion":3}`,
+		"dist/index.js":                   "console.log('ok');",
+		"dist/infra/migrate.js":           "console.log('migrate');",
+		"dist/webapp/index.html":          "<html></html>",
 		"drizzle/0000_initial_schema.sql": "SELECT 1;",
-		"drizzle/meta/_journal.json":   `{"entries":[]}`,
+		"drizzle/meta/_journal.json":      `{"entries":[]}`,
 	}
 	archive := externalAppTestZIP(t, validFiles)
 	root, err := extractRebeccaSellBotArchive(archive, t.TempDir())
@@ -358,5 +361,247 @@ func TestPrepareExternalAppNodeHostingInstallsLibatomic(t *testing.T) {
 		if !strings.Contains(mainFn, want) {
 			t.Fatalf("prepare_external_app_node_hosting missing %q", want)
 		}
+	}
+}
+
+func TestStartExternalAppNodeStopsUnitOnTimeoutAndCancel(t *testing.T) {
+	prevTimeout := externalAppNodeStartTimeout
+	externalAppNodeStartTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { externalAppNodeStartTimeout = prevTimeout })
+
+	bin := t.TempDir()
+	systemctlLog := filepath.Join(t.TempDir(), "systemctl.log")
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho \"$*\" >> \"$REBECCA_TEST_SYSTEMCTL_LOG\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("REBECCA_TEST_SYSTEMCTL_LOG", systemctlLog)
+
+	// Pick a closed loopback port.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	record := Record{Service: "rebecca-node-0123456789ab.service", Port: closedPort}
+	if err := startExternalAppNode(context.Background(), record); err == nil {
+		t.Fatal("expected timeout error when port never listens")
+	}
+	logged, err := os.ReadFile(systemctlLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), "enable --now "+record.Service) || !strings.Contains(string(logged), "disable --now "+record.Service) {
+		t.Fatalf("expected enable followed by disable on start failure, got:\n%s", logged)
+	}
+
+	if err := os.Truncate(systemctlLog, 0); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// Verify canceled context stops cleanly without waiting out the full timeout.
+	if err := startExternalAppNode(ctx, record); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+}
+
+func TestRebeccaSellBotUpdatePreservesEnvAndRollsBackOnStartFailure(t *testing.T) {
+	prevStartTimeout := externalAppNodeStartTimeout
+	prevReadyTimeout := rebeccaSellBotReadyTimeout
+	prevRebeccaBin := externalAppRebeccaBinary
+	externalAppNodeStartTimeout = 200 * time.Millisecond
+	rebeccaSellBotReadyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() {
+		externalAppNodeStartTimeout = prevStartTimeout
+		rebeccaSellBotReadyTimeout = prevReadyTimeout
+		externalAppRebeccaBinary = prevRebeccaBin
+	})
+
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubKey := base64.StdEncoding.EncodeToString(public)
+
+	archive := externalAppTestZIP(t, map[string]string{
+		"package.json":                    `{"scripts":{"start":"node dist/index.js","db:migrate":"node dist/infra/migrate.js"}}`,
+		"package-lock.json":               `{"name":"rsbot","lockfileVersion":3}`,
+		"dist/index.js":                   "console.log('v1.0.0');",
+		"dist/infra/migrate.js":           "console.log('migrate');",
+		"dist/webapp/index.html":          "<html>v1.0.0</html>",
+		"drizzle/0000_initial_schema.sql": "SELECT 1;",
+		"drizzle/meta/_journal.json":      `{"entries":[]}`,
+	})
+	manifest := rebeccaSellBotManifest{
+		Version:         "1.0.0",
+		File:            "rebeccasellbot-1.0.0.zip",
+		Size:            int64(len(archive)),
+		SHA256:          sha256Hex(archive),
+		NodeMinimum:     "22",
+		PostgresMinimum: "15",
+	}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestSig := base64.StdEncoding.EncodeToString(ed25519.Sign(private, manifestBytes))
+
+	releaseServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest/manifest.json":
+			_, _ = w.Write(manifestBytes)
+		case "/latest/manifest.json.sig":
+			_, _ = w.Write([]byte(manifestSig))
+		case "/v1.0.0/rebeccasellbot-1.0.0.zip":
+			_, _ = w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer releaseServer.Close()
+
+	bin := t.TempDir()
+	writeCmd := func(name, body string) string {
+		t.Helper()
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	externalAppRebeccaBinary = writeCmd("rebecca", "exit 0")
+	writeCmd("id", "if [ \"$1\" = -u ]; then echo "+strconv.Itoa(os.Getuid())+"; else echo "+strconv.Itoa(os.Getgid())+"; fi")
+	runuserLog := filepath.Join(t.TempDir(), "runuser.log")
+	systemctlLog := filepath.Join(t.TempDir(), "systemctl.log")
+	writeCmd("runuser", "echo \"$*\" >> "+shellQuote(runuserLog)+"\nexit 0")
+	writeCmd("systemctl", "echo \"$*\" >> "+shellQuote(systemctlLog)+"\nexit 0")
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	setupApp := func(t *testing.T, port int) (*Manager, Record) {
+		t.Helper()
+		base := t.TempDir()
+		root := filepath.Join(base, "apps", "0123456789ab")
+		if err := os.MkdirAll(filepath.Join(root, "dist"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".env"), []byte("BOT_TOKEN=secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "dist", "index.js"), []byte("console.log('v0.9.7');"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		record := Record{
+			ID:           "0123456789ab",
+			Template:     RebeccaSellBotTemplate,
+			Name:         "RebeccaSellBot @testbot",
+			Domain:       "bot.example.com",
+			Path:         "bot0123456789ab",
+			Enabled:      true,
+			Runtime:      "node",
+			Version:      "0.9.7",
+			SourceSHA:    strings.Repeat("a", 64),
+			Root:         root,
+			Port:         port,
+			Service:      "rebecca-node-0123456789ab.service",
+			SystemUser:   "rbnode_0123456789ab",
+			Database:     "rb_rsb_0123456789ab",
+			DatabaseUser: "rb_rsb_0123456789ab",
+			storageBase:  base,
+		}
+		manager := &Manager{
+			baseDir:                   base,
+			apps:                      map[string]Record{record.ID: record},
+			httpClient:                releaseServer.Client(),
+			rebeccaSellBotReleaseBase: releaseServer.URL,
+			rebeccaSellBotPublicKey:   pubKey,
+		}
+		if err := manager.writeRecord(record); err != nil {
+			t.Fatal(err)
+		}
+		return manager, record
+	}
+
+	t.Run("success preserves env and updates version", func(t *testing.T) {
+		readyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/readyz" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer readyServer.Close()
+		port := readyServer.Listener.Addr().(*net.TCPAddr).Port
+
+		manager, record := setupApp(t, port)
+		updated, err := manager.updateRebeccaSellBot(context.Background(), record.ID)
+		if err != nil {
+			t.Fatalf("updateRebeccaSellBot failed: %v", err)
+		}
+		if updated.Version != "1.0.0" || updated.SourceSHA != manifest.SHA256 {
+			t.Fatalf("updated=%+v", updated)
+		}
+		envData, err := os.ReadFile(filepath.Join(record.Root, ".env"))
+		if err != nil || string(envData) != "BOT_TOKEN=secret\n" {
+			t.Fatalf(".env=%q err=%v", envData, err)
+		}
+		indexData, err := os.ReadFile(filepath.Join(record.Root, "dist", "index.js"))
+		if err != nil || !strings.Contains(string(indexData), "v1.0.0") {
+			t.Fatalf("dist/index.js=%q err=%v", indexData, err)
+		}
+		cmds, _ := os.ReadFile(runuserLog)
+		if !strings.Contains(string(cmds), "ci --omit=dev") || !strings.Contains(string(cmds), "run db:migrate") {
+			t.Fatalf("expected npm ci and db:migrate in runuser log:\n%s", cmds)
+		}
+	})
+
+	t.Run("rollback stops broken unit and restores previous files", func(t *testing.T) {
+		if err := os.Truncate(systemctlLog, 0); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		closedPort := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+
+		manager, record := setupApp(t, closedPort)
+		if _, err := manager.updateRebeccaSellBot(context.Background(), record.ID); err == nil {
+			t.Fatal("expected update to fail when loopback port never opens")
+		}
+		indexData, err := os.ReadFile(filepath.Join(record.Root, "dist", "index.js"))
+		if err != nil || !strings.Contains(string(indexData), "v0.9.7") {
+			t.Fatalf("previous dist/index.js was not restored: %q err=%v", indexData, err)
+		}
+		restored, ok := manager.Lookup(record.ID)
+		if !ok || restored.Version != "0.9.7" {
+			t.Fatalf("metadata version changed on failed update: %+v", restored)
+		}
+		logged, _ := os.ReadFile(systemctlLog)
+		if strings.Count(string(logged), "disable --now "+record.Service) < 2 {
+			t.Fatalf("expected service to be stopped before rollback, got:\n%s", logged)
+		}
+	})
+}
+
+func TestUnsupportedExternalAppUpdateReturnsAccurateError(t *testing.T) {
+	record := Record{
+		ID:       "0123456789ab",
+		Template: AmoBotTemplate,
+		Domain:   "shop.example.com",
+		Runtime:  "php",
+	}
+	manager := &Manager{baseDir: t.TempDir(), apps: map[string]Record{record.ID: record}}
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/external-apps/"+record.ID+"/update", nil)
+	rec := httptest.NewRecorder()
+	manager.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "only MirzaBot and RebeccaSellBot applications support automatic updates") {
+		t.Fatalf("unexpected error body: %s", rec.Body.String())
 	}
 }

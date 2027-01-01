@@ -172,6 +172,7 @@ type Manager struct {
 	release                    mirzaBotRelease
 	releaseUntil               time.Time
 	rebeccaSellBotReleaseBase  string
+	rebeccaSellBotPublicKey    string
 	rebeccaSellBotReleaseMu    sync.Mutex
 	rebeccaSellBotRelease      rebeccaSellBotManifest
 	rebeccaSellBotReleaseUntil time.Time
@@ -842,7 +843,7 @@ func (m *Manager) installArchive(ctx context.Context, request ArchiveInstallRequ
 			return PublicRecord{}, err
 		}
 		record.SystemUser = "rbnode_" + suffix
-		record.Port = externalAppNodePort(suffix)
+		record.Port = m.allocateExternalAppNodePort(suffix)
 		record.Service = "rebecca-node-" + suffix + ".service"
 		record.UnitConfig = filepath.Join("/etc/systemd/system", record.Service)
 		if err := ensureExternalAppRuntimeFree(ctx, record); err != nil {
@@ -1412,7 +1413,7 @@ func (m *Manager) updateMirzaBot(ctx context.Context, identifier string) (Public
 		return PublicRecord{}, errExternalAppNotFound
 	}
 	if record.Template != "mirzabot" {
-		return PublicRecord{}, errors.New("only MirzaBot applications support automatic updates")
+		return PublicRecord{}, errors.New("only MirzaBot and RebeccaSellBot applications support automatic updates")
 	}
 	source, err := m.downloadMirzaBot(ctx)
 	if err != nil {
@@ -2059,12 +2060,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			record PublicRecord
 			err    error
 		)
-		if current.Template == RebeccaSellBotTemplate {
+		switch current.Template {
+		case RebeccaSellBotTemplate:
 			record, err = m.updateRebeccaSellBot(r.Context(), identifier)
-		} else {
+		case "mirzabot":
 			record, err = m.updateMirzaBot(r.Context(), identifier)
+		default:
+			writeError(w, http.StatusBadRequest, "only MirzaBot and RebeccaSellBot applications support automatic updates")
+			return
 		}
 		if err != nil {
+			if !errors.Is(err, errExternalAppUpToDate) && !errors.Is(err, errRebeccaSellBotUpToDate) {
+				log.Printf("[ExternalApps] ERROR %s update failed id=%q: %v", current.Template, identifier, err)
+			}
 			writeExternalAppError(w, err)
 			return
 		}

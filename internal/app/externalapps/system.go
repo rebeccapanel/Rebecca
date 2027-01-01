@@ -35,20 +35,30 @@ func prepareExternalAppHost(ctx context.Context) error {
 
 const externalAppNodeBin = "/opt/rebecca/node/current/bin"
 
+var (
+	externalAppRebeccaBinary    = "/usr/local/bin/rebecca"
+	externalAppNodeStartTimeout = 20 * time.Second
+)
+
+func rebeccaCLIBinary() string {
+	if externalAppRebeccaBinary != "" {
+		if _, err := os.Stat(externalAppRebeccaBinary); err == nil {
+			return externalAppRebeccaBinary
+		}
+	}
+	return "rebecca"
+}
+
 func prepareExternalAppNodeHost(ctx context.Context) error {
 	return prepareExternalAppNodeHostVersion(ctx, 0)
 }
 
 func prepareExternalAppNodeHostVersion(ctx context.Context, minMajor int) error {
-	binary := "/usr/local/bin/rebecca"
-	if _, err := os.Stat(binary); err != nil {
-		binary = "rebecca"
-	}
 	args := []string{"prepare-external-app-node-hosting"}
 	if minMajor > 20 {
 		args = append(args, strconv.Itoa(minMajor))
 	}
-	output, err := runExternalAppCommand(ctx, 15*time.Minute, binary, args...)
+	output, err := runExternalAppCommand(ctx, 15*time.Minute, rebeccaCLIBinary(), args...)
 	if err != nil {
 		return fmt.Errorf("prepare Node.js application host: %s", limitedExternalAppCommandOutput(output, err))
 	}
@@ -59,11 +69,7 @@ func prepareExternalAppPostgresHost(ctx context.Context, minMajor int) error {
 	if minMajor < 15 {
 		minMajor = 15
 	}
-	binary := "/usr/local/bin/rebecca"
-	if _, err := os.Stat(binary); err != nil {
-		binary = "rebecca"
-	}
-	output, err := runExternalAppCommand(ctx, 15*time.Minute, binary, "prepare-external-app-postgres-hosting", strconv.Itoa(minMajor))
+	output, err := runExternalAppCommand(ctx, 15*time.Minute, rebeccaCLIBinary(), "prepare-external-app-postgres-hosting", strconv.Itoa(minMajor))
 	if err != nil {
 		return fmt.Errorf("prepare PostgreSQL application host: %s", limitedExternalAppCommandOutput(output, err))
 	}
@@ -202,16 +208,29 @@ func startExternalAppNode(ctx context.Context, record Record) error {
 	if _, err := runExternalAppCommand(ctx, time.Minute, "systemctl", "enable", "--now", record.Service); err != nil {
 		return fmt.Errorf("start Node.js application: %w", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(externalAppNodeStartTimeout)
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(record.Port))
+	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
 	for time.Now().Before(deadline) {
-		connection, err := net.DialTimeout("tcp", address, 500*time.Millisecond)
+		if ctx.Err() != nil {
+			_ = stopExternalAppNode(context.Background(), record)
+			return ctx.Err()
+		}
+		connection, err := dialer.DialContext(ctx, "tcp", address)
 		if err == nil {
 			connection.Close()
 			return nil
 		}
-		time.Sleep(250 * time.Millisecond)
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			_ = stopExternalAppNode(context.Background(), record)
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
+	_ = stopExternalAppNode(context.Background(), record)
 	return errors.New("Node.js application did not start on its assigned loopback port")
 }
 
