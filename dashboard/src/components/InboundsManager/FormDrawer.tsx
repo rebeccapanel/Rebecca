@@ -2792,11 +2792,65 @@ export const InboundFormModal: FC<Props> = ({
 													)}
 												</div>
 												{currentProtocol === "vaydns" && (
-													<FormControl>
-														<FormLabel>{t("inbounds.vaydns.extra")}</FormLabel>
-														<Textarea rows={3} {...register("vayDNSExtra")} className="font-mono" placeholder="queue-size = 1024" />
-														<FieldDescription>{t("inbounds.vaydns.extraHelp")}</FieldDescription>
-													</FormControl>
+													<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSIdleTimeout)}>
+															<FormLabel>{t("inbounds.vaydns.idleTimeout")}</FormLabel>
+															<Input {...register("vayDNSIdleTimeout")} placeholder="10s" />
+															<FieldError>{fieldValidationErrors.vayDNSIdleTimeout}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSKeepalive)}>
+															<FormLabel>{t("inbounds.vaydns.keepalive")}</FormLabel>
+															<Input {...register("vayDNSKeepalive")} placeholder="2s" />
+															<FieldError>{fieldValidationErrors.vayDNSKeepalive}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSMaxSilentMemory)}>
+															<FormLabel>{t("inbounds.vaydns.maxSilentMemory")}</FormLabel>
+															<Input {...register("vayDNSMaxSilentMemory")} placeholder="auto" />
+															<FieldError>{fieldValidationErrors.vayDNSMaxSilentMemory}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSQueueSize)}>
+															<FormLabel>{t("inbounds.vaydns.queueSize")}</FormLabel>
+															<Input {...register("vayDNSQueueSize")} placeholder="512" />
+															<FieldError>{fieldValidationErrors.vayDNSQueueSize}</FieldError>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSKCPWindow)}>
+															<FormLabel>{t("inbounds.vaydns.kcpWindow")}</FormLabel>
+															<Input {...register("vayDNSKCPWindow")} placeholder="0" />
+															<FieldError>{fieldValidationErrors.vayDNSKCPWindow}</FieldError>
+														</FormControl>
+														<FormControl>
+															<FormLabel>{t("inbounds.vaydns.queueOverflow")}</FormLabel>
+															<SearchableTagSelect
+																value={formValues.vayDNSQueueOverflow || ""}
+																options={[{ value: "", label: t("default") }, { value: "drop", label: "drop" }, { value: "block", label: "block" }]}
+																placeholder={t("default")}
+																onChange={(value) => form.setValue("vayDNSQueueOverflow", String(value), { shouldDirty: true, shouldValidate: true })}
+															/>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSClientIDSize)}>
+															<FormLabel>{t("inbounds.vaydns.clientIDSize")}</FormLabel>
+															<Input {...register("vayDNSClientIDSize")} placeholder="" />
+															<FieldError>{fieldValidationErrors.vayDNSClientIDSize}</FieldError>
+														</FormControl>
+														<FormControl>
+															<FormLabel>{t("inbounds.vaydns.recordType")}</FormLabel>
+															<SearchableTagSelect
+																value={formValues.vayDNSRecordType || ""}
+																options={[{ value: "", label: t("default") }, { value: "txt", label: "txt" }, { value: "cname", label: "cname" }, { value: "a", label: "a" }, { value: "aaaa", label: "aaaa" }, { value: "mx", label: "mx" }, { value: "ns", label: "ns" }, { value: "srv", label: "srv" }, { value: "null", label: "null" }, { value: "caa", label: "caa" }, { value: "https", label: "https" }, { value: "ptr", label: "ptr" }, { value: "private", label: "private" }]}
+																placeholder={t("default")}
+																onChange={(value) => form.setValue("vayDNSRecordType", String(value), { shouldDirty: true, shouldValidate: true })}
+															/>
+														</FormControl>
+														<FormControl isInvalid={Boolean(fieldValidationErrors.vayDNSFallback)}>
+															<FormLabel>{t("inbounds.vaydns.fallback")}</FormLabel>
+															<Input {...register("vayDNSFallback")} placeholder="127.0.0.1:8888" />
+															<FieldError>{fieldValidationErrors.vayDNSFallback}</FieldError>
+														</FormControl>
+														<FormControl className="flex items-center">
+															<FormLabel className="mb-0">{t("inbounds.vaydns.tcp")}</FormLabel>
+															<Controller control={control} name="vayDNSTCP" render={({ field }) => <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} />} />
+														</FormControl>
+													</div>
 												)}
 											</div>
 										)}

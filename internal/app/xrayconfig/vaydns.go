@@ -75,6 +75,12 @@ func validateVayDNSSettings(tag string, port int, settings map[string]any) error
 	if mtu := jsonvalue.Int(settings["mtu"]); mtu != 0 && (mtu < 377 || mtu > 4096) {
 		return fail("VayDNS MTU must be between 377 and 4096")
 	}
+	if fallback := strings.TrimSpace(jsonvalue.String(settings["fallback"])); fallback != "" {
+		host, port, err := net.SplitHostPort(fallback)
+		if number, _ := strconv.Atoi(port); err != nil || host == "" || number < 1 || number > 65535 || number == MasterDNSPort {
+			return fail("VayDNS fallback must be host:port on a port other than 53")
+		}
+	}
 	if level := jsonvalue.String(settings["log_level"]); level != "" && !slices.Contains([]string{"debug", "info", "warning", "error"}, level) {
 		return fail("VayDNS log level is not supported")
 	}

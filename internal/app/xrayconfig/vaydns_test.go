@@ -35,7 +35,7 @@ func TestVayDNSRules(t *testing.T) {
 	if err := validateExecutableInbound(inbound); err != nil {
 		t.Fatal(err)
 	}
-	for name, value := range map[string]string{"upstream": "nowhere", "public_key": "00", "extra_options": "upstream = x"} {
+	for name, value := range map[string]string{"upstream": "nowhere", "public_key": "00", "extra_options": "upstream = x", "fallback": "127.0.0.1:53"} {
 		previous := settings[name]
 		settings[name] = value
 		if err := validateExecutableInbound(inbound); err == nil {

@@ -266,7 +266,16 @@ export type InboundFormValues = {
 	vayDNSMTU: string;
 	vayDNSLogLevel: string;
 	vayDNSDnsttCompat: boolean;
-	vayDNSExtra: string;
+	vayDNSIdleTimeout: string;
+	vayDNSKeepalive: string;
+	vayDNSMaxSilentMemory: string;
+	vayDNSQueueSize: string;
+	vayDNSKCPWindow: string;
+	vayDNSQueueOverflow: string;
+	vayDNSClientIDSize: string;
+	vayDNSRecordType: string;
+	vayDNSFallback: string;
+	vayDNSTCP: boolean;
 
 	// sniffing
 	sniffingEnabled: boolean;
@@ -811,6 +820,36 @@ const base64ToHex = (value: string): string =>
 		char.charCodeAt(0).toString(16).padStart(2, "0"),
 	).join("");
 
+const VAYDNS_FLAGS = [
+	["idle-timeout", "vayDNSIdleTimeout"],
+	["keepalive", "vayDNSKeepalive"],
+	["max-silent-memory", "vayDNSMaxSilentMemory"],
+	["queue-size", "vayDNSQueueSize"],
+	["kcp-window-size", "vayDNSKCPWindow"],
+	["queue-overflow", "vayDNSQueueOverflow"],
+	["clientid-size", "vayDNSClientIDSize"],
+	["record-type", "vayDNSRecordType"],
+] as const;
+
+type VayDNSFlagValues = Record<(typeof VAYDNS_FLAGS)[number][1], string>;
+
+const parseVayDNSFlags = (options: unknown): VayDNSFlagValues => {
+	const lines = new Map(
+		String(options ?? "")
+			.split("\n")
+			.map((line) => line.split("=").map((part) => part.trim()))
+			.map(([name, value]) => [name, value ?? ""]),
+	);
+	return Object.fromEntries(
+		VAYDNS_FLAGS.map(([name, field]) => [field, lines.get(name) ?? ""]),
+	) as VayDNSFlagValues;
+};
+
+const buildVayDNSFlags = (values: VayDNSFlagValues): string | undefined =>
+	VAYDNS_FLAGS.filter(([, field]) => values[field].trim())
+		.map(([name, field]) => `${name} = ${values[field].trim()}`)
+		.join("\n") || undefined;
+
 export const vayDNSKeys = () => {
 	const pair = generateWireguardKeypair();
 	return {
@@ -1354,6 +1393,40 @@ export const validateInboundFormFields = (
 			4096,
 		);
 		if (mtuError) errors.vayDNSMTU = mtuError;
+	}
+	if (values.protocol === "vaydns") {
+		for (const field of ["vayDNSIdleTimeout", "vayDNSKeepalive"] as const) {
+			const value = values[field].trim();
+			if (value && !/^(\d+(ms|s|m|h))+$/.test(value)) {
+				errors[field] = "Use a duration such as 10s or 2m.";
+			}
+		}
+		const memory = values.vayDNSMaxSilentMemory.trim();
+		if (memory && !/^(auto|none|\d+)$/.test(memory)) {
+			errors.vayDNSMaxSilentMemory = "Use auto, none or a size in MB.";
+		}
+		const queue = values.vayDNSQueueSize.trim();
+		if (queue && !(/^\d+$/.test(queue) && Number(queue) >= 32)) {
+			errors.vayDNSQueueSize = "Queue size must be at least 32.";
+		}
+		const window = values.vayDNSKCPWindow.trim();
+		if (
+			window &&
+			!(/^\d+$/.test(window) && Number(window) <= Number(queue || 512))
+		) {
+			errors.vayDNSKCPWindow = "KCP window must not exceed the queue size.";
+		}
+		const idSize = values.vayDNSClientIDSize.trim();
+		if (idSize && !/^[1-9]\d*$/.test(idSize)) {
+			errors.vayDNSClientIDSize = "Client ID size must be a positive number.";
+		}
+		const fallback = values.vayDNSFallback.trim();
+		if (
+			fallback &&
+			!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(fallback)
+		) {
+			errors.vayDNSFallback = "Fallback address must be host:port.";
+		}
 	}
 	if (values.protocol === "web") {
 		if (values.port !== "443") {
@@ -2379,7 +2452,16 @@ export const createDefaultInboundForm = (
 	vayDNSMTU: "1232",
 	vayDNSLogLevel: "warning",
 	vayDNSDnsttCompat: false,
-	vayDNSExtra: "",
+	vayDNSIdleTimeout: "",
+	vayDNSKeepalive: "",
+	vayDNSMaxSilentMemory: "",
+	vayDNSQueueSize: "",
+	vayDNSKCPWindow: "",
+	vayDNSQueueOverflow: "",
+	vayDNSClientIDSize: "",
+	vayDNSRecordType: "",
+	vayDNSFallback: "",
+	vayDNSTCP: true,
 	sniffingEnabled: supportsSniffing(protocol),
 	sniffingDestinations: ["http", "tls"],
 	sniffingRouteOnly: false,
@@ -2992,7 +3074,9 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 		vayDNSMTU: toInputValue(settings.mtu ?? base.vayDNSMTU),
 		vayDNSLogLevel: settings.log_level ?? base.vayDNSLogLevel,
 		vayDNSDnsttCompat: Boolean(settings.dnstt_compat ?? base.vayDNSDnsttCompat),
-		vayDNSExtra: settings.extra_options ?? base.vayDNSExtra,
+		...parseVayDNSFlags(settings.extra_options),
+		vayDNSFallback: settings.fallback ?? base.vayDNSFallback,
+		vayDNSTCP: !settings.disable_tcp,
 		sniffingEnabled: Boolean(sniffing.enabled ?? base.sniffingEnabled),
 		sniffingDestinations:
 			Array.isArray(sniffing.destOverride) && sniffing.destOverride.length
@@ -4933,7 +5017,9 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			if (values.protocol === "vaydns") {
 				base.log_level = values.vayDNSLogLevel;
 				base.dnstt_compat = values.vayDNSDnsttCompat;
-				base.extra_options = values.vayDNSExtra.trim() || undefined;
+				base.extra_options = buildVayDNSFlags(values);
+				base.fallback = values.vayDNSFallback.trim() || undefined;
+				base.disable_tcp = !values.vayDNSTCP || undefined;
 			}
 			break;
 		case "masterdns":
