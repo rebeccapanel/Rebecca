@@ -117,7 +117,7 @@ func (r Repository) SaveTargetRawConfig(ctx context.Context, targetID string, pa
 	if _, err := Parse(normalized, r.options); err != nil {
 		return nil, err
 	}
-	if err := validateMasterDNSPlacement(targetID, normalized); err != nil {
+	if err := validateDNSTunnelPlacement(targetID, normalized); err != nil {
 		return nil, err
 	}
 	if err := ValidateCertificateFiles(normalized); err != nil {

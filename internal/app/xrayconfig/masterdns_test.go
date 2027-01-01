@@ -13,19 +13,19 @@ func TestMasterDNSRules(t *testing.T) {
 		t.Fatal("masterdns must not get hosts")
 	}
 	for name, targets := range map[string][]string{"default": {MasterTargetID}, "two": {"node:1", "node:2"}} {
-		if err := validateMasterDNSTargets(inbound, targets); err == nil {
+		if err := validateDNSTunnelTargets(inbound, targets); err == nil {
 			t.Fatalf("%s targets accepted", name)
 		}
 	}
-	if err := validateMasterDNSTargets(inbound, []string{"node:1"}); err != nil {
+	if err := validateDNSTunnelTargets(inbound, []string{"node:1"}); err != nil {
 		t.Fatal(err)
 	}
 	config := map[string]any{"inbounds": []any{inbound}}
-	if err := validateMasterDNSPlacement(MasterTargetID, config); err == nil {
+	if err := validateDNSTunnelPlacement(MasterTargetID, config); err == nil {
 		t.Fatal("default configuration accepted masterdns")
 	}
 	config["inbounds"] = []any{inbound, inbound}
-	if err := validateMasterDNSPlacement("node:1", config); err == nil {
+	if err := validateDNSTunnelPlacement("node:1", config); err == nil {
 		t.Fatal("two masterdns inbounds accepted")
 	}
 	settings := inbound["settings"].(map[string]any)

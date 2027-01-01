@@ -34,6 +34,7 @@ export type Protocol =
 	| "mtproto"
 	| "web"
 	| "masterdns"
+	| "vaydns"
 	| "openvpn"
 	| "wireguard"
 	| "amneziawg"
@@ -254,6 +255,17 @@ export type InboundFormValues = {
 	masterDNSMaxStreams: string;
 	masterDNSLogLevel: string;
 	masterDNSExtra: string;
+	vayDNSDomain: string;
+	vayDNSPrivateKey: string;
+	vayDNSPublicKey: string;
+	vayDNSUpstreamMode: string;
+	vayDNSUpstream: string;
+	vayDNSUsername: string;
+	vayDNSPassword: string;
+	vayDNSMTU: string;
+	vayDNSLogLevel: string;
+	vayDNSDnsttCompat: boolean;
+	vayDNSExtra: string;
 
 	// sniffing
 	sniffingEnabled: boolean;
@@ -646,6 +658,7 @@ export const protocolOptions: Protocol[] = [
 	"mtproto",
 	"web",
 	"masterdns",
+	"vaydns",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -677,7 +690,8 @@ export const protocolSupportsHosts = (protocol: string): boolean =>
 	!HOSTLESS_PROTOCOLS.includes(protocol as Protocol) &&
 	protocol !== "mtproto" &&
 	protocol !== "web" &&
-	protocol !== "masterdns";
+	protocol !== "masterdns" &&
+	protocol !== "vaydns";
 export const shadowsocksNetworkOptions: InboundFormValues["shadowsocksNetwork"][] =
 	["tcp,udp", "tcp", "udp"];
 export const streamNetworks: StreamNetwork[] = [
@@ -780,6 +794,25 @@ const masterDNSKeyLength = (method: string): number => {
 export const generateMasterDNSKey = (method: string): string =>
 	randomHex(masterDNSKeyLength(method) / 2);
 
+export const isDNSTunnel = (protocol: string): boolean =>
+	protocol === "masterdns" || protocol === "vaydns";
+
+const isHostname = (value: string): boolean =>
+	/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(value.trim());
+
+const base64ToHex = (value: string): string =>
+	Array.from(atob(value), (char) =>
+		char.charCodeAt(0).toString(16).padStart(2, "0"),
+	).join("");
+
+export const vayDNSKeys = () => {
+	const pair = generateWireguardKeypair();
+	return {
+		vayDNSPrivateKey: base64ToHex(pair.privateKey),
+		vayDNSPublicKey: base64ToHex(pair.publicKey),
+	};
+};
+
 const defaultPortText = (protocol: Protocol): string => {
 	if (protocol === "l2tp") return "1701";
 	if (protocol === "pptp") return "1723";
@@ -789,7 +822,7 @@ const defaultPortText = (protocol: Protocol): string => {
 	if (protocol === "amneziawg") return "51820";
 	if (protocol === "gre") return "47";
 	if (protocol === "web") return "443";
-	if (protocol === "masterdns") return "53";
+	if (isDNSTunnel(protocol)) return "53";
 	return randomPortText();
 };
 
@@ -879,6 +912,7 @@ const ASCII_TAG_PROTOCOLS = new Set([
 	"mtproto",
 	"web",
 	"masterdns",
+	"vaydns",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -1283,6 +1317,28 @@ export const validateInboundFormFields = (
 			1_000_000,
 		);
 		if (streamsError) errors.masterDNSMaxStreams = streamsError;
+	}
+	if (values.protocol === "vaydns") {
+		if (values.port !== "53") {
+			errors.port = "VayDNS requires port 53.";
+		}
+		if (!values.vayDNSDomain.split(",").every(isHostname)) {
+			errors.vayDNSDomain = "A delegated DNS domain is required.";
+		}
+		if (values.vayDNSUpstreamMode === "custom") {
+			if (!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):\d{1,5}$/i.test(values.vayDNSUpstream.trim())) {
+				errors.vayDNSUpstream = "Proxy address must be host:port.";
+			}
+		} else {
+			if (!values.vayDNSUsername) {
+				errors.vayDNSUsername = "Proxy username is required.";
+			}
+			if (!values.vayDNSPassword) {
+				errors.vayDNSPassword = "Proxy password is required.";
+			}
+		}
+		const mtuError = validateIntegerRange(values.vayDNSMTU, "MTU", 377, 4096);
+		if (mtuError) errors.vayDNSMTU = mtuError;
 	}
 	if (values.protocol === "web") {
 		if (values.port !== "443") {
@@ -2299,6 +2355,16 @@ export const createDefaultInboundForm = (
 	masterDNSMaxStreams: "2000",
 	masterDNSLogLevel: "WARN",
 	masterDNSExtra: "",
+	vayDNSDomain: "",
+	...vayDNSKeys(),
+	vayDNSUpstreamMode: "builtin",
+	vayDNSUpstream: "",
+	vayDNSUsername: `rb-${randomLowerAndNum(8)}`,
+	vayDNSPassword: randomLowerAndNum(24),
+	vayDNSMTU: "1232",
+	vayDNSLogLevel: "warning",
+	vayDNSDnsttCompat: false,
+	vayDNSExtra: "",
 	sniffingEnabled: supportsSniffing(protocol),
 	sniffingDestinations: ["http", "tls"],
 	sniffingRouteOnly: false,
@@ -2901,6 +2967,17 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 		),
 		masterDNSLogLevel: settings.log_level ?? base.masterDNSLogLevel,
 		masterDNSExtra: settings.extra_options ?? base.masterDNSExtra,
+		vayDNSDomain: settings.domain ?? base.vayDNSDomain,
+		vayDNSPrivateKey: settings.private_key ?? base.vayDNSPrivateKey,
+		vayDNSPublicKey: settings.public_key ?? base.vayDNSPublicKey,
+		vayDNSUpstreamMode: settings.upstream_mode ?? base.vayDNSUpstreamMode,
+		vayDNSUpstream: settings.upstream ?? base.vayDNSUpstream,
+		vayDNSUsername: settings.username ?? base.vayDNSUsername,
+		vayDNSPassword: settings.password ?? base.vayDNSPassword,
+		vayDNSMTU: toInputValue(settings.mtu ?? base.vayDNSMTU),
+		vayDNSLogLevel: settings.log_level ?? base.vayDNSLogLevel,
+		vayDNSDnsttCompat: Boolean(settings.dnstt_compat ?? base.vayDNSDnsttCompat),
+		vayDNSExtra: settings.extra_options ?? base.vayDNSExtra,
 		sniffingEnabled: Boolean(sniffing.enabled ?? base.sniffingEnabled),
 		sniffingDestinations:
 			Array.isArray(sniffing.destOverride) && sniffing.destOverride.length
@@ -4825,6 +4902,22 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.secret = values.webSecret.trim();
 			base.site_upstream = values.webSiteUpstream.trim() || undefined;
 			break;
+		case "vaydns":
+			base.domain = values.vayDNSDomain.trim().toLowerCase();
+			base.private_key = values.vayDNSPrivateKey;
+			base.public_key = values.vayDNSPublicKey;
+			base.upstream_mode = values.vayDNSUpstreamMode;
+			if (values.vayDNSUpstreamMode === "custom") {
+				base.upstream = values.vayDNSUpstream.trim();
+			} else {
+				base.username = values.vayDNSUsername;
+				base.password = values.vayDNSPassword;
+			}
+			base.mtu = parseOptionalNumber(values.vayDNSMTU);
+			base.log_level = values.vayDNSLogLevel;
+			base.dnstt_compat = values.vayDNSDnsttCompat;
+			base.extra_options = values.vayDNSExtra.trim() || undefined;
+			break;
 		case "masterdns":
 			base.domain = values.masterDNSDomain.trim().toLowerCase();
 			base.encryption_method = Number(values.masterDNSEncryption);
@@ -5147,7 +5240,8 @@ export const buildInboundPayload = (
 		values.protocol !== "ssh" &&
 		values.protocol !== "mtproto" &&
 		values.protocol !== "web" &&
-		values.protocol !== "masterdns";
+		values.protocol !== "masterdns" &&
+		values.protocol !== "vaydns";
 	const streamSettings = supportsStream
 		? buildStreamSettings(values, options)
 		: undefined;

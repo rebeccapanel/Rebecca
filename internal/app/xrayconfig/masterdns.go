@@ -18,10 +18,6 @@ const (
 	MasterDNSPort     = 53
 )
 
-func isMasterDNSInbound(inbound map[string]any) bool {
-	return normalizeProxyProtocol(jsonvalue.String(inbound["protocol"])) == MasterDNSProtocol
-}
-
 func masterDNSKeyLength(method int) int {
 	switch method {
 	case 3:
@@ -115,40 +111,6 @@ func validateMasterDNSOptions(settings map[string]any) error {
 			return fmt.Errorf("MasterDNS extra option %s is duplicated or managed by another field", match[1])
 		}
 		seen[match[1]] = true
-	}
-	return nil
-}
-
-func countMasterDNSInbounds(config map[string]any) int {
-	count := 0
-	for _, inbound := range listOfMaps(config["inbounds"]) {
-		if isMasterDNSInbound(inbound) {
-			count++
-		}
-	}
-	return count
-}
-
-func validateMasterDNSPlacement(targetID string, config map[string]any) error {
-	count := countMasterDNSInbounds(config)
-	if count == 0 {
-		return nil
-	}
-	if targetID == MasterTargetID {
-		return fmt.Errorf("invalid inbound: MasterDNS cannot be added to the default configuration, select a single node")
-	}
-	if count > 1 {
-		return fmt.Errorf("invalid inbound: only one MasterDNS inbound is allowed per node")
-	}
-	return nil
-}
-
-func validateMasterDNSTargets(inbound map[string]any, targetIDs []string) error {
-	if !isMasterDNSInbound(inbound) {
-		return nil
-	}
-	if len(targetIDs) != 1 || targetIDs[0] == MasterTargetID {
-		return fmt.Errorf("%w: MasterDNS must be assigned to exactly one node, not the default configuration", ErrInvalidInbound)
 	}
 	return nil
 }

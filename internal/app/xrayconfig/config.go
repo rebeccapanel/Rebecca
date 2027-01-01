@@ -36,6 +36,7 @@ var auxiliaryInboundProtocols = map[string]struct{}{
 	"mtproto": {},
 	"web":     {},
 	"masterdns": {},
+	"vaydns":    {},
 }
 
 var virtualTunnelProtocols = map[string]struct{}{
@@ -1652,8 +1653,8 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
-	if countMasterDNSInbounds(c.raw) > 1 {
-		return fmt.Errorf("invalid inbound: only one MasterDNS inbound is allowed per node")
+	if countDNSTunnelInbounds(c.raw) > 1 {
+		return fmt.Errorf("invalid inbound: only one DNS tunnel inbound is allowed per node")
 	}
 
 	seenOutboundTags := map[string]struct{}{}
@@ -1773,6 +1774,8 @@ func validateAuxiliaryInbound(tag, protocol string, inbound map[string]any) erro
 	switch protocol {
 	case MasterDNSProtocol:
 		return validateMasterDNSSettings(tag, port, settings)
+	case VayDNSProtocol:
+		return validateVayDNSSettings(tag, port, settings)
 	case "ssh":
 		limit := jsonvalue.Int(settings["user_limit"])
 		if limit < 0 || limit > 64 {
