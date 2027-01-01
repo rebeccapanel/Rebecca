@@ -80,6 +80,7 @@ import {
 	createDefaultInboundForm,
 	createDefaultTlsCertificate,
 	createDefaultWireguardPeer,
+	generateMasterDNSKey,
 	HOSTLESS_PROTOCOLS,
 	type InboundFormValues,
 	protocolLabel,
@@ -558,7 +559,8 @@ export const InboundFormModal: FC<Props> = ({
 		currentProtocol !== "anyconnect" &&
 		currentProtocol !== "ssh" &&
 		currentProtocol !== "mtproto" &&
-		currentProtocol !== "web";
+		currentProtocol !== "web" &&
+		currentProtocol !== "masterdns";
 	const defaultVlessAuthLabels = useMemo(
 		() => ["X25519, not Post-Quantum", "ML-KEM-768, Post-Quantum"],
 		[],
@@ -955,12 +957,15 @@ export const InboundFormModal: FC<Props> = ({
 			setPortWarning(null);
 			return;
 		}
-		if (inboundPortNumbers(portValue).some((port) => BLOCKED_PORTS.has(port))) {
+		if (
+			currentProtocol !== "masterdns" &&
+			inboundPortNumbers(portValue).some((port) => BLOCKED_PORTS.has(port))
+		) {
 			setPortWarning(t("inbounds.portWarningBlocked"));
 		} else {
 			setPortWarning(null);
 		}
-	}, [BLOCKED_PORTS, portValue, t]);
+	}, [BLOCKED_PORTS, currentProtocol, portValue, t]);
 
 	// Validation against existing inbounds
 	useEffect(() => {
@@ -1624,7 +1629,7 @@ export const InboundFormModal: FC<Props> = ({
 												<Input
 													{...register("port", { required: true })}
 													placeholder={supportsMultiplePorts(currentProtocol) ? "443,8443" : "443"}
-													disabled={currentProtocol === "l2tp" || currentProtocol === "ikev2" || currentProtocol === "gre" || currentProtocol === "web"}
+													disabled={currentProtocol === "l2tp" || currentProtocol === "ikev2" || currentProtocol === "gre" || currentProtocol === "web" || currentProtocol === "masterdns"}
 													aria-invalid={!!portError || !!fieldValidationErrors.port}
 												/>
 												<div className="flex flex-row items-center gap-2 justify-between mt-1">
@@ -1632,7 +1637,8 @@ export const InboundFormModal: FC<Props> = ({
 															currentProtocol === "l2tp" ||
 															currentProtocol === "ikev2" ||
 															currentProtocol === "gre" ||
-															currentProtocol === "web"
+															currentProtocol === "web" ||
+															currentProtocol === "masterdns"
 														} variant="ghost" size="xs">{<Sparkles className="w-[16px] h-[16px]" />}
 														{t("inbounds.randomPort")}
 													</Button>
@@ -1742,7 +1748,9 @@ export const InboundFormModal: FC<Props> = ({
 															});
 														}
 														if (
-															["ssh", "mtproto", "web"].includes(nextProtocol)
+															["ssh", "mtproto", "web", "masterdns"].includes(
+																nextProtocol,
+															)
 														) {
 															form.setValue("streamNetwork", "tcp", {
 																shouldDirty: true,
@@ -1751,6 +1759,18 @@ export const InboundFormModal: FC<Props> = ({
 																shouldDirty: true,
 															});
 															form.setValue("sniffingEnabled", false, {
+																shouldDirty: true,
+															});
+														}
+														if (nextProtocol === "masterdns") {
+															form.setValue("port", "53", {
+																shouldDirty: true,
+																shouldValidate: true,
+															});
+															const nodeIds = (
+																form.getValues("targetIds") || []
+															).filter((id) => id !== "master");
+															form.setValue("targetIds", nodeIds.slice(0, 1), {
 																shouldDirty: true,
 															});
 														}
@@ -1907,37 +1927,39 @@ export const InboundFormModal: FC<Props> = ({
 													}}
 												/>
 											</FormControl>
-											<FormControl required isInvalid={Boolean(
-													fieldValidationErrors.usageCoefficient,
-												)}>
-												<div className="mb-1 flex min-w-0 items-center gap-1.5"><FormLabel className="mb-0">{t("inbounds.usageCoefficient")}</FormLabel><FieldHint>{t("inbounds.usageCoefficientHelp")}</FieldHint></div>
-												<Controller
-													control={control}
-													name="usageCoefficient"
-													render={({ field }) => (
-														<NumberField doneLabel={t("common.done")} inputMode="decimal"
-															value={field.value ?? "1"}
-															onChange={(value) => field.onChange(value)}
-															min={0.01}
-															max={100}
-															step={0.01}
-														/>
+											{currentProtocol !== "masterdns" && (
+												<FormControl required isInvalid={Boolean(
+														fieldValidationErrors.usageCoefficient,
+													)}>
+													<div className="mb-1 flex min-w-0 items-center gap-1.5"><FormLabel className="mb-0">{t("inbounds.usageCoefficient")}</FormLabel><FieldHint>{t("inbounds.usageCoefficientHelp")}</FieldHint></div>
+													<Controller
+														control={control}
+														name="usageCoefficient"
+														render={({ field }) => (
+															<NumberField doneLabel={t("common.done")} inputMode="decimal"
+																value={field.value ?? "1"}
+																onChange={(value) => field.onChange(value)}
+																min={0.01}
+																max={100}
+																step={0.01}
+															/>
+														)}
+													/>
+													{Number(formValues.usageCoefficient) !== 1 && (
+														<Alert className="mt-2 rounded-md">
+															<TriangleAlert className="size-4" aria-hidden="true" />
+															<AlertDescription className="text-[0.75rem]">
+																{t("inbounds.usageCoefficientNodeWarning")}
+															</AlertDescription>
+														</Alert>
 													)}
-												/>
-												{Number(formValues.usageCoefficient) !== 1 && (
-													<Alert className="mt-2 rounded-md">
-														<TriangleAlert className="size-4" aria-hidden="true" />
-														<AlertDescription className="text-[0.75rem]">
-															{t("inbounds.usageCoefficientNodeWarning")}
-														</AlertDescription>
-													</Alert>
-												)}
-												{fieldValidationErrors.usageCoefficient && (
-													<p className="text-[0.75rem] text-red-500 mt-1">
-														{fieldValidationErrors.usageCoefficient}
-													</p>
-												)}
-											</FormControl>
+													{fieldValidationErrors.usageCoefficient && (
+														<p className="text-[0.75rem] text-red-500 mt-1">
+															{fieldValidationErrors.usageCoefficient}
+														</p>
+													)}
+												</FormControl>
+											)}
 											{currentProtocol === "vless" && (
 											<FormControl>
 												<FormLabel helpKey="inbounds.vless.flowHelp">{t("inbounds.vless.flow")}</FormLabel>
@@ -2515,6 +2537,60 @@ export const InboundFormModal: FC<Props> = ({
 															))}
 													</div>
 												)}
+											</div>
+										)}
+										{currentProtocol === "masterdns" && (
+											<div className="flex flex-col gap-4">
+												<Alert className="rounded-md">
+													<TriangleAlert className="size-4" aria-hidden="true" />
+													<AlertDescription className="text-[0.875rem]">
+														{t("inbounds.masterdns.help")}
+													</AlertDescription>
+												</Alert>
+												<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+													<FormControl required isInvalid={Boolean(fieldValidationErrors.masterDNSDomain)}>
+														<FormLabel helpKey="inbounds.masterdns.domainHelp">{t("inbounds.masterdns.domain")}</FormLabel>
+														<Input {...register("masterDNSDomain")} placeholder="v.example.com" />
+														<FieldError>{fieldValidationErrors.masterDNSDomain}</FieldError>
+													</FormControl>
+													<FormControl>
+														<FormLabel helpKey="inbounds.masterdns.encryptionHelp">{t("inbounds.masterdns.encryption")}</FormLabel>
+														<SearchableTagSelect
+															value={formValues.masterDNSEncryption || "5"}
+															options={[
+																{ value: "1", label: "XOR" },
+																{ value: "2", label: "ChaCha20" },
+																{ value: "3", label: "AES-128-GCM" },
+																{ value: "4", label: "AES-192-GCM" },
+																{ value: "5", label: "AES-256-GCM" },
+															]}
+															placeholder={t("inbounds.masterdns.encryption")}
+															onChange={(value) => {
+																form.setValue("masterDNSEncryption", String(value), {
+																	shouldDirty: true,
+																	shouldValidate: true,
+																});
+																form.setValue("masterDNSKey", generateMasterDNSKey(String(value)), {
+																	shouldDirty: true,
+																	shouldValidate: true,
+																});
+															}}
+														/>
+													</FormControl>
+													<FormControl required isInvalid={Boolean(fieldValidationErrors.masterDNSKey)}>
+														<FormLabel helpKey="inbounds.masterdns.keyHelp">{t("inbounds.masterdns.key")}</FormLabel>
+														<div className="flex flex-row items-center gap-2">
+															<Input {...register("masterDNSKey")} className="font-mono" />
+															<Button aria-label={t("inbounds.generateSecret")} onClick={() =>
+																	form.setValue("masterDNSKey", generateMasterDNSKey(formValues.masterDNSEncryption), {
+																		shouldDirty: true,
+																		shouldValidate: true,
+																	})
+																} size="sm" className="size-8 p-0">{<Sparkles className="w-[16px]" />}</Button>
+														</div>
+														<FieldError>{fieldValidationErrors.masterDNSKey}</FieldError>
+													</FormControl>
+												</div>
 											</div>
 										)}
 										{currentProtocol === "web" && (
@@ -6837,8 +6913,11 @@ export const InboundFormModal: FC<Props> = ({
 									name="targetIds"
 									rules={{
 										validate: (value) =>
-											Boolean(value?.length) ||
-											t("inbounds.error.targetsRequired"),
+											currentProtocol === "masterdns"
+												? (value?.length === 1 && value[0] !== "master") ||
+													t("inbounds.masterdns.singleNode")
+												: Boolean(value?.length) ||
+													t("inbounds.error.targetsRequired"),
 									}}
 									render={({ field }) => {
 										const selectedIds: string[] = field.value || [];
@@ -6850,14 +6929,19 @@ export const InboundFormModal: FC<Props> = ({
 											customTargetIds.some((id) => selectedIds.includes(id));
 										return (
 											<div className="flex flex-col items-stretch gap-3">
-												{customTargetIds.length > 0 && (
+												{currentProtocol === "masterdns" && (
+													<p className="text-[0.75rem] text-muted-foreground">
+														{t("inbounds.masterdns.singleNode")}
+													</p>
+												)}
+												{customTargetIds.length > 0 && currentProtocol !== "masterdns" && (
 													<label className="flex cursor-pointer items-center gap-2 text-sm"><Checkbox checked={allCustomSelected || (someCustomSelected ? "indeterminate" : false)} onCheckedChange={() => field.onChange(allCustomSelected ? selectedIds.filter((id) => !customTargetIds.includes(id)) : [...selectedIds, ...customTargetIds.filter((id) => !selectedIds.includes(id))])} /><span>{t("inbounds.selectAllCustomNodes")}</span></label>
 												)}
 												<div className="flex flex-col gap-2">
 													<div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-														{availableTargets.map((target) => (
+														{availableTargets.filter((target) => currentProtocol !== "masterdns" || target.type !== "master").map((target) => (
 															<div key={target.id} className={cn("border rounded-md p-3", sectionBorder)}>
-																<label className="flex cursor-pointer items-center gap-2 text-sm"><Checkbox checked={selectedIds.includes(target.id)} onCheckedChange={(checked) => field.onChange(checked === true ? [...selectedIds, target.id] : selectedIds.filter((id) => id !== target.id))} /><span><div className="flex flex-row items-center gap-2">
+																<label className="flex cursor-pointer items-center gap-2 text-sm"><Checkbox checked={selectedIds.includes(target.id)} onCheckedChange={(checked) => field.onChange(checked === true ? currentProtocol === "masterdns" ? [target.id] : [...selectedIds, target.id] : selectedIds.filter((id) => id !== target.id))} /><span><div className="flex flex-row items-center gap-2">
 																		<p>
 																			{target.type === "master"
 																				? t("default")

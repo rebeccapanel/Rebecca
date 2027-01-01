@@ -1604,7 +1604,7 @@ export const HostsManager: FC = () => {
 		const options: InboundOption[] = [];
 		inbounds.forEach((list) => {
 			list.forEach((inbound) => {
-				if (["mtproto", "web"].includes(inbound.protocol.toLowerCase())) {
+				if (["mtproto", "web", "masterdns"].includes(inbound.protocol.toLowerCase())) {
 					return;
 				}
 				const network = normalizeHostNetwork(inbound.method || inbound.network);

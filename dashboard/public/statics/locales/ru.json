@@ -1,4 +1,12 @@
 {
+	"inbounds.masterdns.help": "MasterDNS — это DNS-туннель, который работает на одном узле и слушает UDP 53 на его основном IP. Делегируйте домен этому узлу NS-записью. Пользователи подключаются клиентом MasterDnsVPN с этим доменом и ключом. Хостов и учёта трафика по пользователям нет.",
+	"inbounds.masterdns.domain": "Домен туннеля",
+	"inbounds.masterdns.domainHelp": "Поддомен, NS-запись которого указывает на этот узел.",
+	"inbounds.masterdns.encryption": "Метод шифрования",
+	"inbounds.masterdns.encryptionHelp": "Должен совпадать с методом в клиенте.",
+	"inbounds.masterdns.key": "Ключ шифрования",
+	"inbounds.masterdns.keyHelp": "Общий для всех пользователей этого inbound. Не раскрывайте его.",
+	"inbounds.masterdns.singleNode": "Выберите ровно один узел",
 	"vr.loading": "Загрузка правил…",
 	"vr.invalid": "Укажите уникальные номера от 0 до 65535.",
 	"vr.count": "Ссылки · {{total}}",

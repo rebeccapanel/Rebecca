@@ -33,6 +33,7 @@ export type Protocol =
 	| "ssh"
 	| "mtproto"
 	| "web"
+	| "masterdns"
 	| "openvpn"
 	| "wireguard"
 	| "amneziawg"
@@ -237,6 +238,9 @@ export type InboundFormValues = {
 	webACMEEmail: string;
 	webSecret: string;
 	webSiteUpstream: string;
+	masterDNSDomain: string;
+	masterDNSEncryption: string;
+	masterDNSKey: string;
 
 	// sniffing
 	sniffingEnabled: boolean;
@@ -628,6 +632,7 @@ export const protocolOptions: Protocol[] = [
 	"ssh",
 	"mtproto",
 	"web",
+	"masterdns",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -658,7 +663,8 @@ export const HOSTLESS_PROTOCOLS: Protocol[] = [
 export const protocolSupportsHosts = (protocol: string): boolean =>
 	!HOSTLESS_PROTOCOLS.includes(protocol as Protocol) &&
 	protocol !== "mtproto" &&
-	protocol !== "web";
+	protocol !== "web" &&
+	protocol !== "masterdns";
 export const shadowsocksNetworkOptions: InboundFormValues["shadowsocksNetwork"][] =
 	["tcp,udp", "tcp", "udp"];
 export const streamNetworks: StreamNetwork[] = [
@@ -752,6 +758,15 @@ const randomPortText = (): string => {
 	return "443";
 };
 
+const masterDNSKeyLength = (method: string): number => {
+	if (method === "3") return 16;
+	if (method === "4") return 24;
+	return 32;
+};
+
+export const generateMasterDNSKey = (method: string): string =>
+	randomHex(masterDNSKeyLength(method) / 2);
+
 const defaultPortText = (protocol: Protocol): string => {
 	if (protocol === "l2tp") return "1701";
 	if (protocol === "pptp") return "1723";
@@ -761,6 +776,7 @@ const defaultPortText = (protocol: Protocol): string => {
 	if (protocol === "amneziawg") return "51820";
 	if (protocol === "gre") return "47";
 	if (protocol === "web") return "443";
+	if (protocol === "masterdns") return "53";
 	return randomPortText();
 };
 
@@ -849,6 +865,7 @@ const ASCII_TAG_PROTOCOLS = new Set([
 	"ssh",
 	"mtproto",
 	"web",
+	"masterdns",
 	"openvpn",
 	"wireguard",
 	"amneziawg",
@@ -1209,6 +1226,23 @@ export const validateInboundFormFields = (
 			1_000_000,
 		);
 		if (maxConnectionsError) errors.mtMaxConnections = maxConnectionsError;
+	}
+	if (values.protocol === "masterdns") {
+		if (values.port !== "53") {
+			errors.port = "MasterDNS requires port 53.";
+		}
+		if (
+			!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z0-9-]+$/i.test(
+				values.masterDNSDomain.trim(),
+			)
+		) {
+			errors.masterDNSDomain = "A delegated DNS domain is required.";
+		}
+		const keyLength = masterDNSKeyLength(values.masterDNSEncryption);
+		const key = values.masterDNSKey.trim();
+		if (key.length !== keyLength || !/^[0-9a-f]+$/i.test(key)) {
+			errors.masterDNSKey = `Key must contain ${keyLength} hexadecimal characters.`;
+		}
 	}
 	if (values.protocol === "web") {
 		if (values.port !== "443") {
@@ -2209,6 +2243,9 @@ export const createDefaultInboundForm = (
 	webACMEEmail: "",
 	webSecret: randomHex(),
 	webSiteUpstream: "",
+	masterDNSDomain: "",
+	masterDNSEncryption: "5",
+	masterDNSKey: generateMasterDNSKey("5"),
 	sniffingEnabled: supportsSniffing(protocol),
 	sniffingDestinations: ["http", "tls"],
 	sniffingRouteOnly: false,
@@ -2782,6 +2819,11 @@ export const rawInboundToFormValues = (raw: RawInbound): InboundFormValues => {
 		webACMEEmail: settings.acme_email ?? base.webACMEEmail,
 		webSecret: settings.secret ?? base.webSecret,
 		webSiteUpstream: settings.site_upstream ?? base.webSiteUpstream,
+		masterDNSDomain: settings.domain ?? base.masterDNSDomain,
+		masterDNSEncryption: toInputValue(
+			settings.encryption_method ?? base.masterDNSEncryption,
+		),
+		masterDNSKey: settings.encryption_key ?? base.masterDNSKey,
 		sniffingEnabled: Boolean(sniffing.enabled ?? base.sniffingEnabled),
 		sniffingDestinations:
 			Array.isArray(sniffing.destOverride) && sniffing.destOverride.length
@@ -4706,6 +4748,11 @@ const buildSettings = (values: InboundFormValues): Record<string, any> => {
 			base.secret = values.webSecret.trim();
 			base.site_upstream = values.webSiteUpstream.trim() || undefined;
 			break;
+		case "masterdns":
+			base.domain = values.masterDNSDomain.trim().toLowerCase();
+			base.encryption_method = Number(values.masterDNSEncryption);
+			base.encryption_key = values.masterDNSKey.trim();
+			break;
 		case "http": {
 			const accounts = values.httpAccounts
 				.map(formToAccount)
@@ -5001,7 +5048,8 @@ export const buildInboundPayload = (
 		values.protocol !== "anyconnect" &&
 		values.protocol !== "ssh" &&
 		values.protocol !== "mtproto" &&
-		values.protocol !== "web";
+		values.protocol !== "web" &&
+		values.protocol !== "masterdns";
 	const streamSettings = supportsStream
 		? buildStreamSettings(values, options)
 		: undefined;
